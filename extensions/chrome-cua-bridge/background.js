@@ -46,10 +46,16 @@ function parseSafeOrigin(rawUrl) {
   }
 }
 
-function checkUrlBlockReason(rawUrl) {
+const VAULT_TITLE_BLOCK_RE = /(?<![a-z0-9])(?:vaultwarden|bitwarden|1password|keepass|keepassxc|lastpass|dashlane|proton\s*pass|enpass)(?![a-z0-9])/i;
+
+function checkUrlBlockReason(rawUrl, rawTitle = '') {
   const s = String(rawUrl || '').trim();
   if (!s) {
     return '空白或受限系统标签页无法授权操控';
+  }
+  const titleStr = String(rawTitle || '').trim();
+  if (titleStr && VAULT_TITLE_BLOCK_RE.test(titleStr)) {
+    return '密码库与凭据管理页面受硬隔离保护，禁止 AI 直接访问';
   }
   const lower = s.toLowerCase();
   if (
@@ -180,7 +186,7 @@ async function collectAvailableTabsPayload() {
   for (const t of allTabs) {
     if (!t || !Number.isInteger(t.id) || t.id <= 0) continue;
     if (mutedTabIds.has(t.id)) continue;
-    if (checkUrlBlockReason(t.url)) continue;
+    if (checkUrlBlockReason(t.url, t.title)) continue;
     const orig = parseSafeOrigin(t.url);
     if (!orig) continue;
     out.push({
@@ -228,7 +234,7 @@ async function ensureHydrated() {
           try {
             const liveTab = await chrome.tabs.get(tabId);
             const liveOrigin = parseSafeOrigin(liveTab?.url);
-            if (liveTab && !checkUrlBlockReason(liveTab.url) && liveOrigin && liveOrigin === val.armedOrigin) {
+            if (liveTab && !checkUrlBlockReason(liveTab.url, liveTab.title) && liveOrigin && liveOrigin === val.armedOrigin) {
               armedTabs.set(tabId, {
                 tabId,
                 windowId: liveTab.windowId ?? val.windowId ?? 0,
@@ -418,7 +424,7 @@ async function armTabByUserGesture(tab) {
   if (!tab || !Number.isInteger(tab.id) || tab.id <= 0) {
     return { ok: false, error: '无法识别当前活跃标签页' };
   }
-  const blockReason = checkUrlBlockReason(tab.url);
+  const blockReason = checkUrlBlockReason(tab.url, tab.title);
   if (blockReason) {
     return { ok: false, blocked: true, error: blockReason };
   }
@@ -509,7 +515,7 @@ async function verifyArmedTabLive(requestedTabId) {
       return { ok: false, code: 'TAB_CLOSED', error: `标签页 #${targetTabId} 已关闭或不存在` };
     }
 
-    const blockReason = checkUrlBlockReason(liveTab.url);
+    const blockReason = checkUrlBlockReason(liveTab.url, liveTab.title);
     if (blockReason) {
       return { ok: false, code: 'BLOCKED_URL_DISARMED', error: blockReason };
     }
@@ -784,7 +790,7 @@ async function handleNativeMessage(msg) {
       if (
         !freshTab ||
         freshTab.pendingUrl ||
-        checkUrlBlockReason(freshTab.url || '') ||
+        checkUrlBlockReason(freshTab.url || '', freshTab.title || '') ||
         !expectedVaultOrigin ||
         freshOrigin !== expectedVaultOrigin
       ) {
@@ -818,7 +824,7 @@ async function handleNativeMessage(msg) {
     try {
       const postTab = await chrome.tabs.get(tabId);
       const postOrigin = parseSafeOrigin(postTab.url);
-      const postBlocked = checkUrlBlockReason(postTab.url);
+      const postBlocked = checkUrlBlockReason(postTab.url, postTab.title);
       if (!postOrigin || postBlocked) {
         if (!autopilotAllTabs) {
           await disarmSingleTab(tabId, { reason: 'blocked_after_act' });
@@ -964,14 +970,15 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
       const entry = armedTabs.get(tabId);
       if (!entry) return;
       const candidateUrl = changeInfo.url || tab?.url || '';
-      if (candidateUrl) {
-        const blocked = checkUrlBlockReason(candidateUrl);
-        const nextOrigin = parseSafeOrigin(candidateUrl);
+      const candidateTitle = changeInfo.title || tab?.title || entry.title || '';
+      if (candidateUrl || changeInfo.title) {
+        const blocked = checkUrlBlockReason(candidateUrl || entry.url, candidateTitle);
+        const nextOrigin = parseSafeOrigin(candidateUrl || entry.url);
         if (blocked || !nextOrigin || nextOrigin !== entry.armedOrigin) {
           await disarmSingleTab(tabId, { reason: 'origin_changed' });
           return;
         }
-        entry.url = candidateUrl;
+        if (candidateUrl) entry.url = candidateUrl;
       }
       if (typeof changeInfo.title === 'string') {
         entry.title = changeInfo.title.slice(0, 160);
@@ -1060,7 +1067,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
       const tabId = activeTab?.id ?? 0;
       const url = activeTab?.url || '';
-      const blockReason = activeTab ? checkUrlBlockReason(url) : '未检测到活跃标签页';
+      const blockReason = activeTab ? checkUrlBlockReason(url, activeTab.title || '') : '未检测到活跃标签页';
       const origin = parseSafeOrigin(url);
       const isMuted = Boolean(tabId && mutedTabIds.has(tabId));
       const armedEntry = tabId ? armedTabs.get(tabId) || null : null;

@@ -54,6 +54,7 @@ const SYSTEM_SECURITY_PROCESSES = new Set([
 ]);
 
 const PASSWORD_MANAGER_TOKENS = [
+  'vaultwarden',
   '1password',
   'bitwarden',
   'keepassxc',
@@ -335,7 +336,7 @@ export function evaluateWindowSafety(winInfo) {
         reason: `禁止观察或操作密码管理器进程 (${pm})`
       };
     }
-    const pmTitleRe = new RegExp(`\\b${pm}\\b`, 'i');
+    const pmTitleRe = new RegExp(`(?<![a-z0-9])${pm}(?![a-z0-9])`, 'i');
     if (pmTitleRe.test(title)) {
       return {
         allowed: false,

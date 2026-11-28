@@ -667,7 +667,14 @@ namespace AntiClaudePrismWinCua
             ".claude",
             ".cc-switch",
             ".ssh",
-            ".gnupg"
+            ".gnupg",
+            "vaultwarden",
+            "bitwarden",
+            "1password",
+            "keepass",
+            "lastpass",
+            "dashlane",
+            "passwords.google.com"
         };
 
         public static string FormatHwnd(IntPtr hwnd)
@@ -980,11 +987,13 @@ namespace AntiClaudePrismWinCua
                 if (info == null) return true;
                 int w = info.Rect.Right - info.Rect.Left;
                 int h = info.Rect.Bottom - info.Rect.Top;
-                if (!NativeMethods.IsIconic(hWnd) && (w < 40 || h < 30)) return true;
+                if (!NativeMethods.IsIconic(hWnd) && (w < 90 || h < 60)) return true;
                 if (string.IsNullOrEmpty(info.Title) || info.Title.Trim().Length == 0) return true;
+                string trimmedTitle = info.Title.Trim();
+                if (trimmedTitle == "主机弹出窗口" || trimmedTitle == "DesktopWindowXamlSource") return true;
 
                 string cls = (info.ClassName ?? string.Empty).ToLowerInvariant();
-                if (cls == "progman" || cls == "shell_traywnd" || cls == "workerw") return true;
+                if (cls == "progman" || cls == "shell_traywnd" || cls == "workerw" || cls == "xamlexplorerhostislandwindow") return true;
 
                 string blockCode;
                 string blockReason;

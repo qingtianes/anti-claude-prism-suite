@@ -5227,6 +5227,7 @@ test('v0.9.6 Codex-style Autopilot CUA/Chrome + zero-dep Vaultwarden E2EE Blind 
         type: 'sync_armed_tabs',
         autopilotAllTabs: true,
         armedTabs: [
+          { tabId: 700, id: 700, active: false, auto: true, title: 'Vaultwarden 管理面板', url: 'https://nas.example.ts.net:8443/admin', origin: 'https://nas.example.ts.net:8443' },
           { tabId: 701, id: 701, active: true, auto: true, title: 'Portal Login', url: 'https://portal.example.test/login', origin: 'https://portal.example.test' },
           { tabId: 702, id: 702, active: false, auto: true, title: 'Docs', url: 'https://docs.example.test/', origin: 'https://docs.example.test' }
         ]
@@ -5332,6 +5333,7 @@ test('v0.9.6 Codex-style Autopilot CUA/Chrome + zero-dep Vaultwarden E2EE Blind 
     assert.match(stOut.content[0].text, /Autopilot 免确认自动就绪/);
     assert.match(stOut.content[0].text, /\[windowId=0x00401122\]/);
     assert.match(stOut.content[0].text, /\[tabId=701\] ★前台/);
+    assert.doesNotMatch(stOut.content[0].text, /Vaultwarden 管理面板/, 'Self-hosted Vaultwarden admin/vault tabs must be hard-blocked');
 
     // Omit tabId -> Autopilot auto-selects foreground active tab #701 and attaches [VAULT_READY] hint without plaintext!
     const obsPortal = await cuaSrv.handleToolCall('cua_observe', { target: 'browser' });

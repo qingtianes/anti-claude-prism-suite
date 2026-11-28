@@ -426,6 +426,8 @@ function normalizeHwndKey(raw) {
   return s.toUpperCase();
 }
 
+const BROKER_VAULT_TAB_BLOCK_RE = /(?<![a-z0-9])(?:vaultwarden|bitwarden|1password|keepass|keepassxc|lastpass|dashlane|proton\s*pass|enpass)(?![a-z0-9])/i;
+
 function normalizeArmedTab(raw) {
   if (raw === null || raw === undefined) return null;
   if (typeof raw === 'number' || typeof raw === 'string') {
@@ -437,11 +439,16 @@ function normalizeArmedTab(raw) {
     const idVal = raw.tabId ?? raw.id;
     const idNum = Number(idVal);
     if (!Number.isFinite(idNum)) return null;
+    const titleStr = typeof raw.title === 'string' ? raw.title : '';
+    const urlStr = typeof raw.url === 'string' ? raw.url : '';
+    if (BROKER_VAULT_TAB_BLOCK_RE.test(titleStr) || /\/#\/(?:vault|locks)\b/i.test(urlStr)) {
+      return null;
+    }
     return {
       tabId: idNum,
       id: idNum,
-      title: typeof raw.title === 'string' ? raw.title : '',
-      url: typeof raw.url === 'string' ? raw.url : '',
+      title: titleStr,
+      url: urlStr,
       origin: typeof raw.origin === 'string' ? raw.origin : '',
       active: Boolean(raw.active),
       auto: Boolean(raw.auto)

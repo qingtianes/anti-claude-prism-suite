@@ -4058,12 +4058,12 @@
         });
       }
 
-      async function callServerTool(name, args = {}) {
+      async function callServerTool(name, args = {}, timeoutMs = 20000) {
         const mergedArgs = {
           ...(args && typeof args === 'object' ? args : {}),
           ...(window.__PRISM_APP_TOKEN__ ? { _appToken: window.__PRISM_APP_TOKEN__ } : {})
         };
-        const res = await sendRequest('tools/call', { name, arguments: mergedArgs }, 20000);
+        const res = await sendRequest('tools/call', { name, arguments: mergedArgs }, timeoutMs);
         if (res && res.isError) {
           const errText = res.structuredContent?.error || res.content?.find?.((c) => c.type === 'text')?.text || '工具调用失败';
           throw new Error(errText);
@@ -7724,7 +7724,7 @@
           const armedCnt = Array.isArray(d.armedTabs) ? d.armedTabs.length : 0;
           const winCnt = Array.isArray(d.windows) ? d.windows.length : 0;
           cuaSummaryLabel.textContent = d.brokerOnline
-            ? `状态：${d.stateLabelZh || '未授权锁定'} · 已授权网页 ${armedCnt} 页 · 可观测窗口 ${winCnt} 个`
+            ? `状态：${d.stateLabelZh || '未授权锁定'} · 可操作网页 ${armedCnt} 页 · 可观测窗口 ${winCnt} 个`
             : (d.sleeping
                 ? '按需休眠零驻留模式 · 未启用操控时 0 后台进程、0 端口监听、0 Token 开销'
                 : '受控桌面与浏览器桥 · 默认关闭零 Token 开销 · 全局 Esc 急刹');
@@ -7886,43 +7886,58 @@
             ? '<span class="pill pill-ok">宿主已注册（0页授权零驻留）</span>'
             : '<span class="pill pill-warn">待一键注册宿主</span>';
 
-        const browserCardHtml =
-          `<article class="relay-card">` +
-            `<div class="relay-card-head">` +
-              `<div class="search-card-meta">` +
-                `<span class="relay-title">🌐 Chrome / Edge 136+ 扩展桥三步配置</span>` +
-                nmStatusPill +
+        const isAutopilotMode = d?.autopilot !== false;
+        const browserStepsInnerHtml =
+          `<div class="relay-sub" style="margin-top:6px;">固定扩展 ID：<code>${escapeHtml(extId)}</code>（无需管理员权限；${isAutopilotMode ? 'Autopilot 开启时全部普通 http/https 网页免点选直连，密码库与收银台底层硬屏蔽，也可点扩展图标静音单页' : '仅用户点击扩展图标显式 <code>ARMED</code> 的同源标签页可被访问'}）</div>` +
+          `<div class="cua-step-list">` +
+            `<div class="cua-step-item">` +
+              `<div class="cua-step-head">` +
+                `<strong>第 1 步 · 注册本机 Native Messaging 宿主</strong>` +
+                `<button type="button" class="mini-btn is-primary" data-cua-action="register-nm" ${st.acting ? 'disabled' : ''}>1. 一键注册 Native Messaging 宿主</button>` +
               `</div>` +
-              `<button type="button" class="mini-btn" data-cua-action="copy-text" data-text="${escapeHtml(extId)}" title="复制固定公钥派生的扩展 ID">复制固定 ID</button>` +
+              `<span class="relay-sub">向当前用户注册表写入 <code>com.prism.cua.bridge</code> 宿主清单（同时支持 Chrome 与 Edge，绑定固定 ID <code>${escapeHtml(extId)}</code>）。</span>` +
             `</div>` +
-            `<div class="relay-sub">固定扩展 ID：<code>${escapeHtml(extId)}</code>（无需管理员权限，仅用户点击扩展图标显式 <code>ARMED</code> 的同源标签页可被访问，跨源跳转自动撤权）</div>` +
-            `<div class="cua-step-list">` +
-              `<div class="cua-step-item">` +
-                `<div class="cua-step-head">` +
-                  `<strong>第 1 步 · 注册本机 Native Messaging 宿主</strong>` +
-                  `<button type="button" class="mini-btn is-primary" data-cua-action="register-nm" ${st.acting ? 'disabled' : ''}>1. 一键注册 Native Messaging 宿主</button>` +
-                `</div>` +
-                `<span class="relay-sub">向当前用户注册表写入 <code>com.prism.cua.bridge</code> 宿主清单（同时支持 Chrome 与 Edge，绑定固定 ID <code>${escapeHtml(extId)}</code>）。</span>` +
+            `<div class="cua-step-item">` +
+              `<div class="cua-step-head">` +
+                `<strong>第 2 步 · 定位已释放的受控桥扩展目录</strong>` +
+                `<button type="button" class="mini-btn is-primary" data-cua-action="open-ext-dir">2. 打开 chrome-bridge 扩展目录</button>` +
               `</div>` +
-              `<div class="cua-step-item">` +
-                `<div class="cua-step-head">` +
-                  `<strong>第 2 步 · 定位已释放的受控桥扩展目录</strong>` +
-                  `<button type="button" class="mini-btn is-primary" data-cua-action="open-ext-dir">2. 打开 chrome-bridge 扩展目录</button>` +
-                `</div>` +
-                `<span class="relay-sub">在资源管理器打开 <code>${escapeHtml(bridgeDisplay)}</code>，备好文件夹路径供浏览器加载。</span>` +
-              `</div>` +
-              `<div class="cua-step-item">` +
-                `<div class="cua-step-head">` +
-                  `<strong>第 3 步 · 在浏览器加载已解压扩展并按页授权</strong>` +
-                  `<div class="search-card-actions">` +
-                    `<button type="button" class="mini-btn is-primary" data-cua-action="copy-text" data-text="chrome://extensions">3. 复制 chrome://extensions 加载已解压扩展</button>` +
-                    `<button type="button" class="mini-btn" data-cua-action="copy-text" data-text="edge://extensions" title="Edge 浏览器扩展页地址">复制 edge://extensions</button>` +
-                  `</div>` +
-                `</div>` +
-                `<span class="relay-sub">粘贴到浏览器地址栏回车 → 开启右上角<strong>「开发者模式」</strong> → 点<strong>「加载已解压的扩展程序」</strong>选中第 2 步打开的 <code>chrome-bridge</code> 目录 → 在需要协助的网页右上角点扩展图标开启 <strong>「授权操控当前标签页 (ARMED)」</strong>。</span>` +
-              `</div>` +
+              `<span class="relay-sub">在资源管理器打开 <code>${escapeHtml(bridgeDisplay)}</code>，备好文件夹路径供浏览器加载。</span>` +
             `</div>` +
-          `</article>`;
+            `<div class="cua-step-item">` +
+              `<div class="cua-step-head">` +
+                `<strong>第 3 步 · 在浏览器加载已解压扩展</strong>` +
+                `<div class="search-card-actions">` +
+                  `<button type="button" class="mini-btn is-primary" data-cua-action="copy-text" data-text="chrome://extensions">3. 复制 chrome://extensions 加载已解压扩展</button>` +
+                  `<button type="button" class="mini-btn" data-cua-action="copy-text" data-text="edge://extensions" title="Edge 浏览器扩展页地址">复制 edge://extensions</button>` +
+                `</div>` +
+              `</div>` +
+              `<span class="relay-sub">粘贴到浏览器地址栏回车 → 开启右上角<strong>「开发者模式」</strong> → 点<strong>「加载已解压的扩展程序」</strong>选中第 2 步打开的 <code>chrome-bridge</code> 目录即可自动连接。</span>` +
+            `</div>` +
+          `</div>`;
+
+        const browserCardHtml = nmConnected
+          ? `<details class="relay-card relay-accordion">` +
+              `<summary class="relay-card-head" style="cursor:pointer;list-style:none;">` +
+                `<div class="search-card-meta">` +
+                  `<span class="relay-title">🌐 Chrome / Edge 扩展桥已连接就绪</span>` +
+                  nmStatusPill +
+                  `<span class="relay-sub">点击展开查看扩展目录或重装向导</span>` +
+                `</div>` +
+                `<span class="pill">展开向导 ▾</span>` +
+              `</summary>` +
+              browserStepsInnerHtml +
+            `</details>`
+          : `<article class="relay-card">` +
+              `<div class="relay-card-head">` +
+                `<div class="search-card-meta">` +
+                  `<span class="relay-title">🌐 Chrome / Edge 136+ 扩展桥三步配置</span>` +
+                  nmStatusPill +
+                `</div>` +
+                `<button type="button" class="mini-btn" data-cua-action="copy-text" data-text="${escapeHtml(extId)}" title="复制固定公钥派生的扩展 ID">复制固定 ID</button>` +
+              `</div>` +
+              browserStepsInnerHtml +
+            `</article>`;
 
         const armedRowsHtml = armedTabs.length
           ? `<div class="cua-live-list">` +
@@ -7934,7 +7949,8 @@
                     `<div class="relay-card-head">` +
                       `<span class="row-name" style="font-weight:600;" title="${escapeHtml(t.url || origin)}">${escapeHtml(title)}</span>` +
                       `<div class="search-card-meta">` +
-                        `<span class="pill pill-ok">ARMED</span>` +
+                        (t.active ? `<span class="pill pill-ok">★前台</span>` : '') +
+                        `<span class="pill pill-ok">${t.auto || isAutopilotMode ? 'AUTO' : 'ARMED'}</span>` +
                         (t.tabId ? `<span class="pill">#${escapeHtml(String(t.tabId))}</span>` : '') +
                       `</div>` +
                     `</div>` +
@@ -7943,7 +7959,9 @@
                 );
               }).join('') +
             `</div>`
-          : `<div class="relay-sub" style="padding:8px 2px;">当前 <strong>0</strong> 个已授权标签页（扩展后台处于 0 连接零开销休眠态；在浏览器工具栏点击 Prism 受控桥图标并点「授权操控当前标签页」后会实时显示在此处）。</div>`;
+          : `<div class="relay-sub" style="padding:8px 2px;">${isAutopilotMode
+              ? '当前 <strong>0</strong> 个可操作普通网页（空白页、<code>chrome://*</code> 以及 <strong>Vaultwarden / 密码库 / 支付收银台</strong>均已自动硬隔离屏蔽；打开任意普通网页即自动就绪）。'
+              : '当前 <strong>0</strong> 个已授权标签页（在浏览器工具栏点击 Prism 图标并点「授权操控当前标签页」后会实时显示在此处）。'}</div>`;
 
         const winRowsHtml = windows.length
           ? `<div class="cua-live-list">` +
@@ -7981,13 +7999,13 @@
           `<article class="relay-card">` +
             `<div class="relay-card-head">` +
               `<div class="search-card-meta">` +
-                `<span class="relay-title">🎯 已授权标签页 (ARMED) &amp; 可观测桌面窗口</span>` +
+                `<span class="relay-title">🎯 ${isAutopilotMode ? '可操作网页标签页 &amp; 桌面窗口' : '已授权标签页 (ARMED) &amp; 可观测桌面窗口'}</span>` +
               `</div>` +
               `<button type="button" class="mini-btn is-primary" data-cua-action="refresh" ${st.loading ? 'disabled' : ''}>↻ 刷新列表</button>` +
             `</div>` +
             `<div class="relay-section-head" style="margin-top:2px;">` +
-              `<span class="relay-section-head-left">🌐 当前已授权浏览器标签页 (${armedTabs.length})</span>` +
-              `<span style="font-weight:400;font-size:10.5px;">跨源跳转自动撤权</span>` +
+              `<span class="relay-section-head-left">🌐 ${isAutopilotMode ? `当前可操作普通网页 (${armedTabs.length})` : `当前已授权浏览器标签页 (${armedTabs.length})`}</span>` +
+              `<span style="font-weight:400;font-size:10.5px;">${isAutopilotMode ? '密码库与收银台自动硬屏蔽' : '跨源跳转自动撤权'}</span>` +
             `</div>` +
             armedRowsHtml +
             `<div class="relay-section-head" style="margin-top:8px;">` +
@@ -8380,7 +8398,7 @@
               appState.cua.acting = true;
               renderCua();
               showToast('已在桌面打开本机 DPAPI 盲注配置窗口，请在弹窗中保存');
-              const res = await callServerTool('cua_bridge_vault_setup', {});
+              const res = await callServerTool('cua_bridge_vault_setup', {}, 190000);
               appState.cua.acting = false;
               showToast(res?.message || res?.error || '配置完成', !res?.ok);
               await loadCuaTab({ silent: true });
