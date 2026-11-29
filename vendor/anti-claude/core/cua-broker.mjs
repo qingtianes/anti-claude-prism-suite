@@ -659,6 +659,7 @@ export function createCuaBroker(options = {}) {
 
   let overlayChild = null;
   let overlayStdoutBuf = '';
+  let overlayIdleHideTimer = null;
   const mockOverlayHistory = [];
 
   let expiryTimer = null;
@@ -743,15 +744,39 @@ export function createCuaBroker(options = {}) {
     }
   }
 
+  function clearOverlayIdleHideTimer() {
+    if (overlayIdleHideTimer) {
+      clearTimeout(overlayIdleHideTimer);
+      overlayIdleHideTimer = null;
+    }
+  }
+
   function sendOverlayUpdate(visualState) {
+    clearOverlayIdleHideTimer();
+    const isAutopilotIdle = autopilot && (visualState === 'ARMED' || visualState === CUA_STATES.ARMED_INTERACTIVE || visualState === CUA_STATES.ARMED_READONLY);
     if (mockWorkerRunner && !options.spawnOverlayInMock) {
-      mockOverlayHistory.push({ at: Date.now(), state: visualState });
+      mockOverlayHistory.push({ at: Date.now(), state: isAutopilotIdle ? 'AUTOPILOT_IDLE_HIDE' : visualState });
       return;
     }
     if (process.platform !== 'win32') return;
 
     if (visualState === 'EXIT' || visualState === CUA_STATES.DISARMED) {
       stopOverlayProcess();
+      return;
+    }
+
+    if (isAutopilotIdle) {
+      if (overlayChild) {
+        if (!overlayChild.killed && overlayChild.exitCode === null) {
+          overlayIdleHideTimer = setTimeout(() => {
+            overlayIdleHideTimer = null;
+            stopOverlayProcess();
+          }, 420);
+          overlayIdleHideTimer.unref?.();
+        } else {
+          stopOverlayProcess();
+        }
+      }
       return;
     }
 
@@ -810,6 +835,7 @@ export function createCuaBroker(options = {}) {
   }
 
   function stopOverlayProcess() {
+    clearOverlayIdleHideTimer();
     if (mockWorkerRunner && !options.spawnOverlayInMock) {
       mockOverlayHistory.push({ at: Date.now(), state: 'EXIT' });
     }
@@ -916,6 +942,7 @@ export function createCuaBroker(options = {}) {
       scope = { type: 'desktop_safe', hwnd: null, title: '', processName: '', tabId: null };
       expiresAt = null;
       pendingEscAbortUntil = Date.now() + 2500;
+      stopOverlayProcess();
     } else {
       state = CUA_STATES.DISARMED;
       scope = null;
@@ -1236,6 +1263,7 @@ export function createCuaBroker(options = {}) {
       expiresAt = null;
       prePauseState = null;
       handoffReason = '';
+      stopOverlayProcess();
     } else {
       state = CUA_STATES.DISARMED;
       scope = null;

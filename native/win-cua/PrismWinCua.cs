@@ -5800,7 +5800,7 @@ namespace AntiClaudePrismWinCua
                 EscEmergencyGuard overlayEscGuard = null;
                 System.Windows.Forms.Timer escPollTimer = null;
                 bool escEmitted = false;
-                bool escSuspended = false;
+                bool escSuspended = true;
 
                 ThreadStart emitEscOnce = delegate
                 {
@@ -5823,6 +5823,7 @@ namespace AntiClaudePrismWinCua
                 };
 
                 overlayEscGuard = new EscEmergencyGuard(emitEscOnce);
+                overlayEscGuard.TemporarilySuspendHotKey();
                 escPollTimer = new System.Windows.Forms.Timer();
                 escPollTimer.Interval = 45;
                 escPollTimer.Tick += delegate
@@ -5903,7 +5904,7 @@ namespace AntiClaudePrismWinCua
                                                         pill.ApplyStateUpdate("EXECUTING");
                                                         return;
                                                     }
-                                                    if (upper == "EXIT" || upper == "DISARMED" || upper == "PAUSED_HANDOFF")
+                                                    if (upper == "EXIT" || upper == "DISARMED" || upper == "PAUSED_HANDOFF" || upper == "ARMED" || upper == "ARMED_READONLY" || upper == "ARMED_INTERACTIVE")
                                                     {
                                                         escSuspended = true;
                                                         if (overlayEscGuard != null)
@@ -5911,14 +5912,20 @@ namespace AntiClaudePrismWinCua
                                                             overlayEscGuard.TemporarilySuspendHotKey();
                                                             overlayEscGuard.ClearSyntheticMessages();
                                                         }
-                                                        if (!vcursor.IsDisposed) vcursor.HideImmediate();
+                                                        if (upper == "EXIT" || upper == "DISARMED" || upper == "PAUSED_HANDOFF")
+                                                        {
+                                                            if (!vcursor.IsDisposed) vcursor.HideImmediate();
+                                                        }
                                                     }
-                                                    else if (upper == "ARMED" || upper == "ARMED_READONLY" || upper == "ARMED_INTERACTIVE" || upper == "EXECUTING")
+                                                    else if (upper == "EXECUTING")
                                                     {
                                                         if (overlayEscGuard != null)
                                                         {
                                                             overlayEscGuard.ClearSyntheticMessages();
-                                                            overlayEscGuard.RegisterEscHotKey();
+                                                            if (escSuspended)
+                                                            {
+                                                                overlayEscGuard.RegisterEscHotKey();
+                                                            }
                                                         }
                                                         escSuspended = false;
                                                     }

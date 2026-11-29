@@ -113,6 +113,8 @@
     inlineEditHelper: boolValidator,
     sessionFork: boolValidator,
     composerFileDrop: boolValidator,
+    longPasteToTxt: boolValidator,
+    longPasteThreshold: (v) => (Number.isFinite(Number(v)) ? clampRangeInt(v, 500, 100000, 2000) : undefined),
     wslExplorerRevealFix: boolValidator,
     fastWindowRestore: boolValidator
   });

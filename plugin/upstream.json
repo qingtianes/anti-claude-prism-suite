@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updatedAt": "2026-11-28",
+  "updatedAt": "2026-11-29",
   "principle": "Selective adoption only: inspect breaking host/credential changes first, surface useful/fun ideas for user approval, never copy-paste wholesale or import GPL-3.0 code.",
   "upstreams": {
     "antiClaude": {
@@ -36,8 +36,8 @@
       "license": "MIT",
       "absorptionPolicy": "selective-feature-ideas",
       "adoptionBoundary": "关注 Antigravity 凭据库路径变动与有趣轻量小工具/视觉创意；不照搬全盘重写与闭环强耦合逻辑。",
-      "baselineTag": "v2.17.1",
-      "baselineCommit": "a08b1f2",
+      "baselineTag": "v2.17.3",
+      "baselineCommit": "2f4bbb1",
       "watchedPaths": [
         "lib/credential-vault.mjs",
         "extensions/",

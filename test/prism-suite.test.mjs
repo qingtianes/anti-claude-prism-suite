@@ -4578,8 +4578,8 @@ test('v0.9.3 Anti-Claude v3.1.10 compat, placeholder-masked thought translation,
   const parsedUp = JSON.parse(rootUp);
   assert.equal(parsedUp.upstreams.antiClaude.baselineTag, 'v3.1.10');
   assert.equal(parsedUp.upstreams.antiClaude.baselineCommit, 'c49103c');
-  assert.equal(parsedUp.upstreams.agyPowertools.baselineTag, 'v2.17.1');
-  assert.equal(parsedUp.upstreams.agyPowertools.baselineCommit, 'a08b1f2');
+  assert.equal(parsedUp.upstreams.agyPowertools.baselineTag, 'v2.17.3');
+  assert.equal(parsedUp.upstreams.agyPowertools.baselineCommit, '2f4bbb1');
 
   const daemonSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'core', 'daemon.mjs'), 'utf8');
   const customSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
@@ -5380,6 +5380,332 @@ test('v0.9.6 Codex-style Autopilot CUA/Chrome + zero-dep Vaultwarden E2EE Blind 
     stopPoll = true;
     if (broker) await broker.stop();
     if (pollLoop) await pollLoop.catch(() => {});
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('33. Clean-Room Long-Paste Auto-Convert to .txt & Autopilot Overlay Idle Hide', async () => {
+  const vmMod = await import('node:vm');
+  const repoRoot = REPO;
+
+  // 1. Verify upstream.json and plugin/upstream.json byte-identical parity & agyPowertools v2.17.3 baseline
+  const rootUp = fs.readFileSync(path.join(repoRoot, 'upstream.json'), 'utf8');
+  const plugUp = fs.readFileSync(path.join(repoRoot, 'plugin', 'upstream.json'), 'utf8');
+  assert.equal(rootUp, plugUp, 'upstream.json and plugin/upstream.json must stay byte-identical');
+  const parsedUp = JSON.parse(rootUp);
+  assert.equal(parsedUp.upstreams.agyPowertools.baselineTag, 'v2.17.3');
+  assert.equal(parsedUp.upstreams.agyPowertools.baselineCommit, '2f4bbb1');
+
+  // 2. Verify account-manager UI prefs sanitizer preserves longPasteToTxt & clamps longPasteThreshold
+  const { sanitizePrismUiPrefs } = await import(
+    pathToFileURL(path.join(repoRoot, 'plugin', 'server', 'account-manager.mjs')).href
+  );
+  const sanitized = sanitizePrismUiPrefs({ longPasteToTxt: true, longPasteThreshold: 4000 });
+  assert.equal(sanitized.longPasteToTxt, true);
+  assert.equal(sanitized.longPasteThreshold, 4000);
+  const clamped = sanitizePrismUiPrefs({ longPasteToTxt: false, longPasteThreshold: 50 });
+  assert.equal(clamped.longPasteToTxt, false);
+  assert.equal(clamped.longPasteThreshold, 500);
+
+  // 3. Execute prism-suite-workflow.js inside VM sandbox to test real DOM paste capture & error recovery
+  const docListeners = [];
+  const toasts = [];
+  const prefsStore = {};
+  let registeredSection = null;
+  let insertedFallbackText = '';
+
+  class MockElement {
+    constructor(tagName = 'DIV', attrs = {}) {
+      this.tagName = tagName.toUpperCase();
+      this.nodeType = 1;
+      this.attrs = { ...attrs };
+      this.parentElement = null;
+      this.children = [];
+      this.isConnected = true;
+      this.classList = { add() {}, remove() {}, contains() { return false; } };
+    }
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    removeAttribute(k) { delete this.attrs[k]; }
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+    focus() {}
+    matches(sel) {
+      const parts = String(sel || '').split(',').map((s) => s.trim()).filter(Boolean);
+      return parts.some((p) => {
+        if (p === '[contenteditable="true"]') return this.attrs.contenteditable === 'true';
+        if (p === '[id="antigravity.agentSidePanelInputBox"]') return this.attrs.id === 'antigravity.agentSidePanelInputBox';
+        if (p === '.surface-composer-card') return String(this.attrs.class || '').includes('surface-composer-card');
+        if (p === '[data-wf-paste-threshold]') return Object.prototype.hasOwnProperty.call(this.attrs, 'data-wf-paste-threshold');
+        if (p === 'textarea') return this.tagName === 'TEXTAREA';
+        if (p === 'input') return this.tagName === 'INPUT';
+        return false;
+      });
+    }
+    closest(sel) {
+      let cur = this;
+      while (cur) {
+        if (typeof cur.matches === 'function' && cur.matches(sel)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+    querySelectorAll() { return []; }
+    querySelector() { return null; }
+    dispatchEvent(ev) {
+      if (ev && ev.type === 'beforeinput' && ev.inputType === 'insertText') {
+        insertedFallbackText = ev.data;
+      }
+      return true;
+    }
+  }
+
+  const composerBox = new MockElement('DIV', { id: 'antigravity.agentSidePanelInputBox', class: 'surface-composer-card' });
+  const editable = new MockElement('DIV', { contenteditable: 'true' });
+  editable.parentElement = composerBox;
+
+  let existingAttachments = [];
+  const attachedFiles = [];
+  let shouldRejectAttach = false;
+
+  composerBox.__reactFiber$cleanroom = {
+    return: {
+      memoizedProps: {
+        inputBoxRef: {
+          current: {
+            supportedMimeTypes: new Map([['text/plain', true]]),
+            getMediaAttachments: () => existingAttachments,
+            attachFiles: async (files) => {
+              if (shouldRejectAttach) throw new Error('IPC_ATTACH_FAILED');
+              for (const f of files) {
+                attachedFiles.push(f);
+                existingAttachments.push({ description: f.name, name: f.name });
+              }
+            },
+            lexicalRef: { current: { focus() {} } }
+          }
+        }
+      },
+      return: null
+    }
+  };
+
+  let execCommandEnabled = true;
+  const mockDocument = {
+    title: 'Antigravity (WSL: Ubuntu)',
+    hidden: false,
+    defaultView: null,
+    addEventListener(type, fn, opts) {
+      docListeners.push({ type, fn, capture: Boolean(opts && opts.capture) });
+    },
+    removeEventListener() {},
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    getElementById(id) { return id === 'antigravity.agentSidePanelInputBox' ? composerBox : null; },
+    execCommand(cmd, _ui, val) {
+      if (!execCommandEnabled) return false;
+      if (cmd === 'insertText') {
+        insertedFallbackText = val;
+        return true;
+      }
+      return false;
+    }
+  };
+
+  const mockWindow = {
+    Element: MockElement,
+    Node: MockElement,
+    HTMLInputElement: class extends MockElement {},
+    File,
+    Blob,
+    TextEncoder,
+    URL,
+    CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+    InputEvent: class { constructor(t, o) { Object.assign(this, { type: t }, o); } },
+    AbortController,
+    document: mockDocument,
+    location: { href: 'http://127.0.0.1:19999/' },
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {},
+    getSelection() { return null; },
+    __agPrismBus: {
+      version: 4,
+      registerDefaults(defs) { Object.assign(prefsStore, defs); },
+      getPrefs: () => ({ ...prefsStore }),
+      setPref(k, v) { prefsStore[k] = v; },
+      showToast(msg) { toasts.push(msg); },
+      registerPanelSection(spec) { registeredSection = spec; },
+      unregisterPanelSection() {},
+      registerOutlineAction() {},
+      unregisterOutlineAction() {},
+      subscribe() { return () => {}; },
+      onCleanup() {}
+    }
+  };
+  mockDocument.defaultView = mockWindow;
+  mockWindow.window = mockWindow;
+  mockWindow.globalThis = mockWindow;
+
+  const wfCode = fs.readFileSync(path.join(repoRoot, 'extensions', 'prism-suite-workflow.js'), 'utf8');
+  vmMod.runInNewContext(wfCode, mockWindow, { filename: 'prism-suite-workflow.js' });
+
+  assert.equal(prefsStore.longPasteToTxt, true);
+  assert.equal(prefsStore.longPasteThreshold, 2000);
+  assert.ok(registeredSection, 'Workflow panel section must register');
+  const renderedHtml = registeredSection.render(prefsStore, { activeTab: 'all' });
+  assert.match(renderedHtml, /data-wf-toggle="longPasteToTxt"/);
+  assert.match(renderedHtml, /data-wf-paste-threshold="2000"/);
+
+  function firePaste(text, extraClip = {}) {
+    const ev = {
+      type: 'paste',
+      target: editable,
+      defaultPrevented: false,
+      stoppedImmediate: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() {},
+      stopImmediatePropagation() { this.stoppedImmediate = true; },
+      clipboardData: {
+        files: extraClip.files || [],
+        items: extraClip.items || [{ kind: 'string', type: 'text/plain' }],
+        getData: (mime) => (mime === 'text/plain' ? text : '')
+      }
+    };
+    for (const l of docListeners.filter((x) => x.type === 'paste' && x.capture)) {
+      l.fn(ev);
+      if (ev.stoppedImmediate) break;
+    }
+    return ev;
+  }
+
+  // (a) Short paste (< 2000 chars) passes through untouched
+  const shortEv = firePaste('short log line '.repeat(20));
+  assert.equal(shortEv.defaultPrevented, false);
+  assert.equal(attachedFiles.length, 0);
+
+  // (b) Long log paste (>= 2000 chars) in WSL auto-converts to pasted-1.txt
+  const longLog1 = '[2026-11-29 09:40:00] ERROR stack frame\n'.repeat(65);
+  const longEv1 = firePaste(longLog1);
+  assert.equal(longEv1.defaultPrevented, true);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(attachedFiles.length, 1);
+  assert.equal(attachedFiles[0].name, 'pasted-1.txt');
+  assert.equal(await attachedFiles[0].text(), longLog1);
+  assert.ok(toasts.some((m) => m.includes('pasted-1.txt')), 'Must emit toast for converted .txt attachment');
+
+  // (c) Concurrent rapid back-to-back pastes before attachFiles resolves must reserve distinct names (pasted-2.txt, pasted-3.txt)
+  let releasePendingAttach = null;
+  const origAttach = composerBox.__reactFiber$cleanroom.return.memoizedProps.inputBoxRef.current.attachFiles;
+  composerBox.__reactFiber$cleanroom.return.memoizedProps.inputBoxRef.current.attachFiles = async (files) => {
+    await new Promise((r) => {
+      const prev = releasePendingAttach;
+      releasePendingAttach = () => { if (prev) prev(); r(); };
+    });
+    return origAttach(files);
+  };
+  const concEv1 = firePaste(longLog1);
+  const concEv2 = firePaste(longLog1);
+  assert.equal(concEv1.defaultPrevented, true);
+  assert.equal(concEv2.defaultPrevented, true);
+  releasePendingAttach();
+  await new Promise((r) => setTimeout(r, 25));
+  composerBox.__reactFiber$cleanroom.return.memoizedProps.inputBoxRef.current.attachFiles = origAttach;
+  assert.equal(attachedFiles.length, 3);
+  assert.equal(attachedFiles[1].name, 'pasted-2.txt');
+  assert.equal(attachedFiles[2].name, 'pasted-3.txt');
+
+  // (d) Threshold selector switch to 4K via Popover click handler
+  const thBtn = new MockElement('BUTTON', { 'data-wf-paste-threshold': '4000' });
+  assert.equal(registeredSection.onClick({ target: thBtn }), true);
+  assert.equal(prefsStore.longPasteThreshold, 4000);
+  const midEv = firePaste('x'.repeat(2600));
+  assert.equal(midEv.defaultPrevented, false, '2600 chars must not intercept when threshold is 4000');
+
+  // (e) Max 5 attachments fallback & >1MB fallback & remote SSH fallback & file paste fallback
+  prefsStore.longPasteThreshold = 2000;
+  existingAttachments = Array.from({ length: 5 }, (_, i) => ({ name: `pasted-${i + 1}.txt` }));
+  assert.equal(firePaste(longLog1).defaultPrevented, false, 'Must fall back natively when 5 attachments reached');
+
+  existingAttachments = [];
+  assert.equal(firePaste('A'.repeat(1024 * 1024 + 32)).defaultPrevented, false, 'Must fall back natively when >1 MiB');
+  assert.equal(
+    firePaste(longLog1, { files: [new File(['img'], 'a.png', { type: 'image/png' })] }).defaultPrevented,
+    false,
+    'Must not intercept clipboard containing files'
+  );
+
+  mockDocument.title = 'Antigravity (SSH: remote-dev)';
+  assert.equal(firePaste(longLog1).defaultPrevented, false, 'Must skip remote SSH window');
+  mockDocument.title = 'Antigravity (WSL: Ubuntu)';
+
+  // (f) Async attachFiles failure restores full text without data loss (both execCommand and beforeinput paths)
+  shouldRejectAttach = true;
+  insertedFallbackText = '';
+  const failEv1 = firePaste(longLog1);
+  assert.equal(failEv1.defaultPrevented, true);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(insertedFallbackText, longLog1, 'Must restore full pasted text via execCommand on attach rejection');
+
+  execCommandEnabled = false;
+  insertedFallbackText = '';
+  const failEv2 = firePaste(longLog1);
+  assert.equal(failEv2.defaultPrevented, true);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(insertedFallbackText, longLog1, 'Must restore full pasted text via beforeinput when execCommand returns false');
+
+  // 4. Autopilot CUA Broker hides idle ARMED overlay instead of leaving permanent desktop bar
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-overlay-auto-'));
+  let autoBroker = null;
+  try {
+    const { createCuaBroker } = await import(
+      pathToFileURL(path.join(repoRoot, 'vendor', 'anti-claude', 'core', 'cua-broker.mjs')).href
+    );
+    const { createPrismCuaServer } = await import(
+      pathToFileURL(path.join(repoRoot, 'plugin-cua', 'server', 'index.mjs')).href
+    );
+    autoBroker = createCuaBroker({
+      homeDir: tmp,
+      prismSuiteDir: path.join(tmp, 'suite'),
+      allowNonWin32ForTest: true,
+      autopilot: true,
+      port: 0,
+      wslPort: 0,
+      discoverWslGeminiDirs: () => [],
+      mockWorkerRunner: async ({ cmd }) => {
+        if (cmd === 'observe') {
+          return {
+            ok: true,
+            windows: [{ hwnd: '0x00551100', title: 'Demo - Notepad', processName: 'Notepad.exe', bounds: { x: 0, y: 0, width: 600, height: 400 } }]
+          };
+        }
+        if (cmd === 'act') {
+          return { ok: true, delivery: 'uia_invoke', x: 100, y: 120, op: 'click' };
+        }
+        return { ok: true };
+      }
+    });
+    await autoBroker.start();
+    const cuaSrv = createPrismCuaServer({
+      brokerFilePath: path.join(tmp, 'suite', 'cua-broker.json'),
+      minPacingMs: 0
+    });
+    await cuaSrv.handleToolCall('cua_observe', { target: 'desktop', windowId: '0x00551100' });
+    const actRes = await cuaSrv.handleToolCall('cua_act', {
+      target: 'desktop',
+      windowId: '0x00551100',
+      actions: [{ op: 'click', x: 100, y: 120 }]
+    });
+    assert.equal(actRes.structuredContent.ok, true);
+    const states = autoBroker.mockOverlayHistory.map((h) => h.state);
+    assert.ok(states.includes('EXECUTING'), 'Must show EXECUTING pill while action runs');
+    assert.ok(states.includes('AUTOPILOT_IDLE_HIDE'), 'Autopilot must auto-hide overlay upon returning to idle');
+    assert.ok(!states.includes('ARMED'), 'Autopilot must not leave permanent ARMED bar on screen');
+
+    // Also verify PrismWinCua.cs suspends Esc hotkey during idle ARMED and only activates on EXECUTING
+    const csSrc = fs.readFileSync(path.join(repoRoot, 'native', 'win-cua', 'PrismWinCua.cs'), 'utf8');
+    assert.match(csSrc, /else if \(upper == "EXECUTING"\)/);
+  } finally {
+    if (autoBroker) await autoBroker.stop();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

@@ -29,11 +29,16 @@
 
   const MAX_CANVAS_DIM = 4096;
   const I18N_MAX_NODES_PER_PASS = 600;
+  const LONG_PASTE_MAX_UTF8_BYTES = 1024 * 1024;
+  const LONG_PASTE_MAX_ATTACHMENTS = 5;
+  const LONG_PASTE_THRESHOLD_PRESETS = Object.freeze([1000, 2000, 4000, 8000]);
   const DEFAULT_PREFS = Object.freeze({
     imageContextMenu: true,
     cleanCopy: true,
     sshPaste: true,
     composerFileDrop: true,
+    longPasteToTxt: true,
+    longPasteThreshold: 2000,
     wslExplorerRevealFix: true,
     fastWindowRestore: false,
     i18nExtraMode: 'off',
@@ -42,6 +47,36 @@
   });
 
   const VALID_I18N_MODES = new Set(['off', 'zh-CN', 'zh-TW', 'en']);
+
+  function clampLongPasteThreshold(val) {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return 2000;
+    return Math.max(500, Math.min(100000, Math.round(num)));
+  }
+
+  function pickNextPastedTxtFilename(existingAttachments, reservedLowerSet) {
+    const used = new Set(reservedLowerSet || []);
+    if (Array.isArray(existingAttachments)) {
+      for (let i = 0; i < existingAttachments.length; i++) {
+        const item = existingAttachments[i];
+        const rawName = String((item && (item.description || item.name || item.fileName)) || '').trim().toLowerCase();
+        if (rawName) used.add(rawName);
+      }
+    }
+    let idx = 1;
+    while (used.has(`pasted-${idx}.txt`)) idx++;
+    return `pasted-${idx}.txt`;
+  }
+
+  function measureUtf8Bytes(str) {
+    if (typeof Blob === 'function') {
+      try { return new Blob([str]).size; } catch {}
+    }
+    if (typeof TextEncoder === 'function') {
+      try { return new TextEncoder().encode(str).length; } catch {}
+    }
+    return String(str || '').length;
+  }
 
   /* ==========================================================================
    * Shared Pure Utilities
@@ -851,6 +886,10 @@
         cleanCopy: p.cleanCopy !== false,
         sshPaste: p.sshPaste !== false,
         composerFileDrop: p.composerFileDrop !== false,
+        longPasteToTxt: p.longPasteToTxt !== false,
+        longPasteThreshold: clampLongPasteThreshold(p.longPasteThreshold),
+        wslExplorerRevealFix: p.wslExplorerRevealFix !== false,
+        fastWindowRestore: p.fastWindowRestore === true,
         i18nExtraMode: i18nMode,
         inlineEditHelper: p.inlineEditHelper !== false,
         sessionFork: p.sessionFork !== false
@@ -1953,6 +1992,231 @@
         } catch {}
       }
     }, { capture: false, signal });
+
+    /* ========================================================================
+     * 3c. Composer Long-Paste Auto-Convert to Native .txt Attachment
+     *     (Clean-Room: converts oversized plain-text logs/snippets into native
+     *      session-private pasted-N.txt attachments with full-text error fallback)
+     * ======================================================================== */
+    const LONG_PASTE_EXCLUDED_SELECTOR = [
+      '.ag-ps-inline-editor',
+      '#ag-ps-popover',
+      '#ag-ps-outline',
+      '#ag-ps-img-menu',
+      '[data-testid="ssh-connect-dialog"]',
+      '[data-testid="agy-inline-edit-host"]',
+      '[data-agy-powertools-root]',
+      '[data-agy-management-page]',
+      '.monaco-editor',
+      '.monaco-diff-editor',
+      '.cm-editor',
+      '.xterm',
+      'input',
+      'textarea'
+    ].join(', ');
+
+    const LONG_PASTE_COMPOSER_SELECTOR = [
+      '[id="antigravity.agentSidePanelInputBox"]',
+      '.surface-composer-card',
+      '[data-testid="agent-input-box"]',
+      '[data-testid*="composer"]',
+      '[aria-label="Message input"]',
+      '[data-agy-original-aria-label="Message input"]'
+    ].join(', ');
+
+    function isRemoteSshSessionWindow() {
+      if (window.sshRemote && window.sshRemote.kind === 'ssh') return true;
+      const title = String((typeof document !== 'undefined' && document && document.title) || '');
+      return /\(SSH:\s*[^)]+\)/i.test(title) || /\[SSH:\s*[^\]]+\]/i.test(title);
+    }
+
+    function getActiveFiberNode(domEl) {
+      if (!domEl || typeof domEl !== 'object') return null;
+      let fiberKey = '';
+      const keys = Object.keys(domEl);
+      for (let i = 0; i < keys.length; i++) {
+        if (keys[i].startsWith('__reactFiber$')) {
+          fiberKey = keys[i];
+          break;
+        }
+      }
+      if (!fiberKey) return null;
+      let fiber = domEl[fiberKey] || null;
+      let root = fiber;
+      let guard = 0;
+      while (root && root.return && guard++ < 120) {
+        root = root.return;
+      }
+      if (root && root.stateNode && root.stateNode.current && root.stateNode.current !== root) {
+        fiber = (fiber && fiber.alternate) || fiber;
+      }
+      return fiber;
+    }
+
+    function extractComposerAttachHandle(cand) {
+      if (!cand || typeof cand !== 'object') return null;
+      if (typeof cand.attachFiles === 'function') return cand;
+      if (cand.inputBoxRef && cand.inputBoxRef.current && typeof cand.inputBoxRef.current.attachFiles === 'function') {
+        return cand.inputBoxRef.current;
+      }
+      if (cand.value && cand.value.inputBoxRef && cand.value.inputBoxRef.current && typeof cand.value.inputBoxRef.current.attachFiles === 'function') {
+        return cand.value.inputBoxRef.current;
+      }
+      return null;
+    }
+
+    function resolveNativeComposerAttachHandle(editableEl) {
+      const seeds = [editableEl];
+      const hostBox = editableEl && typeof editableEl.closest === 'function'
+        ? editableEl.closest('[id="antigravity.agentSidePanelInputBox"], .surface-composer-card, [data-testid="agent-input-box"]')
+        : null;
+      if (hostBox && hostBox !== editableEl) seeds.push(hostBox);
+
+      for (let s = 0; s < seeds.length; s++) {
+        let f = getActiveFiberNode(seeds[s]);
+        for (let depth = 0; f && depth < 50; depth++, f = f.return) {
+          const fromProps = extractComposerAttachHandle(f.memoizedProps);
+          if (fromProps) return fromProps;
+          const fromState = extractComposerAttachHandle(f.stateNode);
+          if (fromState) return fromState;
+          let ctx = f.dependencies && f.dependencies.firstContext;
+          let ctxGuard = 0;
+          while (ctx && ctxGuard++ < 24) {
+            const fromCtx = extractComposerAttachHandle(ctx.memoizedValue);
+            if (fromCtx) return fromCtx;
+            ctx = ctx.next;
+          }
+        }
+      }
+      return null;
+    }
+
+    function composerAllowsPlainTextAttach(handle) {
+      const mimes = handle && handle.supportedMimeTypes;
+      if (!mimes || typeof mimes !== 'object') return true;
+      if (typeof mimes.get === 'function') return mimes.get('text/plain') !== false;
+      if (Object.prototype.hasOwnProperty.call(mimes, 'text/plain')) return mimes['text/plain'] !== false;
+      return true;
+    }
+
+    function restoreFullPastedTextFallback(editableEl, rawText, handle) {
+      if (!editableEl || !rawText) return;
+      try {
+        const lex = handle && handle.lexicalRef && handle.lexicalRef.current;
+        if (lex && typeof lex.focus === 'function') lex.focus();
+      } catch {}
+      try {
+        if (typeof editableEl.focus === 'function') editableEl.focus();
+      } catch {}
+      let inserted = false;
+      if (typeof document.execCommand === 'function') {
+        try {
+          inserted = Boolean(document.execCommand('insertText', false, rawText));
+        } catch {
+          inserted = false;
+        }
+      }
+      if (!inserted && typeof editableEl.dispatchEvent === 'function') {
+        try {
+          const EvCtor = (document.defaultView && document.defaultView.InputEvent) || window.InputEvent;
+          if (typeof EvCtor === 'function') {
+            editableEl.dispatchEvent(new EvCtor('beforeinput', {
+              inputType: 'insertText',
+              data: rawText,
+              bubbles: true,
+              cancelable: true
+            }));
+          }
+        } catch {}
+      }
+    }
+
+    const inFlightPasteNames = new Set();
+    addCleanup(() => inFlightPasteNames.clear());
+
+    function hasAttachmentNamed(handle, lowerTarget) {
+      try {
+        const list = typeof handle.getMediaAttachments === 'function' ? handle.getMediaAttachments() : [];
+        if (!Array.isArray(list)) return false;
+        return list.some((it) => String((it && (it.description || it.name || it.fileName)) || '').trim().toLowerCase() === lowerTarget);
+      } catch {
+        return false;
+      }
+    }
+
+    function notifyWorkflowToast(message) {
+      try {
+        const notifyFn = typeof bus.showToast === 'function' ? bus.showToast : bus.toast;
+        if (typeof notifyFn === 'function') notifyFn.call(bus, message);
+      } catch {}
+    }
+
+    document.addEventListener('paste', (e) => {
+      if (disposed || e.defaultPrevented) return;
+      const curPrefs = getPrefs();
+      if (!curPrefs.longPasteToTxt) return;
+
+      const rawNode = e.target;
+      const targetEl = rawNode && rawNode.nodeType === 3 ? rawNode.parentElement : rawNode;
+      if (!targetEl || typeof targetEl.closest !== 'function') return;
+      if (targetEl.closest(LONG_PASTE_EXCLUDED_SELECTOR)) return;
+
+      const editable = targetEl.closest('[contenteditable="true"]');
+      if (!editable || !editable.closest(LONG_PASTE_COMPOSER_SELECTOR)) return;
+
+      const clip = e.clipboardData;
+      if (!clip) return;
+      if (clip.files && clip.files.length > 0) return;
+      if (clip.items && Array.from(clip.items).some((it) => it && it.kind === 'file')) return;
+
+      const pasted = typeof clip.getData === 'function' ? String(clip.getData('text/plain') || '') : '';
+      if (!pasted || pasted.length < curPrefs.longPasteThreshold || !pasted.trim()) return;
+      if (measureUtf8Bytes(pasted) > LONG_PASTE_MAX_UTF8_BYTES) return;
+      if (isRemoteSshSessionWindow() || typeof File !== 'function') return;
+
+      const attachHandle = resolveNativeComposerAttachHandle(editable);
+      if (!attachHandle || typeof attachHandle.attachFiles !== 'function') return;
+      if (!composerAllowsPlainTextAttach(attachHandle)) return;
+
+      let existing = [];
+      try {
+        const curAtt = typeof attachHandle.getMediaAttachments === 'function' ? attachHandle.getMediaAttachments() : [];
+        if (Array.isArray(curAtt)) existing = curAtt;
+      } catch {}
+      if (existing.length + inFlightPasteNames.size >= LONG_PASTE_MAX_ATTACHMENTS) return;
+
+      const fileName = pickNextPastedTxtFilename(existing, inFlightPasteNames);
+      const lowerName = fileName.toLowerCase();
+      const txtFile = new File([pasted], fileName, { type: 'text/plain' });
+
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      inFlightPasteNames.add(lowerName);
+
+      const handleAttachFailure = () => {
+        inFlightPasteNames.delete(lowerName);
+        if (disposed) return;
+        if (hasAttachmentNamed(attachHandle, lowerName)) return;
+        if (!editable.isConnected) {
+          notifyWorkflowToast('超长文本转附件未完成，原内容仍在剪贴板可直接重新粘贴');
+          return;
+        }
+        restoreFullPastedTextFallback(editable, pasted, attachHandle);
+      };
+
+      try {
+        Promise.resolve(attachHandle.attachFiles([txtFile])).then(
+          () => {
+            inFlightPasteNames.delete(lowerName);
+            if (disposed) return;
+            notifyWorkflowToast(`已将超长粘贴（${pasted.length.toLocaleString('zh-CN')} 字符）转为附件 ${fileName}`);
+          },
+          handleAttachFailure
+        );
+      } catch {
+        handleAttachFailure();
+      }
+    }, { capture: true, signal });
 
     /* ========================================================================
      * 4. 2.34–2.35 & Swarm Incremental i18n Supplement (Zero Body Observer)
@@ -3114,8 +3378,28 @@
             `;
           }
 
+          const pasteThreshold = clampLongPasteThreshold(p.longPasteThreshold);
           return `
             <div class="ag-ps-toggle-list">
+              <div class="ag-ps-toggle-row">
+                <div class="ag-ps-toggle-label">
+                  <span>超长粘贴自动转 .txt 附件</span>
+                  <span class="ag-ps-toggle-sub">超长日志/代码自动转为会话私有附件，不撑爆输入框</span>
+                </div>
+                <button type="button" class="ag-ps-switch" data-wf-toggle="longPasteToTxt" data-on="${p.longPasteToTxt !== false ? '1' : '0'}" aria-label="超长粘贴自动转 .txt 附件"></button>
+              </div>
+              ${p.longPasteToTxt !== false ? `
+              <div class="ag-ps-subpanel">
+                <div class="ag-ps-toggle-row">
+                  <div class="ag-ps-toggle-label">
+                    <span>自动转附件字数阈值</span>
+                    <span class="ag-ps-toggle-sub">上限 1MB · 单条最多 5 附件自动回退</span>
+                  </div>
+                  <div class="ag-ps-seg-group">
+                    ${LONG_PASTE_THRESHOLD_PRESETS.map((th) => `<button type="button" class="ag-ps-seg-btn" data-wf-paste-threshold="${th}" data-selected="${pasteThreshold === th ? '1' : '0'}">${th / 1000}K</button>`).join('')}
+                  </div>
+                </div>
+              </div>` : ''}
               <div class="ag-ps-toggle-row">
                 <div class="ag-ps-toggle-label">
                   <span>输入框拖入或粘贴文件</span>
@@ -3201,6 +3485,16 @@
               } else {
                 runI18nPass();
               }
+              return true;
+            }
+            return false;
+          }
+
+          const pasteThBtn = target.closest('[data-wf-paste-threshold]');
+          if (pasteThBtn) {
+            const rawTh = Number(pasteThBtn.getAttribute('data-wf-paste-threshold'));
+            if (LONG_PASTE_THRESHOLD_PRESETS.includes(rawTh)) {
+              bus.setPref('longPasteThreshold', rawTh);
               return true;
             }
             return false;

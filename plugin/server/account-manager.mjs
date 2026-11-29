@@ -616,7 +616,7 @@ const PRISM_UI_BOOL_KEYS = new Set([
   'borderBeam', 'quotaRing', 'thinkingOrb', 'bubbleTint', 'compactLayout',
   'unreadBadge', 'keepOverviewOpen', 'alwaysOutlineRail', 'switchReturnHelper',
   'switchAutoReturn', 'autoDismissOnboarding', 'quotaHandoffAlert',
-  'imageContextMenu', 'cleanCopy', 'sshPaste', 'inlineEditHelper', 'sessionFork', 'composerFileDrop', 'wslExplorerRevealFix',
+  'imageContextMenu', 'cleanCopy', 'sshPaste', 'inlineEditHelper', 'sessionFork', 'composerFileDrop', 'longPasteToTxt', 'wslExplorerRevealFix',
   'showWorkbenchBtn', 'fastWindowRestore', 'ignoreReducedMotion',
   'opticalFacets', 'semanticAfterglow', 'compactQuotaPill', 'composerIntentSuggest'
 ]);
@@ -658,6 +658,10 @@ export function sanitizePrismUiPrefs(raw) {
   }
   if (Object.prototype.hasOwnProperty.call(src, 'bubbleTintStrength') && Number.isFinite(Number(src.bubbleTintStrength))) {
     out.bubbleTintStrength = clampInt(src.bubbleTintStrength, 10, 100, 22);
+    recognized++;
+  }
+  if (Object.prototype.hasOwnProperty.call(src, 'longPasteThreshold') && Number.isFinite(Number(src.longPasteThreshold))) {
+    out.longPasteThreshold = clampInt(src.longPasteThreshold, 500, 100000, 2000);
     recognized++;
   }
   for (const fk of PRISM_UI_FONT_KEYS) {

@@ -4981,7 +4981,7 @@ async function handleProjectRpcRequest(rawPayload, callerEntry = null) {
           'unreadBadge', 'keepOverviewOpen', 'alwaysOutlineRail', 'switchReturnHelper',
           'switchAutoReturn', 'autoDismissOnboarding', 'quotaHandoffAlert',
           'imageContextMenu', 'cleanCopy', 'sshPaste', 'inlineEditHelper',
-          'sessionFork', 'composerFileDrop', 'wslExplorerRevealFix', 'fastWindowRestore',
+          'sessionFork', 'composerFileDrop', 'longPasteToTxt', 'wslExplorerRevealFix', 'fastWindowRestore',
           'ignoreReducedMotion', 'opticalFacets', 'semanticAfterglow', 'compactQuotaPill',
           'composerIntentSuggest'
         ]);
@@ -5013,6 +5013,9 @@ async function handleProjectRpcRequest(rawPayload, callerEntry = null) {
               cnt++;
             } else if (k === 'bubbleTintStrength' && Number.isFinite(Number(obj[k]))) {
               out[k] = Math.max(10, Math.min(100, Math.round(Number(obj[k]))));
+              cnt++;
+            } else if (k === 'longPasteThreshold' && Number.isFinite(Number(obj[k]))) {
+              out[k] = Math.max(500, Math.min(100000, Math.round(Number(obj[k]))));
               cnt++;
             }
           }
