@@ -467,7 +467,7 @@ export function createVaultBlindBroker({
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
       body: JSON.stringify({ email }),
       redirect: 'error',
-      signal: AbortSignal.timeout(10000)
+      signal: AbortSignal.timeout(20000)
     });
     if (!preloginRes.ok) {
       throw Object.assign(new Error(`Vaultwarden prelogin 失败 (HTTP ${preloginRes.status})`), {
@@ -519,7 +519,7 @@ export function createVaultBlindBroker({
       },
       body: form.toString(),
       redirect: 'error',
-      signal: AbortSignal.timeout(12000)
+      signal: AbortSignal.timeout(25000)
     });
     if (!tokRes.ok) {
       let detail = '';
@@ -546,7 +546,7 @@ export function createVaultBlindBroker({
         'Accept': 'application/json'
       },
       redirect: 'error',
-      signal: AbortSignal.timeout(15000)
+      signal: AbortSignal.timeout(30000)
     });
     if (!syncRes.ok) {
       throw Object.assign(new Error(`Vaultwarden 同步密码库失败 (HTTP ${syncRes.status})`), {

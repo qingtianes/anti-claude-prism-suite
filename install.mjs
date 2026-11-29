@@ -311,6 +311,13 @@ function syncDirInPlace(srcDir, destDir, installed) {
 
   for (const existing of fs.readdirSync(destDir, { withFileTypes: true })) {
     if (isTransientInstallerTempName(existing.name)) continue;
+    if (
+      existing.isDirectory() &&
+      existing.name.toLowerCase() === 'bin' &&
+      fs.existsSync(path.join(destDir, existing.name, 'prism-win-cua.exe'))
+    ) {
+      continue;
+    }
     if (!wantedNames.has(existing.name)) {
       try {
         fs.rmSync(path.join(destDir, existing.name), { recursive: true, force: true });
