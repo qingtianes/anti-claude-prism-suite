@@ -3952,7 +3952,7 @@ function maskThoughtProtectedSpans(rawText) {
   out = out.replace(/\b(?:https?|file|vscode-webview):\/\/[^\s<>)"']+/gi, (m) => put(m));
   // 4) File paths with optional line references (linear non-backtracking)
   out = out.replace(
-    /(?:^|(?<=[\s([{"']))(?:\/[A-Za-z0-9._-]+){2,}(?::\d+(?:-\d+)?)?|[A-Za-z]:\\(?:[^\s<>:"|?*`\r\n\\]+\\)*[^\s<>:"|?*`\r\n\\]+/gm,
+    /(?:^|(?<=[\s([{"']))(?:\/[A-Za-z0-9._-]+){2,}(?:#L\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?|[A-Za-z]:\\(?:[^\s<>:"|?*`\r\n\\]+\\)*[^\s<>:"|?*`\r\n\\]+/gm,
     (m) => put(m)
   );
   // 5) Code identifiers (camelCase, PascalCase, snake_case, SCREAMING_SNAKE_CASE >= 4 chars, never touching ⟪P...⟫)
@@ -3965,7 +3965,7 @@ function maskThoughtProtectedSpans(rawText) {
 
 function unmaskThoughtProtectedSpans(text, originals) {
   if (!text || !Array.isArray(originals) || originals.length === 0) return text;
-  return String(text).replace(/⟪\s*P\s*(\d+)\s*⟫/gi, (full, numStr) => {
+  return String(text).replace(/(?:⟪|<<|《)\s*P\s*(\d+)\s*(?:⟫|>>|》)/gi, (full, numStr) => {
     const idx = Number(numStr);
     return Number.isInteger(idx) && idx >= 0 && idx < originals.length ? originals[idx] : full;
   });
@@ -4109,6 +4109,21 @@ export async function translateThoughtText(rawText, targetLang = 'zh-CN', opts =
     return { ok: true, translated: clipped, skipped: true };
   }
 
+  // Primary engine: Local Prism Model Hub T4/T3 lightweight fast models (immune to Google shared-proxy 302/429 blocks)
+  const hubTranslated = await translateMaskedViaModelHub(masked, tl, opts);
+  if (hubTranslated && hubTranslated.translatedMasked) {
+    const translated = unmaskThoughtProtectedSpans(hubTranslated.translatedMasked, originals);
+    setTranslateCacheEntry(cacheKey, translated);
+    return {
+      ok: true,
+      translated,
+      engine: 'model-hub',
+      model: hubTranslated.model,
+      truncated: rawTrimmed.length > 10000
+    };
+  }
+
+  // Fallback engine: Anonymous Google Translate dual-endpoint
   const fetchFn = typeof opts?.fetchFn === 'function' ? opts.fetchFn : fetch;
   try {
     const chunks = splitTextForTranslation(masked, 900);
@@ -4118,7 +4133,7 @@ export async function translateThoughtText(rawText, targetLang = 'zh-CN', opts =
     }
     const translated = unmaskThoughtProtectedSpans(out.join('\n\n'), originals);
     setTranslateCacheEntry(cacheKey, translated);
-    return { ok: true, translated, truncated: rawTrimmed.length > 10000 };
+    return { ok: true, translated, engine: 'google', truncated: rawTrimmed.length > 10000 };
   } catch (err) {
     return { ok: false, error: String(err?.name || err?.message || 'translate_failed') };
   }
@@ -4314,7 +4329,7 @@ async function resolveDaemonVaultSecret(providerId, profileUpdatedAt = '') {
   }
 }
 
-function selectFastPredictionModels(rawModels) {
+function selectFastPredictionModels(rawModels, maxCount = 2) {
   const FAST_HINT_RE = /(?:flash-lite|flash|hsalf|mini|haiku|oss-120b|b021-sso|lite|etil|nano)/i;
   const THINKING_HEAVY_RE = /(?:xhigh|hgihx|thinking|gnikniht|reasoner|opus|astra|artsa|carbon|nobrac)/i;
   const eligible = [];
@@ -4352,7 +4367,299 @@ function selectFastPredictionModels(rawModels) {
   }
 
   eligible.sort((a, b) => (a.tierRank - b.tierRank) || (a.subRank - b.subRank) || (a.ttftMs - b.ttftMs));
-  return eligible.slice(0, 2).map((x) => x.upstream);
+  return eligible.slice(0, maxCount).map((x) => x.upstream);
+}
+
+export function selectPreferredTranslationModels(rawModels, maxCount = 4) {
+  const GLM_DS_RE = /(?:deepseek|keespeed|\bglm\b|-mlg\b|\bmlg-|zhipu)/i;
+  const FLASH_RE = /(?:flash|hsalf|lite|etil|mini|nano)/i;
+  const FAST_OTHER_RE = /(?:flash-lite|flash|hsalf|mini|haiku|oss-120b|b021-sso|lite|etil|nano)/i;
+  const THINKING_HEAVY_RE = /(?:xhigh|hgihx|thinking|gnikniht|reasoner|renosae|opus|astra|artsa|carbon|nobrac)/i;
+  const bestByUpstream = new Map();
+
+  const upsertCandidate = (cand) => {
+    const prev = bestByUpstream.get(cand.upstream);
+    if (
+      !prev ||
+      cand.familyRank < prev.familyRank ||
+      (cand.familyRank === prev.familyRank && cand.ttftMs < prev.ttftMs) ||
+      (cand.familyRank === prev.familyRank && cand.ttftMs === prev.ttftMs && cand.tierRank < prev.tierRank)
+    ) {
+      bestByUpstream.set(cand.upstream, cand);
+    }
+  };
+
+  for (const m of rawModels) {
+    if (typeof m === 'string') {
+      const s = m.trim();
+      if (!s || THINKING_HEAVY_RE.test(s)) continue;
+      const isGlmDs = GLM_DS_RE.test(s);
+      const isFast = FAST_OTHER_RE.test(s);
+      if (!isGlmDs && !isFast) continue;
+      const familyRank = isGlmDs ? (FLASH_RE.test(s) ? 0 : 1) : 2;
+      upsertCandidate({ upstream: s, familyRank, tierRank: 1, ttftMs: 99_999 });
+      continue;
+    }
+    if (!m || typeof m !== 'object' || m.enabled === false) continue;
+    const upstream = String(m.upstreamModel || m.modelId || m.model || m.name || m.id || '').trim();
+    if (!upstream) continue;
+    const vendor = String(m.vendor || '').toLowerCase();
+    const idAndUpstream = `${m.id || ''} ${upstream}`;
+    const labelHay = `${idAndUpstream} ${m.alias || ''} ${vendor}`;
+    const tier = String(m.tier || '').toUpperCase();
+    if (tier === 'T1' || tier === 'T2') continue;
+    if (THINKING_HEAVY_RE.test(idAndUpstream)) continue;
+
+    const isGlmDs = GLM_DS_RE.test(labelHay) || vendor === 'deepseek' || vendor === 'zhipu' || vendor === 'glm';
+    const isLightTier = tier === 'T4' || tier === 'T3';
+    const isFastNamed = FAST_OTHER_RE.test(idAndUpstream);
+    if (!isGlmDs && !isLightTier && !isFastNamed) continue;
+
+    // Priority 0: GLM / DeepSeek Flash (matched on real id/upstream, fastest + native Chinese mastery)
+    // Priority 1: GLM / DeepSeek standard T3/T4 (e.g. glm-5-3, deepseek-v4-pro)
+    // Priority 2: Other T4/T3 lightweight fast models (e.g. gemini-3.5-flash-lite, gpt-oss-120b)
+    const familyRank = isGlmDs
+      ? (FLASH_RE.test(idAndUpstream) ? 0 : 1)
+      : 2;
+    const tierRank = tier === 'T4' ? 0 : 1;
+    const spd = m.lastSpeed;
+    const ttftMs = spd && spd.ok && Number.isFinite(Number(spd.ttftMs)) && Number(spd.ttftMs) > 0
+      ? Number(spd.ttftMs)
+      : 50_000;
+    upsertCandidate({ upstream, familyRank, tierRank, ttftMs });
+  }
+
+  const eligible = [...bestByUpstream.values()];
+  eligible.sort((a, b) => (a.familyRank - b.familyRank) || (a.ttftMs - b.ttftMs) || (a.tierRank - b.tierRank));
+  return eligible.slice(0, maxCount).map((x) => x.upstream);
+}
+
+async function translateMaskedViaModelHub(maskedText, tl = 'zh-CN', opts = {}) {
+  const hasExplicitHubConfig = Boolean(opts.profileFile || opts.modelHubFile);
+  if (opts.disableModelHub === true || (typeof opts.fetchFn === 'function' && !hasExplicitHubConfig)) {
+    return null;
+  }
+
+  const profileFile = opts.profileFile || process.env.PRISM_PROFILE_PATH || PRISM_PROFILE_FILE;
+  const altProfileFile = path.join(os.homedir(), '.gemini', 'antigravity', 'prism-suite', 'prism-profile.json');
+  const hubFile = opts.modelHubFile || process.env.PRISM_MODEL_HUB_FILE || MODEL_HUB_CONFIG_FILE;
+  const env = opts.env || process.env;
+  const fetchFn = typeof opts.fetchFn === 'function' ? opts.fetchFn : fetch;
+
+  const configSources = [{ kind: 'profile', raw: readJsonOrFallback(profileFile, null) }];
+  if (!hasExplicitHubConfig && altProfileFile !== profileFile) {
+    configSources.push({ kind: 'profile-alt', raw: readJsonOrFallback(altProfileFile, null) });
+  }
+  configSources.push({ kind: 'legacy', raw: readJsonOrFallback(hubFile, null) });
+
+  const chunks = splitTextForTranslation(maskedText, 2800);
+  if (!chunks.length) return null;
+
+  const targetLangLabel = /^zh[-_]tw$/i.test(tl) ? '繁体中文' : /^zh/i.test(tl) ? '简体中文' : tl;
+  const sysInstruction =
+    `你是专业软件工程技术翻译器。请将用户输入的英文思考草稿准确、自然地直译为${targetLangLabel}。\n` +
+    `硬性规则：\n` +
+    `1. 原样保留所有形如 ⟪P0⟫、⟪P1⟫ 的受保护代码/路径占位符（严禁修改、遗漏、拆分或翻译括号与编号）；\n` +
+    `2. 保留原有的段落换行与列表层次；\n` +
+    `3. 仅直接输出翻译后的正文，严禁输出任何开场白、解释、引号或总结。`;
+
+  const extractPlaceholders = (s) => {
+    const ids = new Set();
+    const re = /⟪P(\d+)⟫/g;
+    let m;
+    while ((m = re.exec(s)) !== null) ids.add(m[1]);
+    return ids;
+  };
+
+  for (const { kind, raw: rawHub } of configSources) {
+    if (!rawHub || typeof rawHub !== 'object') continue;
+    const profileUpdatedAt = String(rawHub.updatedAt || '');
+    const candidates = Array.isArray(rawHub)
+      ? rawHub
+      : Array.isArray(rawHub.endpoints)
+        ? rawHub.endpoints
+        : Array.isArray(rawHub.providers)
+          ? rawHub.providers
+          : rawHub.baseUrl
+            ? [rawHub]
+            : [];
+    const topModels = Array.isArray(rawHub.models) ? rawHub.models : [];
+
+    for (const ep of candidates) {
+      if (!ep || typeof ep !== 'object' || ep.enabled === false) continue;
+      const protocol = String(ep.protocol || 'openai-chat').trim().toLowerCase();
+      const isAnthropic = protocol === 'anthropic-messages' || protocol === 'anthropic';
+      const isResponses = protocol === 'openai-responses';
+      const isOpenAiChat = !isAnthropic && !isResponses && /^openai/i.test(protocol);
+      if (!isAnthropic && !isResponses && !isOpenAiChat) continue;
+
+      const baseUrl = String(ep.baseUrl || '').trim().replace(/\/+$/, '');
+      if (!baseUrl) continue;
+      const cooldownKey = `tr:${kind}:${ep.id || baseUrl}`;
+      const cooldownUntil = daemonProviderCooldownMap.get(cooldownKey) || 0;
+      if (opts.ignoreCooldown !== true && Date.now() < cooldownUntil) continue;
+
+      const authMode = String(ep.authMode || '').trim().toLowerCase();
+      const allowKeylessLocal = Boolean(ep.allowKeyless) || authMode === 'none';
+      const envKeyName = typeof ep.apiKeyEnv === 'string' ? ep.apiKeyEnv.trim() : '';
+      const envApiKey = envKeyName && isSafeLlmApiKeyEnvName(envKeyName) ? String(env[envKeyName] || '').trim() : '';
+      const directApiKey = kind === 'legacy' && typeof ep.apiKey === 'string' ? ep.apiKey.trim() : '';
+      let apiKey = envApiKey || directApiKey;
+      if (!apiKey && ep.hasVaultKey) {
+        apiKey = typeof opts.vaultSecretResolver === 'function'
+          ? String((await opts.vaultSecretResolver(ep.id)) || '').trim()
+          : await resolveDaemonVaultSecret(ep.id, profileUpdatedAt);
+      }
+      if (!apiKey && !allowKeylessLocal) continue;
+
+      const endpointUrl = isAnthropic
+        ? (/\/messages$/i.test(baseUrl) ? baseUrl : `${baseUrl}/messages`)
+        : isResponses
+          ? (/\/responses$/i.test(baseUrl) ? baseUrl : `${baseUrl}/responses`)
+          : (/\/chat\/completions$/i.test(baseUrl) ? baseUrl : `${baseUrl}/chat/completions`);
+      if (!isAllowedModelHubEndpointUrl(endpointUrl)) continue;
+
+      const rawModels = Array.isArray(ep.models)
+        ? ep.models
+        : ep.id
+          ? topModels.filter((m) => m && m.providerId === ep.id && m.enabled !== false)
+          : topModels;
+      const chosenModels = selectPreferredTranslationModels(rawModels, 4);
+      if (!chosenModels.length) continue;
+
+      const headers = { 'Content-Type': 'application/json' };
+      if (apiKey) {
+        if (isAnthropic) {
+          headers['x-api-key'] = apiKey;
+          headers['anthropic-version'] = '2023-06-01';
+        } else {
+          headers.Authorization = `Bearer ${apiKey}`;
+        }
+      }
+
+      let epAnyHttpOk = false;
+      for (const chosenModel of chosenModels) {
+        const translatedChunks = [];
+        let modelOk = true;
+
+        for (const rawChunk of chunks) {
+          const safeChunk = redactSensitiveOutboundText(rawChunk);
+          const chunkCacheKey = `mhc:${tl}:${crypto.createHash('sha1').update(safeChunk).digest('hex')}`;
+          if (translateChunkCache.has(chunkCacheKey)) {
+            translatedChunks.push(translateChunkCache.get(chunkCacheKey));
+            continue;
+          }
+
+          const reqBody = isAnthropic
+            ? {
+                model: chosenModel,
+                max_tokens: 3072,
+                temperature: 0.1,
+                system: sysInstruction,
+                messages: [{ role: 'user', content: safeChunk }]
+              }
+            : isResponses
+              ? {
+                  model: chosenModel,
+                  max_output_tokens: 3072,
+                  temperature: 0.1,
+                  instructions: sysInstruction,
+                  input: safeChunk
+                }
+              : {
+                  model: chosenModel,
+                  max_tokens: 3072,
+                  temperature: 0.1,
+                  messages: [
+                    { role: 'system', content: sysInstruction },
+                    { role: 'user', content: safeChunk }
+                  ]
+                };
+
+          try {
+            const res = await fetchFn(endpointUrl, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify(reqBody),
+              signal: AbortSignal.timeout(15000),
+              redirect: 'error'
+            });
+            if (!res.ok) {
+              modelOk = false;
+              break;
+            }
+            epAnyHttpOk = true;
+            const data = await res.json();
+            let extracted = '';
+            if (isAnthropic) {
+              if (Array.isArray(data?.content)) {
+                extracted = data.content
+                  .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
+                  .map((b) => b.text)
+                  .join('');
+              }
+            } else if (isResponses) {
+              extracted = typeof data?.output_text === 'string'
+                ? data.output_text
+                : Array.isArray(data?.output)
+                  ? data.output
+                      .flatMap((it) => (Array.isArray(it?.content) ? it.content : []))
+                      .map((c) => (typeof c?.text === 'string' ? c.text : ''))
+                      .join('')
+                  : '';
+            } else {
+              extracted = String(data?.choices?.[0]?.message?.content || '');
+            }
+
+            const cleaned = String(extracted || '')
+              .replace(/<think>[\s\S]*?<\/think>/gi, '')
+              .replace(/(?:<<|《)\s*P\s*(\d+)\s*(?:>>|》)/gi, '⟪P$1⟫')
+              .trim();
+            if (!cleaned) {
+              modelOk = false;
+              break;
+            }
+
+            const expectedP = extractPlaceholders(safeChunk);
+            if (expectedP.size > 0) {
+              let kept = 0;
+              for (const pid of expectedP) {
+                if (new RegExp(`⟪\\s*P\\s*${pid}\\s*⟫`, 'i').test(cleaned)) kept++;
+              }
+              if (kept < expectedP.size) {
+                modelOk = false;
+                break;
+              }
+            }
+
+            const chunkProse = safeChunk.replace(/⟪P\d+⟫/g, '');
+            const chunkAlpha = (chunkProse.match(/[A-Za-z]/g) || []).length;
+            if (/^zh/i.test(tl) && chunkAlpha >= 24 && !/[\u4e00-\u9fff]/.test(cleaned)) {
+              modelOk = false;
+              break;
+            }
+
+            setBounded(translateChunkCache, chunkCacheKey, cleaned, 384);
+            translatedChunks.push(cleaned);
+          } catch {
+            modelOk = false;
+            break;
+          }
+        }
+
+        if (modelOk && translatedChunks.length === chunks.length) {
+          daemonProviderCooldownMap.delete(cooldownKey);
+          return { translatedMasked: translatedChunks.join('\n\n'), model: chosenModel };
+        }
+      }
+
+      if (!epAnyHttpOk) {
+        daemonProviderCooldownMap.set(cooldownKey, Date.now() + 45_000);
+      }
+    }
+  }
+
+  return null;
 }
 
 export async function predictNextPromptAction(payload, opts = {}) {

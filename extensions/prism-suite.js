@@ -3878,7 +3878,7 @@
         retryAfter: Date.now() + Math.min(180000, 5000 * Math.pow(4, prevFails))
       });
     };
-    Promise.resolve(window.__agProjectCall('translateText', { text: clipped, targetLang: 'zh-CN' }, 12000))
+    Promise.resolve(window.__agProjectCall('translateText', { text: clipped, targetLang: 'zh-CN' }, 25000))
       .then((res) => {
         if (disposed || !bodyEl.isConnected) return;
         const curTxt = bodyEl.textContent || '';
@@ -3950,7 +3950,22 @@
       translateThoughtContainer(bodyEl, trig);
     }
   }
+
+  function onThoughtTriggerClick(e) {
+    if (disposed || prefs.thoughtMode === 'off') return;
+    const trig = e.target instanceof Element ? e.target.closest('[data-testid="thinking-collapsible-trigger"]') : null;
+    if (!trig) return;
+    setTimeout(() => {
+      if (!disposed && prefs.thoughtMode !== 'off') syncThoughtBlocks(isAgentGenerating());
+    }, 65);
+    setTimeout(() => {
+      if (!disposed && prefs.thoughtMode !== 'off') syncThoughtBlocks(isAgentGenerating());
+    }, 220);
+  }
+  document.addEventListener('click', onThoughtTriggerClick, true);
+
   onCleanup(() => {
+    document.removeEventListener('click', onThoughtTriggerClick, true);
     detachThoughtScrollWatcher();
     document.querySelectorAll('.ag-ps-thought-zh').forEach((n) => n.remove());
     document.querySelectorAll('.ag-ps-thought-src-dim, .ag-ps-thought-src-hidden').forEach((n) => {
@@ -4777,7 +4792,9 @@
     closePopoverAnimated(true);
     syncToolbarActiveStates();
     const clickUxNav = () => {
-      const navBtn = document.getElementById('ag-claude-ux-settings-nav');
+      const navBtn =
+        document.querySelector('[data-testid="settings-nav-item-ClaudeUX"]') ||
+        document.getElementById('ag-claude-ux-settings-nav');
       if (navBtn) {
         navBtn.click();
         return true;
@@ -5130,7 +5147,7 @@
             <button type="button" role="switch" aria-checked="${prefs.showWorkbenchBtn !== false ? 'true' : 'false'}" aria-label="顶栏工作台快捷入口" class="ag-ps-switch" data-toggle="showWorkbenchBtn" data-on="${prefs.showWorkbenchBtn !== false ? '1' : '0'}"></button>
           </div>
           <div class="ag-ps-toggle-row">
-            <div class="ag-ps-toggle-label" data-ag-ps-tip="自动掩码代码并脱敏密码/密钥后经 Google 翻译转换 · 关闭即清缓存（沉浸模式仍可一键查看原文）"><span>思考过程实时中译</span><span class="ag-ps-toggle-sub">自动掩码代码并脱敏密码/密钥后经 Google 翻译转换 · 关闭即清缓存</span></div>
+            <div class="ag-ps-toggle-label" data-ag-ps-tip="自动掩码代码并脱敏密钥后优先经本机模型中枢 GLM / DeepSeek 直译（Google 备选） · 关闭即清缓存（沉浸模式仍可一键查看原文）"><span>思考过程实时中译</span><span class="ag-ps-toggle-sub">自动掩码代码脱敏后优先经 GLM / DeepSeek 直译 · 关闭即清缓存</span></div>
             <div class="ag-ps-seg-group">
               <button type="button" class="ag-ps-seg-btn" data-thought-mode="off" data-selected="${prefs.thoughtMode === 'off' ? '1' : '0'}">关</button>
               <button type="button" class="ag-ps-seg-btn" data-thought-mode="bilingual" data-selected="${prefs.thoughtMode === 'bilingual' ? '1' : '0'}">双语</button>

@@ -5709,3 +5709,123 @@ test('33. Clean-Room Long-Paste Auto-Convert to .txt & Autopilot Overlay Idle Hi
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('34. Thought Translation prioritizes GLM/DeepSeek via Model Hub with placeholder integrity & Google fallback', async () => {
+  const repoRoot = REPO;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-glm-ds-tr-'));
+  try {
+    const { selectPreferredTranslationModels, translateThoughtText } = await import(
+      pathToFileURL(path.join(repoRoot, 'vendor', 'anti-claude', 'core', 'daemon.mjs')).href
+    );
+
+    // 1. Verify GLM & DeepSeek Flash models always rank ahead of Gemini/OpenAI T4 models, sorted by TTFT
+    const sampleModels = [
+      { id: 'gemini-3.5-flash-lite', providerId: 'cpa-tailnet', upstreamModel: 'claude-fable-5-dd-etil-hsalf-5.3-inimeg', tier: 'T4', enabled: true, lastSpeed: { ok: true, ttftMs: 400 } },
+      { id: 'glm-5-3', providerId: 'cpa-tailnet', upstreamModel: 'claude-fable-5-dd-3-5-mlg', tier: 'T3', enabled: true, lastSpeed: { ok: true, ttftMs: 2700 } },
+      { id: 'glm-5-3-flash', providerId: 'cpa-tailnet', upstreamModel: 'claude-fable-5-dd-hsalf-3-5-mlg', tier: 'T4', enabled: true, lastSpeed: { ok: true, ttftMs: 990 } },
+      { id: 'deepseek-v4.1-flash', providerId: 'cpa-tailnet', upstreamModel: 'claude-fable-5-dd-hsalf-1.4v-keespeed', tier: 'T3', enabled: true, lastSpeed: { ok: true, ttftMs: 850 } },
+      { id: 'gpt-6.2-astra', providerId: 'cpa-tailnet', upstreamModel: 'gpt-6.2-astra', tier: 'T1', enabled: true, lastSpeed: { ok: true, ttftMs: 500 } }
+    ];
+    const ranked = selectPreferredTranslationModels(sampleModels, 4);
+    assert.deepEqual(ranked, [
+      'claude-fable-5-dd-hsalf-1.4v-keespeed', // #1 DeepSeek Flash (faster TTFT)
+      'claude-fable-5-dd-hsalf-3-5-mlg',       // #2 GLM Flash
+      'claude-fable-5-dd-3-5-mlg',             // #3 GLM standard
+      'claude-fable-5-dd-etil-hsalf-5.3-inimeg' // #4 Other T4 fallback (T1 excluded)
+    ]);
+
+    // 2. End-to-end Model Hub Anthropic-Messages failover (model #1 drops placeholder -> rejects -> model #2 GLM Flash succeeds with intact placeholders)
+    const profilePath = path.join(tmp, 'prism-profile.json');
+    fs.writeFileSync(
+      profilePath,
+      JSON.stringify({
+        updatedAt: '2026-11-29T17:00:00Z',
+        providers: [
+          {
+            id: 'cpa-tailnet',
+            protocol: 'anthropic-messages',
+            baseUrl: 'http://100.100.10.20:8317/v1',
+            hasVaultKey: true,
+            enabled: true
+          }
+        ],
+        models: sampleModels
+      }),
+      'utf8'
+    );
+
+    const attemptedModels = [];
+    const srcThought = `Let us inspect \`syncThoughtBlocks\` in /mnt/d/AIWorkspace/projects/demo/app.js#L42 and verify roundtrip id-${Date.now()} carefully.`;
+    const res1 = await translateThoughtText(srcThought, 'zh-CN', {
+      profileFile: profilePath,
+      ignoreCooldown: true,
+      vaultSecretResolver: async () => 'sk-test-vault-secret',
+      fetchFn: async (url, init) => {
+        if (!String(url).includes('100.100.10.20')) {
+          throw new Error(`Unexpected fallback URL: ${url}`);
+        }
+        assert.equal(url, 'http://100.100.10.20:8317/v1/messages');
+        const body = JSON.parse(init.body);
+        attemptedModels.push(body.model);
+        const userText = body.messages[0].content;
+        const placeholders = userText.match(/⟪P\d+⟫/g) || [];
+        if (body.model === 'claude-fable-5-dd-hsalf-1.4v-keespeed') {
+          // Simulate broken response dropping 1 placeholder -> must fail 100% integrity check & failover to GLM Flash!
+          return new Response(JSON.stringify({ content: [{ type: 'text', text: `这段译文漏掉了一个占位符：${placeholders[0] || ''}` }] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' }
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            content: [{ type: 'text', text: `<think>internal</think>让我们仔细检查 ${placeholders.join(' 与 ')} 的完整往返逻辑。` }]
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+    });
+
+    assert.equal(res1.ok, true);
+    assert.equal(res1.engine, 'model-hub');
+    assert.equal(res1.model, 'claude-fable-5-dd-hsalf-3-5-mlg');
+    assert.deepEqual(attemptedModels.slice(0, 2), [
+      'claude-fable-5-dd-hsalf-1.4v-keespeed',
+      'claude-fable-5-dd-hsalf-3-5-mlg'
+    ]);
+    assert.ok(res1.translated.includes('`syncThoughtBlocks`'), 'Inline code placeholder must be restored intact');
+    assert.ok(res1.translated.includes('/mnt/d/AIWorkspace/projects/demo/app.js#L42'), 'Path placeholder must be restored intact');
+    assert.ok(!res1.translated.includes('<think>'), '<think> tags must be stripped');
+
+    // 3. When Model Hub returns 502 across all models, falls back seamlessly to Google Translate
+    let googleHit = false;
+    const res2 = await translateThoughtText(
+      `Verify fallback behavior when local gateway is offline at ${Date.now()} during maintenance window.`,
+      'zh-CN',
+      {
+        profileFile: profilePath,
+        ignoreCooldown: true,
+        vaultSecretResolver: async () => 'sk-test-vault-secret',
+        fetchFn: async (url) => {
+          if (String(url).includes('100.100.10.20')) {
+            return new Response('Bad Gateway', { status: 502 });
+          }
+          googleHit = true;
+          return new Response(JSON.stringify([[['维护窗口期间网关离线回退验证。', 'src']]]), {
+            status: 200,
+            headers: { 'content-type': 'application/json' }
+          });
+        }
+      }
+    );
+    assert.equal(res2.ok, true);
+    assert.equal(res2.engine, 'google');
+    assert.equal(googleHit, true);
+
+    // 4. Verify prism-suite.js click-to-expand listener & Settings button selector fix
+    const suiteJs = fs.readFileSync(path.join(repoRoot, 'extensions', 'prism-suite.js'), 'utf8');
+    assert.match(suiteJs, /function onThoughtTriggerClick/);
+    assert.match(suiteJs, /settings-nav-item-ClaudeUX/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
