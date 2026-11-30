@@ -13,7 +13,7 @@
 /* ---- 1. Multi-Palette Theme Overrides (respects host light/dark & browser-hole) ---- */
 
 /* Light: Crystal (白昼冷晶) */
-html[data-ag-ps-light="crystal"]:not([data-ag-theme-mode="dark"]):not(:has(> body.dark)),
+html[data-ag-ps-light="crystal"][data-ag-theme-mode="light"],
 html[data-ag-ps-light="crystal"]:not([data-ag-theme-mode="dark"]) body:not(.dark) {
   --primary: #2563EB !important;
   --link: #2563EB !important;
@@ -45,7 +45,7 @@ html[data-ag-ps-light="crystal"]:not([data-ag-theme-mode="dark"]) body:not(.dark
 }
 
 /* Light: Alabaster (暖白画册) */
-html[data-ag-ps-light="alabaster"]:not([data-ag-theme-mode="dark"]):not(:has(> body.dark)),
+html[data-ag-ps-light="alabaster"][data-ag-theme-mode="light"],
 html[data-ag-ps-light="alabaster"]:not([data-ag-theme-mode="dark"]) body:not(.dark) {
   --primary: #B45309 !important;
   --link: #B45309 !important;
@@ -77,7 +77,7 @@ html[data-ag-ps-light="alabaster"]:not([data-ag-theme-mode="dark"]) body:not(.da
 }
 
 /* Light: Sage (松雾青岚) */
-html[data-ag-ps-light="sage"]:not([data-ag-theme-mode="dark"]):not(:has(> body.dark)),
+html[data-ag-ps-light="sage"][data-ag-theme-mode="light"],
 html[data-ag-ps-light="sage"]:not([data-ag-theme-mode="dark"]) body:not(.dark) {
   --primary: #15803D !important;
   --link: #15803D !important;
@@ -111,7 +111,6 @@ html[data-ag-ps-light="sage"]:not([data-ag-theme-mode="dark"]) body:not(.dark) [
 /* Dark: Obsidian (深空黑曜) */
 html[data-ag-ps-dark="obsidian"][data-ag-theme-mode="dark"],
 html[data-ag-ps-dark="obsidian"][data-ag-theme-mode="dark"] body,
-html[data-ag-ps-dark="obsidian"]:has(> body.dark),
 html[data-ag-ps-dark="obsidian"] body.dark {
   --primary: #3B82F6 !important;
   --link: #60A5FA !important;
@@ -145,7 +144,6 @@ html[data-ag-ps-dark="obsidian"] body.dark {
 /* Dark: Basalt (暖炭玄岩) */
 html[data-ag-ps-dark="basalt"][data-ag-theme-mode="dark"],
 html[data-ag-ps-dark="basalt"][data-ag-theme-mode="dark"] body,
-html[data-ag-ps-dark="basalt"]:has(> body.dark),
 html[data-ag-ps-dark="basalt"] body.dark {
   --primary: #D97706 !important;
   --link: #F59E0B !important;
@@ -179,7 +177,6 @@ html[data-ag-ps-dark="basalt"] body.dark {
 /* Dark: Marine (深海墨蓝) */
 html[data-ag-ps-dark="marine"][data-ag-theme-mode="dark"],
 html[data-ag-ps-dark="marine"][data-ag-theme-mode="dark"] body,
-html[data-ag-ps-dark="marine"]:has(> body.dark),
 html[data-ag-ps-dark="marine"] body.dark {
   --primary: #38BDF8 !important;
   --link: #7DD3FC !important;
@@ -208,6 +205,67 @@ html[data-ag-ps-dark="marine"] body.dark {
   --ag-ov-track: rgba(148, 197, 255, 0.12);
   --ag-ov-fg: #E8F0FA;
   --ag-ov-muted: #8DA2BE;
+}
+
+/* Palette-adaptive Projects Drawer (#ag-claude-projects-drawer from Anti-Claude v3.1.13+) */
+:is(
+  html[data-ag-ps-light]:not([data-ag-theme-mode="dark"]) body:not(.dark),
+  html[data-ag-ps-dark][data-ag-theme-mode="dark"] body,
+  html[data-ag-ps-dark] body.dark
+) #ag-claude-projects-drawer {
+  background-color: color-mix(in srgb, var(--sidebar-muted, #16161A) 72%, transparent) !important;
+  border-color: var(--sidebar-border, rgba(128, 128, 128, 0.12)) !important;
+}
+:is(
+  html[data-ag-ps-light]:not([data-ag-theme-mode="dark"]) body:not(.dark),
+  html[data-ag-ps-dark][data-ag-theme-mode="dark"] body,
+  html[data-ag-ps-dark] body.dark
+) #ag-claude-projects-drawer .ag-pqd-proj-row {
+  color: var(--foreground, #0F172A) !important;
+}
+:is(
+  html[data-ag-ps-light]:not([data-ag-theme-mode="dark"]) body:not(.dark),
+  html[data-ag-ps-dark][data-ag-theme-mode="dark"] body,
+  html[data-ag-ps-dark] body.dark
+) #ag-claude-projects-drawer :is(.ag-pqd-proj-row:hover, .ag-pqd-proj-row[data-active="true"]) {
+  background-color: var(--sidebar-secondary, rgba(128, 128, 128, 0.12)) !important;
+}
+:is(
+  html[data-ag-ps-light]:not([data-ag-theme-mode="dark"]) body:not(.dark),
+  html[data-ag-ps-dark][data-ag-theme-mode="dark"] body,
+  html[data-ag-ps-dark] body.dark
+) #ag-claude-projects-drawer .ag-pqd-dot-run {
+  background-color: var(--primary, #2563EB) !important;
+}
+:is(
+  html[data-ag-ps-light]:not([data-ag-theme-mode="dark"]) body:not(.dark),
+  html[data-ag-ps-dark][data-ag-theme-mode="dark"] body,
+  html[data-ag-ps-dark] body.dark
+) #ag-claude-projects-drawer .ag-pqd-chats {
+  border-left-color: var(--sidebar-border, rgba(128, 128, 128, 0.14)) !important;
+}
+:is(
+  html[data-ag-ps-light]:not([data-ag-theme-mode="dark"]) body:not(.dark),
+  html[data-ag-ps-dark][data-ag-theme-mode="dark"] body,
+  html[data-ag-ps-dark] body.dark
+) #ag-claude-projects-drawer :is(.ag-pqd-chat-row, .ag-pqd-act-btn, .ag-pqd-chev, .ag-pqd-chat-pin, .ag-pqd-chat-age, .ag-pqd-empty, .ag-pqd-chat-empty) {
+  color: var(--muted-foreground, #64748B) !important;
+}
+:is(
+  html[data-ag-ps-light]:not([data-ag-theme-mode="dark"]) body:not(.dark),
+  html[data-ag-ps-dark][data-ag-theme-mode="dark"] body,
+  html[data-ag-ps-dark] body.dark
+) #ag-claude-projects-drawer :is(.ag-pqd-chat-row:hover, .ag-pqd-act-btn:hover) {
+  background-color: var(--sidebar-secondary, rgba(128, 128, 128, 0.12)) !important;
+  color: var(--foreground, #0F172A) !important;
+}
+:is(
+  html[data-ag-ps-light]:not([data-ag-theme-mode="dark"]) body:not(.dark),
+  html[data-ag-ps-dark][data-ag-theme-mode="dark"] body,
+  html[data-ag-ps-dark] body.dark
+) #ag-claude-projects-drawer .ag-pqd-chat-row[data-active="true"] {
+  background-color: color-mix(in srgb, var(--primary, #2563EB) 13%, var(--sidebar-secondary, transparent)) !important;
+  color: var(--foreground, #0F172A) !important;
 }
 
 /* ---- 2. Titlebar Buttons & Control Popover ---- */
@@ -1870,10 +1928,6 @@ html[data-ag-ps-custom-code-font="1"] :is([data-testid="autoscroll-viewport"] pr
   --default-mono-font-family: var(--ag-ps-code-font), ui-monospace, SFMono-Regular, Consolas, monospace !important;
 }
 
-html[data-ag-ps-perf="power-save"] #ag-ps-mascot-stage * {
-  animation-play-state: paused !important;
-}
-
 html[data-ag-ps-perf="power-save"] #ag-ps-mascot-dock,
 html[data-ag-ps-perf="power-save"] #ag-ps-mascot-dock * {
   animation-play-state: paused !important;
@@ -1887,7 +1941,6 @@ html[data-ag-ps-perf="vivid"]:not([data-ag-prism-hidden="1"]):not([data-ag-ps-re
 }
 
 html[data-ag-prism-hidden="1"] #ag-ps-mascot-stage,
-html[data-ag-prism-hidden="1"] #ag-ps-mascot-stage *,
 html[data-ag-prism-hidden="1"] #ag-ps-mascot-dock,
 html[data-ag-prism-hidden="1"] #ag-ps-mascot-dock * {
   animation-play-state: paused !important;

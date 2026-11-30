@@ -1363,6 +1363,7 @@ export function createModelHub({
     temperature,
     onDelta,
     signal,
+    allowEmptyText = false,
     timeouts = {}
   }) {
     const auth = await Promise.resolve(profileManager.resolveProviderAuth(provider.id));
@@ -1607,6 +1608,14 @@ export function createModelHub({
             ? extractOpenAiResponsesJsonFallback(json)
             : extractAnthropicJsonFallback(json);
 
+        if (!allowEmptyText && !String(fallbackParsed.text || '').trim()) {
+          throw createUpstreamError(
+            fallbackParsed.reasoningChars > 0
+              ? '模型思考耗尽 maxTokens 预算，未产出正文输出'
+              : '上游网关返回空文本内容',
+            { code: 'EMPTY_RESPONSE', status: 502, retriable: true, isStreamError: true }
+          );
+        }
         if (fallbackParsed.text && typeof onDelta === 'function') {
           onDelta(fallbackParsed.text);
         }
@@ -1622,9 +1631,9 @@ export function createModelHub({
       }
 
       const elapsedBeforeStream = Math.round(performance.now() - startedAt);
-      const streamFirstChunkBudgetMs = timeouts.firstByteTimeoutMs !== undefined
-        ? (firstByteTimeoutMs > 0 ? Math.max(50, firstByteTimeoutMs - elapsedBeforeStream) : 0)
-        : idleChunkTimeoutMs;
+      const streamFirstChunkBudgetMs = firstByteTimeoutMs > 0
+        ? Math.max(50, firstByteTimeoutMs - elapsedBeforeStream)
+        : 0;
       const remainingTotalMs = totalTimeoutMs > 0
         ? Math.max(50, totalTimeoutMs - elapsedBeforeStream)
         : 0;
@@ -1758,8 +1767,18 @@ export function createModelHub({
       const totalMs = Math.max(0, Math.round(performance.now() - startedAt));
       if (timedOutErr) throw timedOutErr;
 
+      const joinedText = textParts.join('');
+      if (!allowEmptyText && !joinedText.trim()) {
+        throw createUpstreamError(
+          reasoningChars > 0
+            ? '模型思考耗尽 maxTokens 预算，未产出正文输出'
+            : '上游流未返回有效文本内容',
+          { code: 'EMPTY_RESPONSE', status: 502, retriable: true, isStreamError: true }
+        );
+      }
+
       return {
-        text: textParts.join(''),
+        text: joinedText,
         reasoningChars,
         usage,
         ttftMs: ttftMs ?? totalMs,
@@ -2063,6 +2082,7 @@ export function createModelHub({
         prompt: 'Output integers 1 to 24 separated by single spaces only.',
         systemPrompt: '',
         maxTokens: probeMaxTokens,
+        allowEmptyText: true,
         timeouts: {
           firstByteTimeoutMs: options.firstByteTimeoutMs ?? 20_000,
           idleChunkTimeoutMs: options.idleChunkTimeoutMs ?? 20_000,

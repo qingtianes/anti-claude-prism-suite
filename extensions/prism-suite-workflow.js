@@ -2003,6 +2003,10 @@
       '#ag-ps-popover',
       '#ag-ps-outline',
       '#ag-ps-img-menu',
+      '#ag-claude-project-modal',
+      '[data-ag-settings-root="1"]',
+      '[role="dialog"]',
+      '[role="alertdialog"]',
       '[data-testid="ssh-connect-dialog"]',
       '[data-testid="agy-inline-edit-host"]',
       '[data-agy-powertools-root]',
@@ -2019,7 +2023,6 @@
       '[id="antigravity.agentSidePanelInputBox"]',
       '.surface-composer-card',
       '[data-testid="agent-input-box"]',
-      '[data-testid*="composer"]',
       '[aria-label="Message input"]',
       '[data-agy-original-aria-label="Message input"]'
     ].join(', ');
@@ -2151,8 +2154,41 @@
       } catch {}
     }
 
+    let rawPasteBypassUntil = 0;
+
+    document.addEventListener('keydown', (e) => {
+      if (disposed) return;
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && String(e.key || '').toLowerCase() === 'v') {
+        rawPasteBypassUntil = Date.now() + 800;
+      }
+    }, { capture: true, signal });
+
+    function isCaretInsideUnclosedCodeFence(editableEl) {
+      if (!editableEl) return false;
+      try {
+        let prefix = '';
+        const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
+        if (sel && sel.rangeCount > 0 && editableEl.contains(sel.anchorNode)) {
+          const preRange = sel.getRangeAt(0).cloneRange();
+          preRange.selectNodeContents(editableEl);
+          preRange.setEnd(sel.anchorNode, sel.anchorOffset);
+          prefix = preRange.toString().slice(-32768);
+        } else {
+          prefix = String(editableEl.textContent || '').slice(-32768);
+        }
+        const fences = prefix.match(/(?:^|\n)\s*`{3,}/g);
+        return Boolean(fences && fences.length % 2 === 1);
+      } catch {
+        return false;
+      }
+    }
+
     document.addEventListener('paste', (e) => {
       if (disposed || e.defaultPrevented) return;
+      if (rawPasteBypassUntil > 0 && Date.now() < rawPasteBypassUntil) {
+        rawPasteBypassUntil = 0;
+        return;
+      }
       const curPrefs = getPrefs();
       if (!curPrefs.longPasteToTxt) return;
 
@@ -2163,6 +2199,7 @@
 
       const editable = targetEl.closest('[contenteditable="true"]');
       if (!editable || !editable.closest(LONG_PASTE_COMPOSER_SELECTOR)) return;
+      if (isCaretInsideUnclosedCodeFence(editable)) return;
 
       const clip = e.clipboardData;
       if (!clip) return;
@@ -2209,7 +2246,7 @@
           () => {
             inFlightPasteNames.delete(lowerName);
             if (disposed) return;
-            notifyWorkflowToast(`已将超长粘贴（${pasted.length.toLocaleString('zh-CN')} 字符）转为附件 ${fileName}`);
+            notifyWorkflowToast(`已将超长粘贴（${pasted.length.toLocaleString('zh-CN')} 字符）转为附件 ${fileName}（Ctrl+Shift+V 可原样粘贴）`);
           },
           handleAttachFailure
         );
@@ -2242,6 +2279,7 @@
       '[data-testid*="dialog"]',
       '[data-testid*="modal"]',
       '[data-testid*="settings"]',
+      '[data-ag-settings-root="1"]',
       '[data-testid*="permission"]',
       '[data-testid*="ssh-connect"]',
       '[data-testid="pane-titlebar-toolbar"]',
@@ -2817,8 +2855,15 @@
 
     addCleanup(cleanupAllTurnActions);
 
+    const turnHostCache = new WeakMap();
+    let lastTurnBarsSig = '';
+    let lastFirstTurnEl = null;
+    let lastLastTurnEl = null;
+
     function resolveTurnActionHost(bubble, contentEl) {
       if (!bubble) return null;
+      const cachedHost = turnHostCache.get(bubble);
+      if (cachedHost && cachedHost.isConnected) return cachedHost;
       const p = bubble.parentElement;
       if (
         bubble !== contentEl &&
@@ -2832,8 +2877,12 @@
         const pr = p.getBoundingClientRect();
         const isHorizontalFlex = bs.display === 'flex' && bs.flexDirection !== 'column' && bs.flexDirection !== 'column-reverse';
         const isBroadRow = pr.width > br.width + 48 || pr.left < br.left - 24 || pr.right > br.right + 24;
-        if (!isHorizontalFlex && !isBroadRow) return p;
+        if (!isHorizontalFlex && !isBroadRow) {
+          turnHostCache.set(bubble, p);
+          return p;
+        }
       }
+      turnHostCache.set(bubble, bubble);
       return bubble;
     }
 
@@ -2850,13 +2899,16 @@
       }
     }
 
-    function syncTurnActionBars() {
+    function syncTurnActionBars(force = false) {
       if (disposed || document.hidden) return;
       const p = getPrefs();
       const showEdit = p.inlineEditHelper;
       const showFork = p.sessionFork;
 
       if (!showEdit && !showFork) {
+        lastTurnBarsSig = '';
+        lastFirstTurnEl = null;
+        lastLastTurnEl = null;
         if (document.querySelector('.ag-ps-turn-actions')) cleanupAllTurnActions();
         return;
       }
@@ -2864,6 +2916,21 @@
       // Pass 1: Pure DOM geometry & computed-style reads (zero DOM mutations -> zero layout thrashing)
       const turns = getUserTurnElements();
       const busy = typeof bus.isBusy === 'function' && bus.isBusy();
+      const curTurnSig = `${window.location.pathname || ''}|${showEdit ? 1 : 0}:${showFork ? 1 : 0}|${busy ? 1 : 0}|${turns.length}`;
+      const firstEl = turns[0] || null;
+      const lastEl = turns.length > 0 ? turns[turns.length - 1] : null;
+      if (
+        !force &&
+        curTurnSig === lastTurnBarsSig &&
+        firstEl === lastFirstTurnEl &&
+        lastEl === lastLastTurnEl &&
+        (!lastEl || (lastEl.isConnected && document.querySelector('.ag-ps-turn-actions')))
+      ) {
+        return;
+      }
+      lastTurnBarsSig = curTurnSig;
+      lastFirstTurnEl = firstEl;
+      lastLastTurnEl = lastEl;
       const vpRectCache = new WeakMap();
       const measuredTurns = [];
 
@@ -3520,19 +3587,19 @@
           } else if (type === 'prefs') {
             if (!getPrefs().imageContextMenu) closeImageMenu();
             if (!getPrefs().inlineEditHelper) closeActiveInlineEditor();
-            syncTurnActionBars();
+            syncTurnActionBars(true);
             runI18nPass();
           } else if (type === 'visibility') {
             if (document.hidden) {
               closeImageMenu();
             } else {
-              syncTurnActionBars();
+              syncTurnActionBars(true);
               runI18nPass();
             }
           } else if (type === 'tick') {
             if (document.hidden) return;
             if (typeof bus.isTyping === 'function' && bus.isTyping()) return;
-            syncTurnActionBars();
+            syncTurnActionBars(false);
             runI18nPass();
           }
         })

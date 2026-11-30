@@ -1634,8 +1634,8 @@ async function runWindowsInstallerWithFallback(exePath, args, { execFn, wsl, tmp
   const execOpts = {
     timeout: 45000,
     windowsHide: true,
-    cwd: resolveSafeExecCwd(tmpDir),
-    env: wsl ? resolveWslInteropEnv(process.env) : process.env,
+    cwd: resolveSafeExecCwd({ isWsl: Boolean(wsl), tmpDir }),
+    env: wsl ? resolveWslInteropEnv(process.env, true) : process.env,
     maxBuffer: 4 * 1024 * 1024
   };
   const targetExe = wsl ? toWslInteropExePath(exePath) : exePath;

@@ -569,6 +569,7 @@ export function createCuaBroker(options = {}) {
   const {
     allowNonWin32ForTest = false,
     mockWorkerRunner = null,
+    spawnOverlayFn = spawn,
     regRunner = null,
     homeDir = os.homedir(),
     prismSuiteDir = '',
@@ -660,6 +661,8 @@ export function createCuaBroker(options = {}) {
   let overlayChild = null;
   let overlayStdoutBuf = '';
   let overlayIdleHideTimer = null;
+  let stoppingOverlayPromise = null;
+  let desiredOverlayState = null;
   const mockOverlayHistory = [];
 
   let expiryTimer = null;
@@ -751,6 +754,50 @@ export function createCuaBroker(options = {}) {
     }
   }
 
+  function spawnAndWriteOverlayNow(targetState) {
+    if (!overlayChild || overlayChild.killed || overlayChild.exitCode !== null) {
+      let exeToSpawn = cuaExePath || 'PrismWinCua.exe';
+      if (!options.spawnOverlayInMock) {
+        const exe = resolveExePath();
+        const verified = verifyCuaBinaryIntegrity(exe);
+        if (!verified.ok) return;
+        exeToSpawn = verified.exePath;
+      }
+      try {
+        const child = spawnOverlayFn(exeToSpawn, ['--overlay', '--parent-pid', String(process.pid)], {
+          stdio: ['pipe', 'pipe', 'ignore'],
+          windowsHide: false
+        });
+        child.stdin?.on?.('error', () => {});
+        overlayChild = child;
+        overlayStdoutBuf = '';
+
+        child.stdout?.on?.('data', (chunk) => {
+          overlayStdoutBuf += chunk.toString('utf8');
+          const lines = overlayStdoutBuf.split(/\r?\n/);
+          overlayStdoutBuf = lines.pop() || '';
+          for (const rawLine of lines) {
+            handleOverlayStdoutLine(rawLine);
+          }
+        });
+
+        child.on?.('error', () => {
+          if (overlayChild === child) overlayChild = null;
+        });
+        child.on?.('close', () => {
+          if (overlayChild === child) overlayChild = null;
+        });
+      } catch {
+        overlayChild = null;
+        return;
+      }
+    }
+
+    try {
+      overlayChild.stdin.write(`${JSON.stringify({ state: targetState })}\n`);
+    } catch {}
+  }
+
   function sendOverlayUpdate(visualState) {
     clearOverlayIdleHideTimer();
     const isAutopilotIdle = autopilot && (visualState === 'ARMED' || visualState === CUA_STATES.ARMED_INTERACTIVE || visualState === CUA_STATES.ARMED_READONLY);
@@ -758,16 +805,22 @@ export function createCuaBroker(options = {}) {
       mockOverlayHistory.push({ at: Date.now(), state: isAutopilotIdle ? 'AUTOPILOT_IDLE_HIDE' : visualState });
       return;
     }
-    if (process.platform !== 'win32') return;
+    if (process.platform !== 'win32' && !options.spawnOverlayInMock) return;
 
     if (visualState === 'EXIT' || visualState === CUA_STATES.DISARMED) {
+      desiredOverlayState = 'EXIT';
       stopOverlayProcess();
       return;
     }
 
     if (isAutopilotIdle) {
+      desiredOverlayState = 'AUTOPILOT_IDLE';
       if (overlayChild) {
         if (!overlayChild.killed && overlayChild.exitCode === null) {
+          // Immediately suspend global VK_ESCAPE hotkey before the 420ms fade-out window
+          try {
+            overlayChild.stdin.write('{"state":"ARMED"}\n');
+          } catch {}
           overlayIdleHideTimer = setTimeout(() => {
             overlayIdleHideTimer = null;
             stopOverlayProcess();
@@ -780,43 +833,23 @@ export function createCuaBroker(options = {}) {
       return;
     }
 
-    if (!overlayChild || overlayChild.killed || overlayChild.exitCode !== null) {
-      const exe = resolveExePath();
-      const verified = verifyCuaBinaryIntegrity(exe);
-      if (!verified.ok) return;
-      try {
-        const child = spawn(verified.exePath, ['--overlay', '--parent-pid', String(process.pid)], {
-          stdio: ['pipe', 'pipe', 'ignore'],
-          windowsHide: false
-        });
-        child.stdin.on('error', () => {});
-        overlayChild = child;
-        overlayStdoutBuf = '';
-
-        child.stdout.on('data', (chunk) => {
-          overlayStdoutBuf += chunk.toString('utf8');
-          const lines = overlayStdoutBuf.split(/\r?\n/);
-          overlayStdoutBuf = lines.pop() || '';
-          for (const rawLine of lines) {
-            handleOverlayStdoutLine(rawLine);
-          }
-        });
-
-        child.on('error', () => {
-          if (overlayChild === child) overlayChild = null;
-        });
-        child.on('close', () => {
-          if (overlayChild === child) overlayChild = null;
-        });
-      } catch {
-        overlayChild = null;
-        return;
-      }
+    desiredOverlayState = visualState;
+    if (stoppingOverlayPromise && (!overlayChild || overlayChild.killed || overlayChild.exitCode !== null)) {
+      stoppingOverlayPromise.finally(() => {
+        if (
+          !stopped &&
+          desiredOverlayState &&
+          desiredOverlayState !== 'EXIT' &&
+          desiredOverlayState !== CUA_STATES.DISARMED &&
+          desiredOverlayState !== 'AUTOPILOT_IDLE'
+        ) {
+          spawnAndWriteOverlayNow(desiredOverlayState);
+        }
+      });
+      return;
     }
 
-    try {
-      overlayChild.stdin.write(`${JSON.stringify({ state: visualState })}\n`);
-    } catch {}
+    spawnAndWriteOverlayNow(visualState);
   }
 
   function sendOverlayVirtualCursor({ x, y, op = 'click' } = {}) {
@@ -827,7 +860,7 @@ export function createCuaBroker(options = {}) {
       mockOverlayHistory.push({ at: Date.now(), state: 'VIRTUAL_CURSOR', x: px, y: py, op });
       return;
     }
-    if (process.platform !== 'win32') return;
+    if (process.platform !== 'win32' && !options.spawnOverlayInMock) return;
     if (!overlayChild || overlayChild.killed || overlayChild.exitCode !== null) return;
     try {
       overlayChild.stdin.write(`${JSON.stringify({ state: 'VIRTUAL_CURSOR', x: px, y: py, op })}\n`);
@@ -842,16 +875,43 @@ export function createCuaBroker(options = {}) {
     const child = overlayChild;
     overlayChild = null;
     overlayStdoutBuf = '';
-    if (!child) return;
+    if (!child) return stoppingOverlayPromise || Promise.resolve();
     try {
       child.stdin.write('{"state":"EXIT"}\n');
       child.stdin.end();
     } catch {}
-    setTimeout(() => {
-      try {
-        if (child.exitCode === null && !child.killed) child.kill();
-      } catch {}
-    }, 250).unref?.();
+    const waitChildExit = new Promise((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(killTimer);
+        clearTimeout(hardResolveTimer);
+        resolve();
+      };
+      child.once?.('close', finish);
+      child.once?.('exit', finish);
+      child.once?.('error', finish);
+      const killTimer = setTimeout(() => {
+        try {
+          if (child.exitCode === null && !child.killed) child.kill();
+        } catch {}
+      }, 220);
+      killTimer.unref?.();
+      const hardResolveTimer = setTimeout(finish, 280);
+      hardResolveTimer.unref?.();
+      if (child.exitCode !== null || child.killed) {
+        finish();
+      }
+    });
+    const prev = stoppingOverlayPromise || Promise.resolve();
+    const chained = prev.then(() => waitChildExit, () => waitChildExit).finally(() => {
+      if (stoppingOverlayPromise === chained) {
+        stoppingOverlayPromise = null;
+      }
+    });
+    stoppingOverlayPromise = chained;
+    return chained;
   }
 
   function isBrowserMutationOrObserveCmd(item) {
@@ -1776,13 +1836,13 @@ export function createCuaBroker(options = {}) {
         trackAbort: true
       });
       if (res?.code === 'USER_ESC_ABORTED') {
-        disarmInternal({ releaseModifiers: true, reasonCode: 'USER_ESC_ABORTED', reasonMsg: '用户按下 Esc 紧急中断' });
+        await triggerEmergencyEscAbort('用户按下 Esc 紧急中断');
         return {
           ok: false,
           code: 'USER_ESC_ABORTED',
           abortedByEsc: true,
           error: res.error || '用户按下 Esc 紧急中断',
-          state: CUA_STATES.DISARMED
+          state
         };
       }
       if (res?.ok && Number.isFinite(Number(res.x)) && Number.isFinite(Number(res.y))) {
@@ -2019,13 +2079,13 @@ export function createCuaBroker(options = {}) {
         browserTimeoutMs
       );
       if (reply?.code === 'USER_ESC_ABORTED') {
-        disarmInternal({ releaseModifiers: true, reasonCode: 'USER_ESC_ABORTED', reasonMsg: '用户按下 Esc 紧急中断' });
+        await triggerEmergencyEscAbort('用户按下 Esc 紧急中断');
         return {
           ok: false,
           code: 'USER_ESC_ABORTED',
           abortedByEsc: true,
           error: reply.error || '用户按下 Esc 紧急中断',
-          state: CUA_STATES.DISARMED
+          state
         };
       }
       if (reply?.code === 'CAPTCHA_HANDOFF' || reply?.handoffRequired === true || reply?.pausedHandoff === true) {

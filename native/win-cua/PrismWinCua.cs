@@ -1157,7 +1157,7 @@ namespace AntiClaudePrismWinCua
             RegisterEscHotKey();
         }
 
-        public void RegisterEscHotKey()
+        public bool RegisterEscHotKey()
         {
             if (!_disposed && Handle != IntPtr.Zero && !_hotkeyRegistered)
             {
@@ -1167,6 +1167,7 @@ namespace AntiClaudePrismWinCua
                     NativeMethods.MOD_NOREPEAT,
                     NativeMethods.VK_ESCAPE);
             }
+            return _hotkeyRegistered;
         }
 
         public void TemporarilySuspendHotKey()
@@ -4796,7 +4797,7 @@ namespace AntiClaudePrismWinCua
             {
                 upper = "ARMED";
             }
-            if (upper != "ARMED" && upper != "EXECUTING" && upper != "PAUSED_HANDOFF")
+            if (upper != "ARMED" && upper != "EXECUTING" && upper != "SUSPEND_ESC" && upper != "PAUSED_HANDOFF")
             {
                 return;
             }
@@ -4848,6 +4849,12 @@ namespace AntiClaudePrismWinCua
                 borderColor = Color.FromArgb(95, 59, 130, 246);
                 statusText = "正在执行 · 按 Esc 立即中断";
             }
+            else if (_visualState == "SUSPEND_ESC")
+            {
+                dotColor = Color.FromArgb(59, 130, 246);
+                borderColor = Color.FromArgb(95, 59, 130, 246);
+                statusText = "正在发送按键";
+            }
             else if (_visualState == "PAUSED_HANDOFF")
             {
                 dotColor = Color.FromArgb(249, 115, 22);
@@ -4889,8 +4896,9 @@ namespace AntiClaudePrismWinCua
                 }
                 else
                 {
-                    string btnLabel = _visualState == "EXECUTING" ? "中断" : "收回";
-                    Color btnColor = _visualState == "EXECUTING" ? Color.FromArgb(59, 130, 246) : Color.FromArgb(71, 85, 105);
+                    bool isExecLike = _visualState == "EXECUTING" || _visualState == "SUSPEND_ESC";
+                    string btnLabel = isExecLike ? "中断" : "收回";
+                    Color btnColor = isExecLike ? Color.FromArgb(59, 130, 246) : Color.FromArgb(71, 85, 105);
                     _btnPrimaryRect = new Rectangle(Width - btnW - SP(8), btnY, btnW, btnH);
                     _btnPrimaryAction = "REVOKE";
                     DrawPillButton(g, _btnPrimaryRect, btnLabel, btnColor, fBtn);
@@ -5799,6 +5807,8 @@ namespace AntiClaudePrismWinCua
                 vcursor.Text = "PrismCuaVirtualCursor";
                 EscEmergencyGuard overlayEscGuard = null;
                 System.Windows.Forms.Timer escPollTimer = null;
+                System.Windows.Forms.Timer escRetryTimer = null;
+                int escRetryRemaining = 0;
                 bool escEmitted = false;
                 bool escSuspended = true;
 
@@ -5896,17 +5906,21 @@ namespace AntiClaudePrismWinCua
                                                     if (upper == "SUSPEND_ESC")
                                                     {
                                                         escSuspended = true;
+                                                        escRetryRemaining = 0;
+                                                        if (escRetryTimer != null) escRetryTimer.Stop();
                                                         if (overlayEscGuard != null)
                                                         {
                                                             overlayEscGuard.TemporarilySuspendHotKey();
                                                             overlayEscGuard.ClearSyntheticMessages();
                                                         }
-                                                        pill.ApplyStateUpdate("EXECUTING");
+                                                        pill.ApplyStateUpdate("SUSPEND_ESC");
                                                         return;
                                                     }
                                                     if (upper == "EXIT" || upper == "DISARMED" || upper == "PAUSED_HANDOFF" || upper == "ARMED" || upper == "ARMED_READONLY" || upper == "ARMED_INTERACTIVE")
                                                     {
                                                         escSuspended = true;
+                                                        escRetryRemaining = 0;
+                                                        if (escRetryTimer != null) escRetryTimer.Stop();
                                                         if (overlayEscGuard != null)
                                                         {
                                                             overlayEscGuard.TemporarilySuspendHotKey();
@@ -5919,15 +5933,40 @@ namespace AntiClaudePrismWinCua
                                                     }
                                                     else if (upper == "EXECUTING")
                                                     {
+                                                        escSuspended = false;
                                                         if (overlayEscGuard != null)
                                                         {
                                                             overlayEscGuard.ClearSyntheticMessages();
-                                                            if (escSuspended)
+                                                            if (!overlayEscGuard.RegisterEscHotKey())
                                                             {
-                                                                overlayEscGuard.RegisterEscHotKey();
+                                                                escRetryRemaining = 2;
+                                                                if (escRetryTimer == null)
+                                                                {
+                                                                    escRetryTimer = new System.Windows.Forms.Timer();
+                                                                    escRetryTimer.Interval = 60;
+                                                                    escRetryTimer.Tick += delegate
+                                                                    {
+                                                                        if (escSuspended || escEmitted || pill.IsDisposed || overlayEscGuard == null || escRetryRemaining <= 0)
+                                                                        {
+                                                                            escRetryRemaining = 0;
+                                                                            if (escRetryTimer != null) escRetryTimer.Stop();
+                                                                            return;
+                                                                        }
+                                                                        escRetryRemaining--;
+                                                                        if (overlayEscGuard.RegisterEscHotKey() || escRetryRemaining <= 0)
+                                                                        {
+                                                                            if (escRetryTimer != null) escRetryTimer.Stop();
+                                                                        }
+                                                                    };
+                                                                }
+                                                                escRetryTimer.Start();
+                                                            }
+                                                            else
+                                                            {
+                                                                escRetryRemaining = 0;
+                                                                if (escRetryTimer != null) escRetryTimer.Stop();
                                                             }
                                                         }
-                                                        escSuspended = false;
                                                     }
                                                     pill.ApplyStateUpdate(captured);
                                                 });
@@ -5966,6 +6005,8 @@ namespace AntiClaudePrismWinCua
                     stdinThread.IsBackground = true;
                     pill.FormClosed += delegate
                     {
+                        escRetryRemaining = 0;
+                        if (escRetryTimer != null) escRetryTimer.Stop();
                         escPollTimer.Stop();
                         overlayEscGuard.TemporarilySuspendHotKey();
                         if (!vcursor.IsDisposed)
@@ -5989,6 +6030,11 @@ namespace AntiClaudePrismWinCua
                 }
                 finally
                 {
+                    if (escRetryTimer != null)
+                    {
+                        escRetryTimer.Stop();
+                        escRetryTimer.Dispose();
+                    }
                     if (escPollTimer != null)
                     {
                         escPollTimer.Stop();

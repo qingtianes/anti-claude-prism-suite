@@ -1271,15 +1271,17 @@ export function createHandoffMemoryStore(options = {}) {
   }
 
   function pruneOverflowSqlite(database) {
-    const overflowRows = database
-      .prepare('SELECT id FROM memories ORDER BY created_at_ms DESC, id DESC LIMIT -1 OFFSET ?')
-      .all(maxEntries);
-    if (!overflowRows.length) return;
-    const delMem = database.prepare('DELETE FROM memories WHERE id = ?');
-    const delFts = fts5Enabled ? database.prepare('DELETE FROM memories_fts WHERE id = ?') : null;
-    for (const r of overflowRows) {
-      delMem.run(r.id);
-      if (delFts) delFts.run(r.id);
+    for (const taintedFlag of [0, 1]) {
+      const overflowRows = database
+        .prepare('SELECT id FROM memories WHERE tainted = ? ORDER BY created_at_ms DESC, id DESC LIMIT -1 OFFSET ?')
+        .all(taintedFlag, maxEntries);
+      if (!overflowRows.length) continue;
+      const delMem = database.prepare('DELETE FROM memories WHERE id = ?');
+      const delFts = fts5Enabled ? database.prepare('DELETE FROM memories_fts WHERE id = ?') : null;
+      for (const r of overflowRows) {
+        delMem.run(r.id);
+        if (delFts) delFts.run(r.id);
+      }
     }
   }
 
@@ -1737,7 +1739,17 @@ export function createHandoffMemoryStore(options = {}) {
     } else {
       withJsonlFileLock(() => {
         const existing = readAllNewestFirstJsonl();
-        const next = [entry, ...existing].slice(0, maxEntries);
+        const combined = [entry, ...existing];
+        const cleanBucket = [];
+        const taintedBucket = [];
+        for (const item of combined) {
+          if (item?.tainted) {
+            if (taintedBucket.length < maxEntries) taintedBucket.push(item);
+          } else if (cleanBucket.length < maxEntries) {
+            cleanBucket.push(item);
+          }
+        }
+        const next = [...cleanBucket, ...taintedBucket].sort((a, b) => (b.createdAtMs - a.createdAtMs) || String(b.id).localeCompare(String(a.id)));
         writeJsonlAtomic0600(filePath, next);
         if (!entry.tainted) {
           upsertCatalogSlotJsonl(

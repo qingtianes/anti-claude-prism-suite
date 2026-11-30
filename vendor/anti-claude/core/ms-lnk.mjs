@@ -450,6 +450,9 @@ export function resolveWindowsShortcutRoots(
   }
   if (appData) {
     candidates.push(path.win32.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs'));
+    candidates.push(
+      path.win32.join(appData, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar')
+    );
   }
 
   if (includeCommon) {

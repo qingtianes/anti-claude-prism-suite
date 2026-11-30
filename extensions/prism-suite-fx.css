@@ -339,7 +339,7 @@ html[data-ag-ps-nav-off="1"] [data-testid="conversation-navigator"] {
 
 /* Mutually exclusive left navigator hover preview: when user selects Compact Capsule, hide host's large multi-line hover card */
 html[data-ag-ps-rail-preview="compact"] [data-hover-card-popup]:has([data-testid="conversation-navigator-card"]),
-html[data-ag-ps-rail-preview="compact"] div:has(> [data-hover-card-popup] [data-testid="conversation-navigator-card"]) {
+html[data-ag-ps-rail-preview="compact"] body > div:has(> [data-hover-card-popup] [data-testid="conversation-navigator-card"]) {
   display: none !important;
   visibility: hidden !important;
   pointer-events: none !important;
@@ -1313,12 +1313,9 @@ html:not([data-ag-theme-mode="dark"]):not(.dark) body:not(.dark) #ag-ps-quota-ch
 #antigravity\.agentSidePanelInputBox#antigravity\.agentSidePanelInputBox[data-ag-ps-intent-open="1"] [data-lexical-placeholder="true"],
 #antigravity\.agentSidePanelInputBox#antigravity\.agentSidePanelInputBox[data-ag-ps-intent-open="1"] [data-lexical-placeholder],
 #antigravity\.agentSidePanelInputBox#antigravity\.agentSidePanelInputBox[data-ag-ps-intent-open="1"] [data-lexical-editor="true"] ~ p:not(.ag-ps-intent-ghost),
-[data-ag-ps-intent-open="1"] [data-lexical-placeholder="true"],
-[data-ag-ps-intent-open="1"] [data-lexical-placeholder],
-[data-ag-ps-intent-open="1"] [data-lexical-editor="true"] ~ p:not(.ag-ps-intent-ghost),
-[data-ag-ps-intent-open="1"] [aria-hidden="true"][class*="placeholder"]:not(.ag-ps-intent-ghost),
-[data-ag-ps-intent-open="1"] [data-placeholder]:not([contenteditable="true"]):not(.ag-ps-intent-ghost),
-[data-ag-ps-intent-open="1"] textarea::placeholder {
+#antigravity\.agentSidePanelInputBox[data-ag-ps-intent-open="1"] [aria-hidden="true"][class*="placeholder"]:not(.ag-ps-intent-ghost),
+#antigravity\.agentSidePanelInputBox[data-ag-ps-intent-open="1"] [data-placeholder]:not([contenteditable="true"]):not(.ag-ps-intent-ghost),
+#antigravity\.agentSidePanelInputBox[data-ag-ps-intent-open="1"] textarea::placeholder {
   opacity: 0 !important;
   visibility: hidden !important;
 }

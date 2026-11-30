@@ -878,23 +878,127 @@ export function createBatchEngine({
         : Math.max(0, Number(minPacingMs));
 
     const stepResults = [];
+    let mutatingStepDispatched = false;
+    const NON_CACHEABLE_PRE_MUTATION_CODES = new Set([
+      'CONSENT_DENIED',
+      'CONSENT_REQUIRED',
+      'USER_ESC_ABORTED',
+      'HANDOFF_PAUSED',
+      'CAPTCHA_DETECTED',
+      'BROKER_UNREACHABLE',
+      'OBSERVE_FAILED'
+    ]);
     const finishAndCache = (outcome) => {
       const payload = {
         ...outcome,
         idempotencyKey: cleanIdempotencyKey || null,
         deduplicated: false
       };
-      if (
-        cleanIdempotencyKey &&
-        outcome?.code !== 'CONSENT_DENIED' &&
-        outcome?.code !== 'CONSENT_REQUIRED'
-      ) {
+      const skipCache =
+        outcome?.code === 'CONSENT_DENIED' ||
+        outcome?.code === 'CONSENT_REQUIRED' ||
+        (!mutatingStepDispatched && NON_CACHEABLE_PRE_MUTATION_CODES.has(outcome?.code));
+      if (cleanIdempotencyKey && !skipCache) {
         idempotencyCache.set(cleanIdempotencyKey, {
           ...payload,
           _fingerprint: batchFingerprint
         });
       }
       return payload;
+    };
+
+    const inspectObserveControlFailure = (obsResp, { failedStepIndex, completedSteps } = {}) => {
+      const stepIdxPatch = failedStepIndex !== undefined ? { failedStepIndex } : {};
+      if (isEscAbortPayload(obsResp)) {
+        return finishAndCache({
+          ok: false,
+          status: 'DISARMED',
+          code: 'USER_ESC_ABORTED',
+          abortedByEsc: true,
+          handoffRequired: true,
+          error: '[USER_ESC_ABORTED] 用户按下 Esc 急刹，已立即中止执行',
+          ...stepIdxPatch,
+          completedSteps,
+          totalSteps: actions.length,
+          stepResults
+        });
+      }
+      if (obsResp?.code === 'CONSENT_DENIED' || obsResp?.code === 'CONSENT_REQUIRED') {
+        return finishAndCache({
+          ok: false,
+          status: 'DISARMED',
+          code: obsResp.code,
+          handoffRequired: obsResp.code === 'CONSENT_DENIED',
+          error: obsResp.code === 'CONSENT_REQUIRED'
+            ? '尚未授予操控权限 (CONSENT_REQUIRED)'
+            : '用户拒绝授予操控权限 (CONSENT_DENIED)',
+          ...stepIdxPatch,
+          completedSteps,
+          totalSteps: actions.length,
+          stepResults
+        });
+      }
+      if (
+        obsResp?.code === 'HANDOFF_PAUSED' ||
+        obsResp?.state === 'PAUSED_HANDOFF' ||
+        (obsResp?.ok === false && obsResp?.handoffRequired === true)
+      ) {
+        const msg = obsResp?.error || obsResp?.reason || '当前处于人工接管暂停状态';
+        return finishAndCache({
+          ok: false,
+          status: 'PAUSED_HANDOFF',
+          code: obsResp?.code || 'HANDOFF_PAUSED',
+          handoffRequired: true,
+          handoffTag: '[HANDOFF REQUIRED: HANDOFF_PAUSED]',
+          error: String(msg).startsWith('[HANDOFF REQUIRED') ? String(msg) : `[HANDOFF REQUIRED: HANDOFF_PAUSED] ${msg}`,
+          ...stepIdxPatch,
+          completedSteps,
+          totalSteps: actions.length,
+          stepResults
+        });
+      }
+      if (obsResp?.ok === false && !unwrapObservation(obsResp)) {
+        const errCode = obsResp.code || 'OBSERVE_FAILED';
+        const errMsg = obsResp.error || obsResp.message || '观察目标窗口或标签页失败';
+        return finishAndCache({
+          ok: false,
+          code: errCode,
+          error: String(errMsg),
+          ...stepIdxPatch,
+          completedSteps,
+          totalSteps: actions.length,
+          stepResults
+        });
+      }
+      return null;
+    };
+
+    const handleThrownObserveError = (obsErr, { failedStepIndex, completedSteps } = {}) => {
+      const stepIdxPatch = failedStepIndex !== undefined ? { failedStepIndex } : {};
+      if (isEscAbortPayload(obsErr)) {
+        return finishAndCache({
+          ok: false,
+          status: 'DISARMED',
+          code: 'USER_ESC_ABORTED',
+          abortedByEsc: true,
+          handoffRequired: true,
+          error: '[USER_ESC_ABORTED] 用户按下 Esc 急刹，已立即停止所有操控动作',
+          ...stepIdxPatch,
+          completedSteps,
+          totalSteps: actions.length,
+          stepResults
+        });
+      }
+      const errCode = typeof obsErr?.code === 'string' && obsErr.code ? obsErr.code : 'BROKER_UNREACHABLE';
+      return finishAndCache({
+        ok: false,
+        code: errCode,
+        error: String(obsErr?.message || obsErr || 'CUA Broker 通信异常'),
+        ...stepIdxPatch,
+        completedSteps,
+        totalSteps: actions.length,
+        stepResults
+      });
     };
 
     // 1. Acquire target-matched, non-expired (<=60s) initial observation if not supplied by caller.
@@ -904,51 +1008,11 @@ export function createBatchEngine({
     if (!rawInitial && typeof doObserve === 'function') {
       try {
         const obsResp = await doObserve({ target, windowId, hwnd, tabId, includeScreenshot: false });
-        if (isEscAbortPayload(obsResp)) {
-          return finishAndCache({
-            ok: false,
-            status: 'DISARMED',
-            code: 'USER_ESC_ABORTED',
-            abortedByEsc: true,
-            handoffRequired: true,
-            error: '[USER_ESC_ABORTED] 用户按下 Esc 急刹，已立即停止所有操控动作',
-            completedSteps: 0,
-            totalSteps: actions.length,
-            stepResults
-          });
-        }
-        if (obsResp?.code === 'CONSENT_DENIED' || obsResp?.code === 'CONSENT_REQUIRED') {
-          return {
-            ok: false,
-            status: 'DISARMED',
-            code: obsResp.code,
-            handoffRequired: obsResp.code === 'CONSENT_DENIED',
-            error: obsResp.code === 'CONSENT_REQUIRED'
-              ? '尚未授予操控权限 (CONSENT_REQUIRED)'
-              : '用户拒绝授予操控权限 (CONSENT_DENIED)',
-            completedSteps: 0,
-            totalSteps: actions.length,
-            stepResults,
-            idempotencyKey: cleanIdempotencyKey || null,
-            deduplicated: false
-          };
-        }
+        const initCtrlFail = inspectObserveControlFailure(obsResp, { completedSteps: 0 });
+        if (initCtrlFail) return initCtrlFail;
         rawInitial = unwrapObservation(obsResp);
       } catch (obsErr) {
-        if (isEscAbortPayload(obsErr)) {
-          return finishAndCache({
-            ok: false,
-            status: 'DISARMED',
-            code: 'USER_ESC_ABORTED',
-            abortedByEsc: true,
-            handoffRequired: true,
-            error: '[USER_ESC_ABORTED] 用户按下 Esc 急刹，已立即停止所有操控动作',
-            completedSteps: 0,
-            totalSteps: actions.length,
-            stepResults
-          });
-        }
-        throw obsErr;
+        return handleThrownObserveError(obsErr, { completedSteps: 0 });
       }
     }
 
@@ -1019,22 +1083,15 @@ export function createBatchEngine({
       }
 
       if (step.expectBefore) {
+        let preObsResp = null;
         if (!currentObs && typeof doObserve === 'function') {
-          const preObsResp = await doObserve({ target, windowId, hwnd, tabId, includeScreenshot: false });
-          if (isEscAbortPayload(preObsResp)) {
-            return finishAndCache({
-              ok: false,
-              status: 'DISARMED',
-              code: 'USER_ESC_ABORTED',
-              abortedByEsc: true,
-              handoffRequired: true,
-              error: '[USER_ESC_ABORTED] 用户按下 Esc 急刹，已立即中止执行',
-              failedStepIndex: i,
-              completedSteps: i,
-              totalSteps: actions.length,
-              stepResults
-            });
+          try {
+            preObsResp = await doObserve({ target, windowId, hwnd, tabId, includeScreenshot: false });
+          } catch (obsErr) {
+            return handleThrownObserveError(obsErr, { failedStepIndex: i, completedSteps: i });
           }
+          const preCtrlFail = inspectObserveControlFailure(preObsResp, { failedStepIndex: i, completedSteps: i });
+          if (preCtrlFail) return preCtrlFail;
           const unwrappedPre = unwrapObservation(preObsResp);
           if (unwrappedPre) {
             const preCaptcha = detectCaptchaOrChallenge(unwrappedPre);
@@ -1067,7 +1124,7 @@ export function createBatchEngine({
             assertionStage: 'expectBefore',
             failedStepIndex: i,
             failedAssertion: preCheck,
-            error: `第 ${i + 1} 步前置断言 (expectBefore) 未通过：${preCheck.reason}${formatObservationUiaFailureSuffix(currentObs)}`,
+            error: `第 ${i + 1} 步前置断言 (expectBefore) 未通过：${preCheck.reason}${formatObservationUiaFailureSuffix(currentObs, preObsResp)}`,
             completedSteps: i,
             totalSteps: actions.length,
             stepResults,
@@ -1105,6 +1162,9 @@ export function createBatchEngine({
         };
         if (!effectiveStepMouseMode && 'mouseMode' in wireStep) {
           delete wireStep.mouseMode;
+        }
+        if (isMutating) {
+          mutatingStepDispatched = true;
         }
         actResp = await doAct(wireStep, {
           stepIndex: i,
@@ -1247,28 +1307,21 @@ export function createBatchEngine({
           });
         }
 
-        const postObsResp = await doObserve({
-          target,
-          windowId,
-          hwnd,
-          tabId,
-          includeScreenshot: i === actions.length - 1 ? Boolean(includeScreenshot) : false
-        });
-
-        if (isEscAbortPayload(postObsResp)) {
-          return finishAndCache({
-            ok: false,
-            status: 'DISARMED',
-            code: 'USER_ESC_ABORTED',
-            abortedByEsc: true,
-            handoffRequired: true,
-            error: '[USER_ESC_ABORTED] 用户按下 Esc 急刹，已立即中止后续动作',
-            failedStepIndex: i,
-            completedSteps: i + 1,
-            totalSteps: actions.length,
-            stepResults
+        let postObsResp = null;
+        try {
+          postObsResp = await doObserve({
+            target,
+            windowId,
+            hwnd,
+            tabId,
+            includeScreenshot: i === actions.length - 1 ? Boolean(includeScreenshot) : false
           });
+        } catch (obsErr) {
+          return handleThrownObserveError(obsErr, { failedStepIndex: i, completedSteps: i + 1 });
         }
+
+        const postCtrlFail = inspectObserveControlFailure(postObsResp, { failedStepIndex: i, completedSteps: i + 1 });
+        if (postCtrlFail) return postCtrlFail;
 
         const freshObs = unwrapObservation(postObsResp);
         if (freshObs) {

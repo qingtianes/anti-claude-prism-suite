@@ -100,7 +100,10 @@ function enumerateAntigravityShortcutsOnWin(homeDir = os.homedir()) {
   const roots = [
     path.join(homeDir, 'Desktop'),
     process.env.OneDrive ? path.join(process.env.OneDrive, 'Desktop') : '',
-    process.env.APPDATA ? path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : ''
+    process.env.APPDATA ? path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : '',
+    process.env.APPDATA
+      ? path.join(process.env.APPDATA, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar')
+      : ''
   ].filter(Boolean);
 
   const seenRoots = new Set();

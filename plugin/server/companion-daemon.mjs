@@ -239,9 +239,108 @@ export function defaultProbeProcessCmdLineAsync(pid, { platform = process.platfo
   });
 }
 
-function defaultSpawnDetachedDaemon({ bin, daemonScript, userDir, stateDir, env, useElectronAsNode, platform = process.platform, fsMod = fs, spawnFn = spawn }) {
+const WIN32_CLEAN_SPAWN_PS_SCRIPT = String.raw`
+$ErrorActionPreference = 'Stop'
+$req = [Console]::In.ReadToEnd() | ConvertFrom-Json
+$bin = [string]$req.bin
+$daemonScript = [string]$req.daemonScript
+$userDir = [string]$req.userDir
+$workDir = [string]$req.cwd
+$useElectron = [bool]$req.useElectronAsNode
+function Quote-WinArg([string]$s) {
+  if ($null -eq $s -or $s.Length -eq 0) { return '""' }
+  if ($s -notmatch '[\s"]') { return $s }
+  $escaped = [regex]::Replace($s, '(\\*)"', '$1$1\"')
+  $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+  return '"' + $escaped + '"'
+}
+Remove-Item Env:ANTIGRAVITY_LS_ADDRESS,Env:ANTIGRAVITY_CSRF_TOKEN,Env:ANTIGRAVITY_AGENTAPI_EXE,Env:PRISM_FILES_BRAIN_DIR,Env:WSLENV -ErrorAction SilentlyContinue
+Get-ChildItem Env:ANTIGRAVITY_SIDECAR_* -ErrorAction SilentlyContinue | ForEach-Object { Remove-Item ('Env:' + $_.Name) -ErrorAction SilentlyContinue }
+$argStr = (Quote-WinArg $daemonScript) + ' --user-dir ' + (Quote-WinArg $userDir)
+if (-not $useElectron) {
+  try {
+    $sw = [Activator]::CreateInstance([Type]::GetTypeFromCLSID([Guid]'9BA05972-F6A8-11CF-A442-00A0C90A8F39'))
+    $hwnd = 0
+    $disp = $sw.FindWindowSW(0, 0, 8, [ref]$hwnd, 1)
+    if ($disp -and $disp.Document -and $disp.Document.Application) {
+      $disp.Document.Application.ShellExecute($bin, $argStr, $workDir, 'open', 0)
+      Write-Output '{"ok":true,"pid":0,"via":"explorer"}'
+      exit 0
+    }
+  } catch {}
+}
+$psi = New-Object System.Diagnostics.ProcessStartInfo($bin, $argStr)
+$psi.WorkingDirectory = $workDir
+$psi.UseShellExecute = $false
+$psi.RedirectStandardInput = $false
+$psi.RedirectStandardOutput = $false
+$psi.RedirectStandardError = $false
+$psi.CreateNoWindow = $true
+if ($useElectron) {
+  $psi.EnvironmentVariables['ELECTRON_RUN_AS_NODE'] = '1'
+} else {
+  [void]$psi.EnvironmentVariables.Remove('ELECTRON_RUN_AS_NODE')
+}
+$started = [System.Diagnostics.Process]::Start($psi)
+$outPid = if ($started) { [int]$started.Id } else { 0 }
+Write-Output (ConvertTo-Json -Compress @{ ok = $true; pid = $outPid; via = 'process_start' })
+`;
+
+const WIN32_CLEAN_SPAWN_ENCODED = Buffer.from(WIN32_CLEAN_SPAWN_PS_SCRIPT, 'utf16le').toString('base64');
+
+function spawnWin32DaemonZeroHandleLeakAsync({ bin, daemonScript, userDir, env, useElectronAsNode, execFileFn = execFile }) {
+  const sysRoot = String(env?.SystemRoot || env?.WINDIR || 'C:\\Windows').trim() || 'C:\\Windows';
+  const psCandidate = path.win32.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const psBin = fs.existsSync(psCandidate) ? psCandidate : 'powershell.exe';
+  const childEnv = buildCleanDaemonEnv(env, { useElectronAsNode });
+  const payload = JSON.stringify({
+    bin,
+    daemonScript,
+    userDir,
+    cwd: path.dirname(daemonScript),
+    useElectronAsNode: Boolean(useElectronAsNode)
+  });
+
+  return new Promise((resolve) => {
+    const child = execFileFn(
+      psBin,
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', WIN32_CLEAN_SPAWN_ENCODED],
+      { encoding: 'utf8', timeout: 6500, windowsHide: true, env: childEnv },
+      (err, stdout) => {
+        if (err) {
+          resolve(0);
+          return;
+        }
+        const lastLine = String(stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || '';
+        try {
+          const parsed = JSON.parse(lastLine);
+          resolve(Number(parsed?.pid) || 0);
+        } catch {
+          resolve(0);
+        }
+      }
+    );
+    try {
+      child?.stdin?.end(payload, 'utf8');
+    } catch {}
+  });
+}
+
+function defaultSpawnDetachedDaemon({ bin, daemonScript, userDir, stateDir, env, useElectronAsNode, platform = process.platform, fsMod = fs, spawnFn = spawn, execFileFn = execFile }) {
+  // On Windows, libuv uv_spawn passes bInheritHandles=TRUE even when stdio='ignore', leaking MCP/shell pipes into daemon.mjs.
+  // Spawn via Explorer ShellWindows / .NET ProcessStartInfo(RedirectStandard*=false -> bInheritHandles=FALSE) instead.
+  if (platform === 'win32' && spawnFn === spawn) {
+    return spawnWin32DaemonZeroHandleLeakAsync({
+      bin,
+      daemonScript,
+      userDir,
+      env,
+      useElectronAsNode,
+      execFileFn
+    });
+  }
+
   let logFd = null;
-  // On Windows, keep stdio strictly 'ignore' so libuv sets bInheritHandles=FALSE and never leaks MCP stdio pipes into daemon.mjs
   let stdio = 'ignore';
   if (platform !== 'win32') {
     const logFile = path.join(stateDir, 'daemon.log');
@@ -333,18 +432,31 @@ if (Test-Path -LiteralPath $cfgPath -PathType Leaf) {
   } catch {}
 }
 $pidPath = Join-Path $stateDir 'daemon.pid'
-if (Test-Path -LiteralPath $pidPath -PathType Leaf) {
+$bootTimeUtc = $null
+try {
+  $osInfo = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+  if ($osInfo -and $osInfo.LastBootUpTime) { $bootTimeUtc = $osInfo.LastBootUpTime.ToUniversalTime() }
+} catch {}
+function Test-LiveDaemonPidFile([string]$pFile, $bootUtc) {
+  if (-not (Test-Path -LiteralPath $pFile -PathType Leaf)) { return 0 }
   try {
-    $rawPid = (Get-Content -LiteralPath $pidPath -Raw -Encoding UTF8).Trim()
+    $pidItem = Get-Item -LiteralPath $pFile -Force
+    if ($null -ne $bootUtc -and $pidItem.LastWriteTimeUtc -lt $bootUtc.AddSeconds(-15)) { return 0 }
+    $rawPid = (Get-Content -LiteralPath $pFile -Raw -Encoding UTF8).Trim()
     $parsedPid = 0
     if ([int]::TryParse($rawPid, [ref]$parsedPid) -and $parsedPid -gt 0) {
       $proc = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $parsedPid) -ErrorAction SilentlyContinue
-      if ($proc -and [string]$proc.CommandLine -match 'daemon\.mjs') {
-        Write-Output (ConvertTo-Json -Compress @{ ok = $true; action = 'already_running'; pid = $parsedPid })
-        exit 0
+      if ($proc -and [string]$proc.CommandLine -match '(?:^|[\\/\s"])daemon\.mjs(?:\s|"|$)') {
+        return $parsedPid
       }
     }
   } catch {}
+  return 0
+}
+$runningPid = Test-LiveDaemonPidFile $pidPath $bootTimeUtc
+if ($runningPid -gt 0) {
+  Write-Output (ConvertTo-Json -Compress @{ ok = $true; action = 'already_running'; pid = $runningPid })
+  exit 0
 }
 $wakeLock = Join-Path $stateDir '.companion-wake.lock'
 $nowEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
@@ -375,6 +487,12 @@ try {
 }
 if (-not $lockAcquired) {
   Write-Output '{"ok":true,"action":"wake_in_progress"}'
+  exit 0
+}
+$postLockPid = Test-LiveDaemonPidFile $pidPath $bootTimeUtc
+if ($postLockPid -gt 0) {
+  Remove-Item -LiteralPath $wakeLock -Force -ErrorAction SilentlyContinue
+  Write-Output (ConvertTo-Json -Compress @{ ok = $true; action = 'already_running'; pid = $postLockPid })
   exit 0
 }
 function Test-Node22Exe([string]$p) {
@@ -408,7 +526,8 @@ if (-not $nodeExe) {
     (Join-Path $env:LOCALAPPDATA 'Programs\Antigravity\Antigravity.exe'),
     (Join-Path $env:LOCALAPPDATA 'Programs\antigravity\Antigravity.exe'),
     (Join-Path $env:ProgramFiles 'Antigravity\Antigravity.exe'),
-    'D:\Program Files\Antigravity\Antigravity.exe'
+    'D:\Program Files\Antigravity\Antigravity.exe',
+    $(if ($pf86Dir) { Join-Path $pf86Dir 'Antigravity\Antigravity.exe' } else { '' })
   )
   foreach ($a in $agyCands) {
     if ($a -and (Test-Path -LiteralPath $a -PathType Leaf)) {
@@ -653,11 +772,41 @@ export async function ensureCompanionCoreDaemon({
     return { ok: true, action: lockRes.reason || 'wake_in_progress' };
   }
 
-  // Re-verify after async probe & lock acquisition so concurrent uninstall/disable never resurrects daemon
-  const postLockCheck = checkEligibilitySync(nowFn());
+  // Re-verify after async probe & lock acquisition so concurrent uninstall/disable or sibling winner never double-spawns
+  const postLockNowMs = nowFn();
+  const postLockCheck = checkEligibilitySync(postLockNowMs);
   if (!postLockCheck.eligible) {
     try { fsMod.rmSync(lockRes.lockPath, { force: true }); } catch {}
     return postLockCheck.result;
+  }
+
+  const postLockPidStat = isSymbolicLinkOrMissingDir(pidFile, fsMod.lstatSync);
+  const postLockBootMs = postLockNowMs - Math.max(0, Number(uptimeFn()) || 0) * 1000;
+  if (postLockPidStat.exists && postLockPidStat.isFile && !postLockPidStat.symlink) {
+    let rePid = 0;
+    try {
+      rePid = parseInt(String(fsMod.readFileSync(pidFile, 'utf8') || '').trim(), 10) || 0;
+    } catch {
+      rePid = 0;
+    }
+    if (rePid > 0 && !(postLockPidStat.mtimeMs > 0 && postLockPidStat.mtimeMs < postLockBootMs - BOOT_SKEW_TOLERANCE_MS)) {
+      let reAlive = false;
+      try {
+        killProbe(rePid, 0);
+        reAlive = true;
+      } catch {}
+      if (reAlive) {
+        const reProbe = await probeCmdLineAsync(rePid, { platform, env, execFileFn });
+        if (!reProbe.reachable || (reProbe.cmdLine && DAEMON_CMD_PATTERN.test(reProbe.cmdLine))) {
+          try { fsMod.rmSync(lockRes.lockPath, { force: true }); } catch {}
+          return {
+            ok: true,
+            action: reProbe.reachable ? 'already_running' : 'already_running_unverified',
+            pid: rePid
+          };
+        }
+      }
+    }
   }
 
   const rt = resolveDaemonNodeRuntime({
@@ -669,19 +818,23 @@ export async function ensureCompanionCoreDaemon({
     existsSyncFn: fsMod.existsSync
   });
   if (!rt || !rt.bin) {
+    try { fsMod.rmSync(lockRes.lockPath, { force: true }); } catch {}
     return { ok: false, skipped: 'no_node_runtime' };
   }
 
-  const spawnedPid = spawnDaemonFn({
-    bin: rt.bin,
-    daemonScript,
-    userDir,
-    stateDir,
-    env,
-    useElectronAsNode: rt.useElectronAsNode,
-    platform,
-    fsMod
-  });
+  const spawnedPid = await Promise.resolve(
+    spawnDaemonFn({
+      bin: rt.bin,
+      daemonScript,
+      userDir,
+      stateDir,
+      env,
+      useElectronAsNode: rt.useElectronAsNode,
+      platform,
+      fsMod,
+      execFileFn
+    })
+  );
 
   return {
     ok: true,
@@ -689,5 +842,31 @@ export async function ensureCompanionCoreDaemon({
     reason: spawnReason,
     pid: spawnedPid,
     useElectronAsNode: rt.useElectronAsNode
+  };
+}
+
+export function createThrottledCompanionChecker({
+  minIntervalMs = 30000,
+  runner = ensureCompanionCoreDaemon,
+  nowFn = () => Date.now()
+} = {}) {
+  const cooldownMs = Math.max(0, Number(minIntervalMs) || 0);
+  let inFlightPromise = null;
+  let lastCompletedAtMs = 0;
+
+  return function triggerCompanionCheck({ force = false } = {}) {
+    if (inFlightPromise) return inFlightPromise;
+    const now = nowFn();
+    if (!force && lastCompletedAtMs > 0 && now - lastCompletedAtMs < cooldownMs) {
+      return Promise.resolve({ ok: true, throttled: true });
+    }
+    inFlightPromise = Promise.resolve()
+      .then(() => runner())
+      .catch(() => ({ ok: false, skipped: 'checker_error' }))
+      .finally(() => {
+        lastCompletedAtMs = nowFn();
+        inFlightPromise = null;
+      });
+    return inFlightPromise;
   };
 }

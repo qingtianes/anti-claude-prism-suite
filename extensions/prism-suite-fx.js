@@ -2210,15 +2210,30 @@
       setAttr(tip, 'data-show', '1');
     }
 
-    function getVisibleHostConversationNavigator() {
+    let lastKnownHostNavEl = null;
+
+    function getVisibleHostConversationNavigator(fastTick = false) {
+      if (fastTick && lastKnownHostNavEl && lastKnownHostNavEl.isConnected && lastKnownHostNavEl.offsetWidth >= 4) {
+        return lastKnownHostNavEl;
+      }
       const navEl = document.querySelector('[data-testid="conversation-navigator"]');
-      if (!navEl || !navEl.isConnected) return null;
+      if (!navEl || !navEl.isConnected) {
+        lastKnownHostNavEl = null;
+        return null;
+      }
       const r = navEl.getBoundingClientRect();
-      if (r.width < 4 || r.height < 20) return null;
+      if (r.width < 4 || r.height < 20) {
+        lastKnownHostNavEl = null;
+        return null;
+      }
       try {
         const cs = getComputedStyle(navEl);
-        if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) return null;
+        if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) {
+          lastKnownHostNavEl = null;
+          return null;
+        }
       } catch {}
+      lastKnownHostNavEl = navEl;
       return navEl;
     }
 
@@ -2544,7 +2559,7 @@
       ensureRailTipOnly();
     }
 
-    function syncOutlineRail() {
+    function syncOutlineRail(reason = 'tick') {
       const prefs = getPrefs();
       const railMode = resolveOutlineRailMode(prefs);
       const previewStyle = resolveOutlinePreviewStyle(prefs);
@@ -2561,7 +2576,7 @@
       }
 
       if (railMode === 'smart') {
-        const hostNavEl = getVisibleHostConversationNavigator();
+        const hostNavEl = getVisibleHostConversationNavigator(reason === 'tick');
         if (hostNavEl) {
           removeOutlineRail(true);
           const hostHasNativeCard = Boolean(
@@ -2609,7 +2624,8 @@
       const sig = `${nav.convId || ''}|${dotCount}|${lastStepTag}`;
       railTurnNodes = turns;
 
-      if (sig !== railTurnSig) {
+      const sigChanged = sig !== railTurnSig;
+      if (sigChanged) {
         railTurnSig = sig;
         const initActive = totalTurns > 0
           ? Math.max(0, Math.min(dotCount - 1, nav.activeIndex >= 0 ? nav.activeIndex : dotCount - 1))
@@ -2642,7 +2658,9 @@
         setAttr(railEl, 'data-show', '1');
       }
 
-      positionOutlineRail();
+      if (sigChanged || reason !== 'tick') {
+        positionOutlineRail();
+      }
       updateRailActiveDot(nav);
       attachRailScroll(vp);
     }
@@ -3631,11 +3649,20 @@
       }
     }, { signal, passive: true });
 
+    function notifyHostMetricsPillReflow() {
+      try {
+        if (typeof window.__ag_ensure_metrics_pill_fn === 'function') {
+          window.__ag_ensure_metrics_pill_fn(true);
+        }
+      } catch {}
+    }
+
     function removeCompactQuotaChip() {
       if (quotaChipAc) {
         quotaChipAc.abort();
         quotaChipAc = null;
       }
+      const hadConnected = Boolean(quotaChipEl && quotaChipEl.isConnected);
       if (quotaChipEl) {
         quotaChipEl.remove();
         quotaChipEl = null;
@@ -3644,6 +3671,7 @@
       }
       lastQuotaChipSig = '';
       lastQuotaChipTip = '';
+      if (hadConnected) notifyHostMetricsPillReflow();
     }
 
     function ensureCompactQuotaChip(anchorEl) {
@@ -3682,6 +3710,7 @@
       }
       if (anchorEl.nextElementSibling !== quotaChipEl) {
         anchorEl.insertAdjacentElement('afterend', quotaChipEl);
+        notifyHostMetricsPillReflow();
       }
       return quotaChipEl;
     }
@@ -3720,7 +3749,10 @@
       const p7 = typeof q.pct7d === 'number' && Number.isFinite(q.pct7d) ? Math.round(q.pct7d) : null;
       if (p5 === null && p7 === null) {
         lastQuotaChipSig = '';
-        if (quotaChipEl) setAttr(quotaChipEl, 'data-visible', '0');
+        if (quotaChipEl && quotaChipEl.getAttribute('data-visible') !== '0') {
+          setAttr(quotaChipEl, 'data-visible', '0');
+          notifyHostMetricsPillReflow();
+        }
         return;
       }
 
@@ -3739,12 +3771,14 @@
       if (p7 !== null) labelParts.push(`7d ${p7}%`);
       const labelText = labelParts.join(' · ');
       const nextSig = `${labelText}|${tier}`;
+      const wasVisible = chip.getAttribute('data-visible') === '1';
 
-      if (nextSig !== lastQuotaChipSig || chip.getAttribute('data-visible') !== '1') {
+      if (nextSig !== lastQuotaChipSig || !wasVisible) {
         lastQuotaChipSig = nextSig;
         if (quotaChipTextEl) quotaChipTextEl.textContent = labelText;
         setAttr(chip, 'data-tier', tier);
         setAttr(chip, 'data-visible', '1');
+        if (!wasVisible) notifyHostMetricsPillReflow();
       }
 
       // Keep aria-label concise without hover tooltip so clicking opens unified quota popover cleanly without overlapping black tip
@@ -4494,7 +4528,7 @@
         syncSemanticAfterglow(nowMs);
         syncCompactQuotaChip(nowMs);
         syncSidebarSessions();
-        syncOutlineRail();
+        syncOutlineRail(reason);
         syncQuotaHandoffNudge();
       } else if (afterglowHost) {
         syncSemanticAfterglow(nowMs);

@@ -396,25 +396,28 @@ function formatCompactElementList(obs, maxItems = 80) {
   }
   const items = [];
 
+  const cleanInlineField = (raw, maxLen) =>
+    String(raw ?? '')
+      .replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+/g, ' ')
+      .replace(/"/g, "'")
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, maxLen);
+
   const visit = (arr) => {
     if (!Array.isArray(arr)) return;
     for (const el of arr) {
       if (!el || typeof el !== 'object') continue;
       if (items.length >= maxItems) return;
-      const rawRef = String(el.ref ?? el.id ?? '').trim();
+      const rawRef = cleanInlineField(el.ref ?? el.id ?? '', 32);
       if (rawRef) {
         const ref = rawRef.startsWith('@') ? rawRef : `@${rawRef}`;
-        const role = String(el.role ?? el.controlType ?? el.tag ?? el.type ?? 'element')
-          .trim()
-          .toLowerCase();
-        const label = String(el.name ?? el.label ?? el.ariaLabel ?? el.text ?? '')
-          .replace(/\s+/g, ' ')
-          .trim()
-          .slice(0, 60);
+        const role = (cleanInlineField(el.role ?? el.controlType ?? el.tag ?? el.type ?? 'element', 32) || 'element').toLowerCase();
+        const label = cleanInlineField(el.name ?? el.label ?? el.ariaLabel ?? el.text ?? '', 60);
         const val = el.isPassword || el.redacted
           ? '[REDACTED]'
           : (el.value !== undefined && el.value !== null && String(el.value) !== ''
-              ? String(el.value).replace(/\s+/g, ' ').trim().slice(0, 40)
+              ? cleanInlineField(el.value, 40)
               : '');
         const boundsStr =
           el.bounds && Number.isFinite(el.bounds.x) && Number.isFinite(el.bounds.y)
@@ -423,7 +426,10 @@ function formatCompactElementList(obs, maxItems = 80) {
         const labelPart = label ? ` "${label}"` : '';
         const valPart = val ? ` value="${val}"` : '';
         const guardPart = el.redacted ? ' [PASSWORD_PROTECTED]' : '';
-        const vaultPart = typeof el.vaultHint === 'string' && el.vaultHint.trim() ? ` ${el.vaultHint.trim()}` : '';
+        const cleanVault = typeof el.vaultHint === 'string'
+          ? el.vaultHint.replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim()
+          : '';
+        const vaultPart = cleanVault ? ` ${cleanVault}` : '';
         items.push(`${ref} [${role}]${labelPart}${valPart}${boundsStr}${guardPart}${vaultPart}`);
       }
       if (Array.isArray(el.children)) {
@@ -1003,17 +1009,27 @@ export function createPrismCuaServer({
     if (obsResp?.ok === false) {
       const errCode = obsResp.code || 'OBSERVE_FAILED';
       const errMsg = obsResp.error || obsResp.message || '观察目标窗口或标签页失败';
+      const needsHandoff = Boolean(
+        obsResp.handoffRequired === true ||
+        obsResp.state === 'PAUSED_HANDOFF' ||
+        errCode === 'HANDOFF_PAUSED' ||
+        errCode === 'CAPTCHA_DETECTED'
+      );
+      const formattedText = needsHandoff && !String(errMsg).includes('[HANDOFF REQUIRED')
+        ? `[HANDOFF REQUIRED: ${errCode}] ${errMsg}`
+        : `[${errCode}] ${errMsg}`;
       return {
         isError: true,
         content: [
           {
             type: 'text',
-            text: `[${errCode}] ${errMsg}`
+            text: formattedText
           }
         ],
         structuredContent: {
           ok: false,
           code: errCode,
+          ...(needsHandoff ? { handoffRequired: true, state: obsResp.state || 'PAUSED_HANDOFF' } : {}),
           error: errMsg
         }
       };
@@ -1315,10 +1331,13 @@ export function createPrismCuaServer({
     }
 
     if (!outcome.ok) {
+      const rawErrText = String(outcome.error || '批量动作已短路停止');
       const errorBanner =
         outcome.code === 'CAPTCHA_DETECTED'
-          ? `[HANDOFF REQUIRED: CAPTCHA_DETECTED] ${outcome.error}`
-          : `[${outcome.code}] ${outcome.error || '批量动作已短路停止'} (已完成 ${outcome.completedSteps}/${outcome.totalSteps} 步)`;
+          ? (rawErrText.startsWith('[HANDOFF REQUIRED')
+              ? rawErrText
+              : `[HANDOFF REQUIRED: CAPTCHA_DETECTED] ${rawErrText}`)
+          : `[${outcome.code}] ${rawErrText} (已完成 ${outcome.completedSteps}/${outcome.totalSteps} 步)`;
 
       const content = [{ type: 'text', text: errorBanner }];
       if (

@@ -1025,14 +1025,19 @@ namespace AntiClaudePrismSuiteInstaller
             }
             catch { }
 
-            // Fallback: discover custom install path from Desktop / Start Menu shortcuts via IShellLinkW
+            // Fallback: discover custom install path from Desktop / Start Menu / TaskBar shortcuts via IShellLinkW
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string taskBarPinned = string.IsNullOrEmpty(appData)
+                ? string.Empty
+                : Path.Combine(appData, @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
             string[] shortcutRoots = new string[]
             {
                 GetUserDesktopFolderPath(),
                 Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                 Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
                 Environment.GetFolderPath(Environment.SpecialFolder.Programs),
-                Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms)
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
+                taskBarPinned
             };
             HashSet<string> visitedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int r = 0; r < shortcutRoots.Length; r++)
@@ -2083,6 +2088,21 @@ namespace AntiClaudePrismSuiteInstaller
                 if (string.Equals(Path.GetFileName(cuaTargetDir), "prism-cua", StringComparison.OrdinalIgnoreCase)
                     && !IsExistingReparsePoint(cuaTargetDir))
                 {
+                    bool preserveUserEnabledCua = false;
+                    try
+                    {
+                        string existingCuaManifest = Path.Combine(cuaTargetDir, "plugin.json");
+                        if (File.Exists(existingCuaManifest) && !IsExistingReparsePoint(existingCuaManifest))
+                        {
+                            string prevManifestRaw = File.ReadAllText(existingCuaManifest, Encoding.UTF8);
+                            if (Regex.IsMatch(prevManifestRaw, "\"disabled\"\\s*:\\s*false\\b"))
+                            {
+                                preserveUserEnabledCua = true;
+                            }
+                        }
+                    }
+                    catch { }
+
                     HashSet<string> cuaExpected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     int cuaCount = 0;
                     for (int i = 0; i < entries.Count; i++)
@@ -2107,8 +2127,35 @@ namespace AntiClaudePrismSuiteInstaller
                     }
                     if (cuaCount > 0)
                     {
+                        if (preserveUserEnabledCua)
+                        {
+                            try
+                            {
+                                string destManifest = Path.Combine(cuaTargetDir, "plugin.json");
+                                if (File.Exists(destManifest) && !IsExistingReparsePoint(destManifest))
+                                {
+                                    string curRaw = File.ReadAllText(destManifest, Encoding.UTF8);
+                                    string nextRaw = Regex.Replace(curRaw, "\"disabled\"\\s*:\\s*true\\b", "\"disabled\": false");
+                                    if (!string.Equals(curRaw, nextRaw, StringComparison.Ordinal))
+                                    {
+                                        string tmpManifest = destManifest + ".prism-tmp-" + Guid.NewGuid().ToString("N");
+                                        File.WriteAllText(tmpManifest, nextRaw, new UTF8Encoding(false));
+                                        if (!MoveReplaceFileAtomic(tmpManifest, destManifest))
+                                        {
+                                            try { File.Delete(tmpManifest); } catch { }
+                                        }
+                                    }
+                                }
+                            }
+                            catch { }
+                        }
                         PruneObsoletePluginEntries(cuaTargetDir, cuaTargetDir, cuaExpected, true);
-                        log(string.Format("[完成] Prism 电脑操控受控插件 (prism-cua，默认关闭) 已部署至 {0}（共 {1} 个文件）", cuaTargetDir, cuaCount));
+                        log(string.Format(
+                            preserveUserEnabledCua
+                                ? "[完成] Prism 电脑操控受控插件 (prism-cua，已保留用户启用状态) 已部署至 {0}（共 {1} 个文件）"
+                                : "[完成] Prism 电脑操控受控插件 (prism-cua，默认关闭) 已部署至 {0}（共 {1} 个文件）",
+                            cuaTargetDir,
+                            cuaCount));
                         count += cuaCount;
                     }
                 }
@@ -2200,13 +2247,18 @@ namespace AntiClaudePrismSuiteInstaller
             {
                 List<string> searchRoots = new List<string>();
                 HashSet<string> seenRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                string taskBarPinned = string.IsNullOrEmpty(appData)
+                    ? string.Empty
+                    : Path.Combine(appData, @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
                 string[] candidates = new string[]
                 {
                     GetUserDesktopFolderPath(),
                     Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                     Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
                     Environment.GetFolderPath(Environment.SpecialFolder.Programs),
-                    Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms)
+                    Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
+                    taskBarPinned
                 };
                 for (int i = 0; i < candidates.Length; i++)
                 {
@@ -2220,16 +2272,8 @@ namespace AntiClaudePrismSuiteInstaller
                 int withDebugPort = 0;
                 for (int r = 0; r < searchRoots.Count; r++)
                 {
-                    string[] links;
-                    try
-                    {
-                        links = Directory.GetFiles(searchRoots[r], "*Antigravity*.lnk", SearchOption.AllDirectories);
-                    }
-                    catch
-                    {
-                        continue;
-                    }
-                    for (int k = 0; k < links.Length; k++)
+                    List<string> links = EnumerateShortcutFilesSafe(searchRoots[r]);
+                    for (int k = 0; k < links.Count; k++)
                     {
                         try
                         {
@@ -2267,9 +2311,13 @@ namespace AntiClaudePrismSuiteInstaller
                     }
                 }
 
+                if (foundShortcuts > 0 && withDebugPort == foundShortcuts)
+                {
+                    return string.Format("已检测到全部 {0}/{1} 个 Antigravity 快捷方式包含 --remote-debugging-port（支持启动后直接挂载内置内核与扩展）", withDebugPort, foundShortcuts);
+                }
                 if (withDebugPort > 0)
                 {
-                    return string.Format("已检测到 {0}/{1} 个 Antigravity 快捷方式包含 --remote-debugging-port（支持启动后直接挂载内置内核与扩展）", withDebugPort, foundShortcuts);
+                    return string.Format("已检测到 {0}/{1} 个快捷方式启用调试端口（仍有 {2} 个入口未补齐；点击「一键安装」将自动补齐全部入口）", withDebugPort, foundShortcuts, foundShortcuts - withDebugPort);
                 }
                 if (foundShortcuts > 0)
                 {

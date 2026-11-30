@@ -61,6 +61,9 @@ public static class PrismWinCred {
   [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
   private static extern bool CredDeleteW(string target, uint type, uint flags);
 
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  private static extern bool CredEnumerateW(string filter, uint flags, out uint count, out IntPtr credentials);
+
   [DllImport("advapi32.dll", SetLastError = false)]
   private static extern void CredFree(IntPtr buffer);
 
@@ -130,6 +133,28 @@ public static class PrismWinCred {
     }
     return true;
   }
+
+  public static string[] ListTargets(string prefixFilter) {
+    uint count = 0;
+    IntPtr pCreds = IntPtr.Zero;
+    try {
+      if (!CredEnumerateW(prefixFilter, 0, out count, out pCreds) || pCreds == IntPtr.Zero) {
+        int err = Marshal.GetLastWin32Error();
+        if (err == 1168) return new string[0];
+        throw new System.ComponentModel.Win32Exception(err);
+      }
+      var names = new System.Collections.Generic.List<string>((int)count);
+      for (int i = 0; i < (int)count; i++) {
+        IntPtr itemPtr = Marshal.ReadIntPtr(pCreds, i * IntPtr.Size);
+        if (itemPtr == IntPtr.Zero) continue;
+        var cred = (CREDENTIAL)Marshal.PtrToStructure(itemPtr, typeof(CREDENTIAL));
+        if (!string.IsNullOrEmpty(cred.TargetName)) names.Add(cred.TargetName);
+      }
+      return names.ToArray();
+    } finally {
+      if (pCreds != IntPtr.Zero) CredFree(pCreds);
+    }
+  }
 }
 "@
 $raw = [Console]::In.ReadToEnd()
@@ -139,6 +164,9 @@ function Invoke-PrismCredOp($item) {
   $subOp = [string]$item.op
   if ($subOp -eq 'probe') {
     return @{ ok = $true }
+  } elseif ($subOp -eq 'list_targets') {
+    $targets = [PrismWinCred]::ListTargets([string]$item.filter)
+    return @{ ok = $true; targets = @($targets) }
   } elseif ($subOp -eq 'read') {
     $b64 = [PrismWinCred]::Read([string]$item.target)
     if ($null -eq $b64) {
@@ -1326,8 +1354,23 @@ export function createAccountVault(options = {}) {
         // Cross-bridge Windows host <-> WSL distro provider namespaces on the same machine
         if (!buf || !buf.length) {
           if (backendInfo.backend === 'win32-credman') {
-            for (const dName of ['Ubuntu', 'Ubuntu-24.04', 'Ubuntu-22.04', 'Debian']) {
-              buf = readWinCredBuffer(`${PRISM_WSL_PREFIX}${dName}:provider:${cleanId}`);
+            let discoveredTargets = [];
+            try {
+              const listed = invokeWinCred({ op: 'list_targets', filter: `${PRISM_WSL_PREFIX}*` });
+              if (Array.isArray(listed?.targets)) {
+                const suffix = `:provider:${cleanId}`.toLowerCase();
+                discoveredTargets = listed.targets.filter(
+                  (t) => typeof t === 'string' && t.toLowerCase().startsWith(PRISM_WSL_PREFIX.toLowerCase()) && t.toLowerCase().endsWith(suffix)
+                );
+              }
+            } catch {}
+            const candidateTargets = discoveredTargets.length === 1
+              ? discoveredTargets
+              : discoveredTargets.length === 0
+                ? ['Ubuntu', 'Ubuntu-24.04', 'Ubuntu-22.04', 'Debian'].map((dName) => `${PRISM_WSL_PREFIX}${dName}:provider:${cleanId}`)
+                : []; // Ambiguous multiple WSL distros with distinct provider keys -> avoid cross-distro mixup
+            for (const candTarget of candidateTargets) {
+              buf = readWinCredBuffer(candTarget);
               if (buf && buf.length) break;
             }
           } else {

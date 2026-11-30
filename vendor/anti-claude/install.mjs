@@ -1514,18 +1514,94 @@ function waitForActiveRelaunchWindow(maxWaitMs = 5000) {
   }
 }
 
+const WIN32_DETACHED_DAEMON_PS = String.raw`
+$ErrorActionPreference = 'Stop'
+$req = [Console]::In.ReadToEnd() | ConvertFrom-Json
+$bin = [string]$req.bin
+$daemonScript = [string]$req.daemonScript
+$userDir = [string]$req.userDir
+$workDir = [string]$req.cwd
+$useElectron = [bool]$req.useElectronAsNode
+function Quote-WinArg([string]$s) {
+  if ($null -eq $s -or $s.Length -eq 0) { return '""' }
+  if ($s -notmatch '[\s"]') { return $s }
+  $escaped = [regex]::Replace($s, '(\\*)"', '$1$1\"')
+  $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+  return '"' + $escaped + '"'
+}
+$argStr = (Quote-WinArg $daemonScript) + ' --user-dir ' + (Quote-WinArg $userDir)
+if (-not $useElectron) {
+  try {
+    $sw = [Activator]::CreateInstance([Type]::GetTypeFromCLSID([Guid]'9BA05972-F6A8-11CF-A442-00A0C90A8F39'))
+    $hwnd = 0
+    $disp = $sw.FindWindowSW(0, 0, 8, [ref]$hwnd, 1)
+    if ($disp -and $disp.Document -and $disp.Document.Application) {
+      $disp.Document.Application.ShellExecute($bin, $argStr, $workDir, 'open', 0)
+      Write-Output '{"ok":true,"pid":0}'
+      exit 0
+    }
+  } catch {}
+}
+$psi = New-Object System.Diagnostics.ProcessStartInfo($bin, $argStr)
+$psi.WorkingDirectory = $workDir
+$psi.UseShellExecute = $false
+$psi.RedirectStandardInput = $false
+$psi.RedirectStandardOutput = $false
+$psi.RedirectStandardError = $false
+$psi.CreateNoWindow = $true
+if ($useElectron) {
+  $psi.EnvironmentVariables['ELECTRON_RUN_AS_NODE'] = '1'
+} else {
+  [void]$psi.EnvironmentVariables.Remove('ELECTRON_RUN_AS_NODE')
+}
+$started = [System.Diagnostics.Process]::Start($psi)
+$outPid = if ($started) { [int]$started.Id } else { 0 }
+Write-Output (ConvertTo-Json -Compress @{ ok = $true; pid = $outPid })
+`;
+
 function spawnDetachedDaemon(nodePath) {
+  const useElectron = shouldRunAsElectronNode(nodePath);
+  const childEnv = useElectron
+    ? { ...buildNodeExecEnv(), ELECTRON_RUN_AS_NODE: '1' }
+    : buildNodeExecEnv();
+
+  if (process.platform === 'win32') {
+    // Avoid libuv uv_spawn bInheritHandles=TRUE leaking parent CLI/PowerShell pipes into daemon.mjs
+    try {
+      const sysRoot = String(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows').trim() || 'C:\\Windows';
+      const psCand = path.win32.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      const psBin = fs.existsSync(psCand) ? psCand : 'powershell.exe';
+      const encoded = Buffer.from(WIN32_DETACHED_DAEMON_PS, 'utf16le').toString('base64');
+      const out = execFileSync(psBin, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
+        input: JSON.stringify({
+          bin: nodePath,
+          daemonScript: CORE_DAEMON_SCRIPT,
+          userDir: USER_DIR,
+          cwd: path.dirname(CORE_DAEMON_SCRIPT),
+          useElectronAsNode: useElectron
+        }),
+        encoding: 'utf8',
+        timeout: 8000,
+        windowsHide: true,
+        env: childEnv,
+        stdio: ['pipe', 'pipe', 'ignore']
+      });
+      const last = String(out || '').trim().split(/\r?\n/).filter(Boolean).pop() || '';
+      const parsed = JSON.parse(last);
+      if (parsed?.ok) return Number(parsed.pid) || 0;
+    } catch {}
+  }
+
   let logFd = null;
   let stdio = 'ignore';
+  if (process.platform !== 'win32') {
+    try {
+      fs.mkdirSync(path.dirname(DAEMON_LOG_FILE), { recursive: true });
+      logFd = fs.openSync(DAEMON_LOG_FILE, 'a');
+      stdio = ['ignore', logFd, logFd];
+    } catch {}
+  }
   try {
-    fs.mkdirSync(path.dirname(DAEMON_LOG_FILE), { recursive: true });
-    logFd = fs.openSync(DAEMON_LOG_FILE, 'a');
-    stdio = ['ignore', logFd, logFd];
-  } catch {}
-  try {
-    const childEnv = shouldRunAsElectronNode(nodePath)
-      ? { ...buildNodeExecEnv(), ELECTRON_RUN_AS_NODE: '1' }
-      : buildNodeExecEnv();
     const child = spawn(nodePath, [CORE_DAEMON_SCRIPT, '--user-dir', USER_DIR], {
       detached: true,
       windowsHide: true,

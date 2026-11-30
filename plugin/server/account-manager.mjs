@@ -1316,15 +1316,17 @@ export function createAccountManager(options = {}) {
       ? state.accounts.find((a) => a.email === activeCred.email) || null
       : null;
 
-    // Auto-clear pendingSwitch once Antigravity has restarted (new MCP server instance booted after swap)
+    // Auto-clear pendingSwitch once Antigravity has restarted or pending window expired
     if (state.pendingSwitch && state.pendingSwitch.phase === 'active-swapped') {
       const ps = state.pendingSwitch;
       const switchedMs = Number(ps.switchedAtMs || Date.parse(ps.switchedAt || '') || 0);
+      const expMs = Number(ps.expiresAtMs || Date.parse(ps.expiresAt || '') || 0);
       const restartedAfterSwap = switchedMs > 0 && serverBootMs > switchedMs;
+      const expiredPending = expMs > 0 && Date.now() >= expMs;
       const differentProcessOnTarget =
         Boolean(ps.originPid && ps.originPid !== serverPid) &&
         Boolean(activeCred.email && ps.targetEmail && activeCred.email === ps.targetEmail);
-      if (restartedAfterSwap || differentProcessOnTarget) {
+      if (restartedAfterSwap || expiredPending || differentProcessOnTarget) {
         state.pendingSwitch = null;
         try { saveState(state); } catch {}
       }

@@ -36,7 +36,7 @@ import { createHandoffMemoryStore } from './handoff-memory.mjs';
 import { createPrismProfileManager } from './prism-profile.mjs';
 import { createModelHub } from './model-hub.mjs';
 import { checkUpstreams, renderMarkdownReport, syncUpstreamBaseline, checkPrismSelfUpdate, applyPrismSelfUpdate } from './upstream-radar.mjs';
-import { ensureCompanionCoreDaemon } from './companion-daemon.mjs';
+import { ensureCompanionCoreDaemon, createThrottledCompanionChecker } from './companion-daemon.mjs';
 import {
   redactSensitiveText,
   isSensitiveFilePath,
@@ -44,7 +44,7 @@ import {
   realpathNearestSafe
 } from './redact-shared.mjs';
 
-export { redactSensitiveText, isSensitiveFilePath, ensureCompanionCoreDaemon };
+export { redactSensitiveText, isSensitiveFilePath, ensureCompanionCoreDaemon, createThrottledCompanionChecker };
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
@@ -1439,8 +1439,15 @@ export function createPrismFilesServer({
   modelFetch = null,
   searchLookupFn = null,
   cuaBrokerPath = '',
-  cuaFetch = null
+  cuaFetch = null,
+  onCompanionPing = null
 } = {}) {
+  const triggerCompanionPing = () => {
+    if (typeof onCompanionPing !== 'function') return;
+    try {
+      Promise.resolve(onCompanionPing()).catch(() => {});
+    } catch {}
+  };
   const appCapabilityToken = crypto.randomBytes(32).toString('hex');
   const stateFile = dataDir ? path.join(path.resolve(dataDir), 'state.json') : '';
   const defaultHomeBrain = resolveHomeAndBrain();
@@ -3730,6 +3737,7 @@ export function createPrismFilesServer({
     }
 
     if (name === 'open_prism_files') {
+      triggerCompanionPing();
       const state = loadState();
       const safeDefaultDir = path.resolve(defaultRoot || home);
       const fallbackDir =
@@ -3925,6 +3933,7 @@ export function createPrismFilesServer({
     }
 
     if (name === 'get_state') {
+      triggerCompanionPing();
       const state = loadState();
       const pinnedItems = await Promise.all(state.pinnedPaths.map((p) => buildSafeFileItemAsync(p)));
       const res = { ok: true, state, pinnedItems, homeDir: home, brainDir, platformLabel };
@@ -4094,15 +4103,23 @@ export function createPrismFilesServer({
     }
 
     if (name === 'prism_ask_model') {
-      const askRes = await modelHub.askModel({
-        model: args.model || '',
-        prompt: args.prompt,
-        systemPrompt: args.systemPrompt || '',
-        webSearch: args.webSearch,
-        maxTokens: args.maxTokens,
-        temperature: args.temperature,
-        totalTimeoutMs: args.timeoutMs ?? 165_000
-      });
+      let askRes;
+      try {
+        askRes = await modelHub.askModel({
+          model: args.model || '',
+          prompt: args.prompt,
+          systemPrompt: args.systemPrompt || '',
+          webSearch: args.webSearch,
+          maxTokens: args.maxTokens,
+          temperature: args.temperature,
+          totalTimeoutMs: args.timeoutMs ?? 165_000
+        });
+      } catch (err) {
+        if (err && typeof err.code === 'string' && err.code && !String(err.message || '').includes(err.code)) {
+          err.message = `[${err.code}] ${String(err.message || err)}`;
+        }
+        throw err;
+      }
       const fbBanner = askRes.usedFallback
         ? `[answered by ${askRes.actualModelId} (fallback from ${askRes.requestedModelId}: ${askRes.fallbackReason}) | TTFT ${askRes.ttftMs}ms | ${askRes.totalMs}ms]\n`
         : `[answered by ${askRes.actualModelId} (${askRes.tier}/${askRes.vendor}) | TTFT ${askRes.ttftMs}ms | ${askRes.totalMs}ms]\n`;
@@ -4452,12 +4469,20 @@ export function createPrismFilesServer({
     }
 
     if (name === 'prism_self_update_apply') {
-      const res = await applyPrismSelfUpdate({
-        currentVersion: SERVER_INFO.version,
-        force: Boolean(args.force),
-        pluginDir: path.dirname(PLUGIN_ROOT),
-        fetchImpl: upstreamFetch || globalThis.fetch
-      });
+      let res;
+      try {
+        res = await applyPrismSelfUpdate({
+          currentVersion: SERVER_INFO.version,
+          force: Boolean(args.force),
+          pluginDir: path.dirname(PLUGIN_ROOT),
+          fetchImpl: upstreamFetch || globalThis.fetch
+        });
+      } catch (err) {
+        if (err && typeof err.code === 'string' && err.code && !String(err.message || '').includes(err.code)) {
+          err.message = `[${err.code}] ${String(err.message || err)}`;
+        }
+        throw err;
+      }
       return {
         content: [{ type: 'text', text: res.message || `已更新至 ${res.updatedTo}` }],
         structuredContent: res
@@ -4473,6 +4498,9 @@ export function createPrismFilesServer({
         ),
         queryHostCuaPluginEnabled()
       ]);
+      if (!brokerRes.reachable) {
+        triggerCompanionPing();
+      }
       const { ctx } = brokerRes;
       const savedCuaSettings = readCuaSettings(ctx);
       const baseMeta = {
@@ -4931,9 +4959,14 @@ if (isMain) {
       process.chdir(os.homedir());
     }
   } catch {}
-  const server = createPrismFilesServer({ dataDir, defaultRoot: effectiveDefaultRoot });
+  const companionPing = createThrottledCompanionChecker({ minIntervalMs: 30000 });
+  const server = createPrismFilesServer({
+    dataDir,
+    defaultRoot: effectiveDefaultRoot,
+    onCompanionPing: () => companionPing()
+  });
   const companionBootTimer = setTimeout(() => {
-    ensureCompanionCoreDaemon().catch(() => {});
+    companionPing({ force: true }).catch(() => {});
   }, 300);
   if (companionBootTimer && typeof companionBootTimer.unref === 'function') {
     companionBootTimer.unref();

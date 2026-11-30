@@ -2490,6 +2490,36 @@
   }
   onCleanup(() => stopMascotRoaming(false));
 
+  let cachedDockObstacleSnap = null;
+  let cachedDockObstacleAt = 0;
+  let cachedDockObstacleWidth = 0;
+  let cachedDockOrbVis = '';
+
+  function getCachedOrScanDockObstacles(dock, { force = false, isBusy = false } = {}) {
+    if (!dock || !dock.isConnected) return { zones: [], crowded: false, sig: '' };
+    const curW = dock.clientWidth || 0;
+    const orbEl = document.getElementById('ag-ps-orb-dock');
+    const orbVis = orbEl ? `${orbEl.getAttribute('data-visible') || '1'}:${orbEl.offsetWidth || 0}` : '0';
+    const maxAgeMs = isBusy ? 15000 : 8000;
+    const now = Date.now();
+    if (
+      !force &&
+      cachedDockObstacleSnap &&
+      curW > 0 &&
+      curW === cachedDockObstacleWidth &&
+      orbVis === cachedDockOrbVis &&
+      now - cachedDockObstacleAt < maxAgeMs
+    ) {
+      return cachedDockObstacleSnap;
+    }
+    const snap = scanDockObstacles(dock);
+    cachedDockObstacleSnap = snap;
+    cachedDockObstacleAt = now;
+    cachedDockObstacleWidth = curW;
+    cachedDockOrbVis = orbVis;
+    return snap;
+  }
+
   /* ---- Smart Button-Obstacle Avoidance & Playful Pointer-Dodge for Mascots ---- */
   function scanDockObstacles(dock) {
     if (!dock || !dock.isConnected) return { zones: [], crowded: false, sig: '' };
@@ -3065,6 +3095,10 @@
       actor.tapTimes = [];
       const curSpecIdx = SPRITE_CATALOG.findIndex((s) => s.id === actor.spriteId);
       const nextSpec = SPRITE_CATALOG[(curSpecIdx + 1) % SPRITE_CATALOG.length];
+      if (!actorSkinOverrides.has(actor.key) && actorSkinOverrides.size >= 32) {
+        const oldestSkinKey = actorSkinOverrides.keys().next().value;
+        if (oldestSkinKey !== undefined) actorSkinOverrides.delete(oldestSkinKey);
+      }
       actorSkinOverrides.set(actor.key, nextSpec.id);
       actor.spriteId = nextSpec.id;
       actor.svg = nextSpec.svg;
@@ -3396,7 +3430,7 @@
 
       mascotActors = nextActors;
       applyMascotSizeVars(dock, false);
-      const obs = scanDockObstacles(dock);
+      const obs = getCachedOrScanDockObstacles(dock, { force: true, isBusy: Boolean(busy) });
       lastObstacleSig = obs.sig;
       const trackW = dock.clientWidth || dock.parentElement?.getBoundingClientRect().width || 0;
       if (trackW > 0 && newlyAdded.length > 0) {
@@ -3442,7 +3476,7 @@
         }
       });
       applyMascotSizeVars(dock, false);
-      const obs = scanDockObstacles(dock);
+      const obs = getCachedOrScanDockObstacles(dock, { force: false, isBusy: Boolean(busy) });
       const { w } = getMascotDims();
       const sigChanged = obs.sig !== lastObstacleSig;
       if (sigChanged) lastObstacleSig = obs.sig;
@@ -3830,10 +3864,65 @@
     }
   }
 
+  const thoughtDebounceTimers = new WeakMap();
+  const thoughtReqSeqByEl = new WeakMap();
+  const activeThoughtTimerIds = new Set();
+  onCleanup(() => {
+    for (const tid of activeThoughtTimerIds) clearTimeout(tid);
+    activeThoughtTimerIds.clear();
+  });
+
+  function clipThoughtTextSafe(srcText, maxUnits = 9800) {
+    const s = String(srcText || '');
+    let out = s;
+    if (s.length > maxUnits) {
+      let cut = maxUnits;
+      const trailCode = s.charCodeAt(cut - 1);
+      if (trailCode >= 0xd800 && trailCode <= 0xdbff) {
+        cut -= 1;
+      }
+      out = s.slice(0, cut);
+    }
+    const fences = out.match(/^\s*`{3,}/gm);
+    if (fences && fences.length % 2 === 1) {
+      out = `${out}\n\`\`\``;
+    }
+    return out;
+  }
+
+  function clearThoughtDebounce(bodyEl) {
+    const prevTid = bodyEl ? thoughtDebounceTimers.get(bodyEl) : 0;
+    if (prevTid) {
+      clearTimeout(prevTid);
+      activeThoughtTimerIds.delete(prevTid);
+      thoughtDebounceTimers.delete(bodyEl);
+    }
+  }
+
+  function scheduleTranslateThoughtContainer(bodyEl, triggerBtn = null, delayMs = 0) {
+    if (!bodyEl) return;
+    if (delayMs <= 0) {
+      clearThoughtDebounce(bodyEl);
+      translateThoughtContainer(bodyEl, triggerBtn);
+      return;
+    }
+    clearThoughtDebounce(bodyEl);
+    const tid = setTimeout(() => {
+      activeThoughtTimerIds.delete(tid);
+      thoughtDebounceTimers.delete(bodyEl);
+      if (!disposed && bodyEl.isConnected && prefs.thoughtMode !== 'off') {
+        translateThoughtContainer(bodyEl, triggerBtn);
+      }
+    }, delayMs);
+    activeThoughtTimerIds.add(tid);
+    thoughtDebounceTimers.set(bodyEl, tid);
+  }
+
   function translateThoughtContainer(bodyEl, triggerBtn = null) {
     if (!bodyEl || typeof window.__agProjectCall !== 'function') return;
     const mode = prefs.thoughtMode;
     if (mode === 'off') {
+      clearThoughtDebounce(bodyEl);
       applyThoughtDisplay(bodyEl, '', 'off');
       return;
     }
@@ -3851,7 +3940,7 @@
     }
     const srcText = extractCleanThoughtText(bodyEl);
     if (!looksMostlyEnglish(srcText)) return;
-    const clipped = srcText.slice(0, 9800);
+    const clipped = clipThoughtTextSafe(srcText, 9800);
     if (memo && memo.skipped && (memo.rawSig === rawSig || memo.src === clipped)) {
       memo.rawSig = rawSig;
       return;
@@ -3864,6 +3953,8 @@
     }
     if (thoughtInFlight.has(bodyEl)) return;
     const myVer = ++thoughtSeq;
+    const myElemSeq = (thoughtReqSeqByEl.get(bodyEl) || 0) + 1;
+    thoughtReqSeqByEl.set(bodyEl, myElemSeq);
     const startRawSig = rawSig;
     thoughtInFlight.add(bodyEl);
     let needFollowUp = false;
@@ -3881,6 +3972,7 @@
     Promise.resolve(window.__agProjectCall('translateText', { text: clipped, targetLang: 'zh-CN' }, 25000))
       .then((res) => {
         if (disposed || !bodyEl.isConnected) return;
+        if (thoughtReqSeqByEl.get(bodyEl) !== myElemSeq) return;
         const curTxt = bodyEl.textContent || '';
         const curSig = `${curTxt.length}:${curTxt.slice(0, 24)}:${curTxt.slice(-24)}`;
         if (res && res.skipped) {
@@ -3912,7 +4004,7 @@
       .finally(() => {
         thoughtInFlight.delete(bodyEl);
         if (needFollowUp && !disposed && bodyEl.isConnected && prefs.thoughtMode !== 'off') {
-          translateThoughtContainer(bodyEl, triggerBtn);
+          scheduleTranslateThoughtContainer(bodyEl, triggerBtn, 700);
         }
       });
   }
@@ -3930,14 +4022,16 @@
       const bodyEl = findThoughtBody(trig);
       if (!bodyEl) continue;
       if (prefs.thoughtMode === 'off') {
+        clearThoughtDebounce(bodyEl);
         applyThoughtDisplay(bodyEl, '', 'off');
         thoughtBoxByTrigger.delete(trig);
         continue;
       }
-      // Only defer the actively streaming last thinking block (which has no completed duration yet)
+      // Defer actively streaming thinking blocks (e.g. "Thinking 3s" / "正在思考 3秒") until completed ("Thought for ..." / "已思考 ...")
       const trigTxt = (trig.textContent || '').trim();
-      const isCompleted = /\d+\s*(?:h|m|s)\b|\d+\s*(?:小时|分|秒)|已思考|Thought\s+for/i.test(trigTxt);
-      if (isBusy && i === triggers.length - 1 && !isCompleted) {
+      const isActivelyThinkingLabel = /^(?:thinking|正在思考)(?!\s+for\b)/i.test(trigTxt) && !/thought\s+for|已思考/i.test(trigTxt);
+      const isCompleted = !isActivelyThinkingLabel && /\bthought\s+for\b|已思考|\d+\s*(?:h|m|s)\b|\d+\s*(?:小时|分|秒)/i.test(trigTxt);
+      if (isBusy && !isCompleted) {
         const memo = thoughtTextMemo.get(bodyEl);
         if (memo && memo.zh) {
           const box = applyThoughtDisplay(bodyEl, memo.zh, prefs.thoughtMode);
@@ -3947,7 +4041,7 @@
       }
       const r = (bodyEl.getBoundingClientRect().height > 0 ? bodyEl : trig).getBoundingClientRect();
       if (r.bottom < -180 || r.top > (window.innerHeight || 1080) + 280) continue;
-      translateThoughtContainer(bodyEl, trig);
+      scheduleTranslateThoughtContainer(bodyEl, trig, 0);
     }
   }
 
@@ -4794,6 +4888,7 @@
     const clickUxNav = () => {
       const navBtn =
         document.querySelector('[data-testid="settings-nav-item-ClaudeUX"]') ||
+        document.querySelector('#ag-claude-ux-settings-nav button') ||
         document.getElementById('ag-claude-ux-settings-nav');
       if (navBtn) {
         navBtn.click();
@@ -5577,7 +5672,7 @@
     if (getActiveViewportEl()) return false;
     if (getActiveInputBox()) return false;
     const settingsSb = document.querySelector('[data-testid="settings-sidebar"]');
-    if (settingsSb && isElementRendered(settingsSb)) return false;
+    if (settingsSb && !settingsSb.closest('[role="dialog"]') && isElementRendered(settingsSb)) return false;
     if (isOwnedWorkbenchFrameVisible(0.42)) return true;
     const sbEntry = findSidebarWorkbenchEntry();
     if (!sbEntry) return false;

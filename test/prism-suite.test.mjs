@@ -5848,10 +5848,10 @@ test('35. Anti-Claude v3.1.11 bundle, UIA failed-capture notice surfacing, TaskB
   assert.match(customJs, /setPopHtmlIfChanged/, 'Must include v3.1.11 sub-millisecond model menu diffing');
   assert.match(customJs, /ag-cux-prism-bridge-card/, 'Must preserve Prism Suite UX bridge card');
 
-  // 2. Verify Windows Setup.exe scans TaskBar pinned shortcuts symmetrically
+  // 2. Verify Windows Setup.exe scans TaskBar pinned shortcuts symmetrically across Install, Uninstall, Exe Discovery & Doctor Check
   const installerCs = fs.readFileSync(path.join(repoRoot, 'installer', 'win', 'PrismSuiteInstaller.cs'), 'utf8');
   const taskBarMatches = installerCs.match(/User Pinned\\TaskBar/g) || [];
-  assert.equal(taskBarMatches.length, 2, 'Install and Uninstall must both cover TaskBar pinned shortcuts symmetrically');
+  assert.equal(taskBarMatches.length, 4, 'Install, Uninstall, Exe Discovery & Doctor Check must all cover TaskBar pinned shortcuts');
 
   // 3. Verify Clean-Room UIA failed capture notice (WINDOW_HUNG / UIA_TIMEOUT / UIA_ERROR + lone surrogate repair)
   const { createPrismCuaServer, formatUiaCaptureNotice } = await import(
@@ -6173,6 +6173,401 @@ test('36. Companion core daemon auto-start, Windows HKCU\\Run explicit wscript a
     assert.match(runtimeJs, /if \(!forceLayout && !isNewPill && isMountedHere && window\.__ag_last_metrics_layout_sig\)/);
     assert.match(installerCs, /EnsureWindowsDaemonRunAutoStart/);
     assert.match(installerCs, /RemoveWindowsDaemonAutoStart/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('deep audit & multi-model council convergence: shortcut healing, mask brackets, relaunch daemon safety, CredEnumerateW, SSE empty failover, CUA Esc/idempotency, and CSS/UX polish', async () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-deep-audit-'));
+  try {
+    // 1. [MS-SHLLINK] TaskBar root discovery + daemon zero-flicker shortcut CDP healing
+    const {
+      LNK_HEADER_SIZE,
+      LNK_CLSID_BYTES,
+      LNK_FLAGS,
+      resolveWindowsShortcutRoots,
+      readWindowsShortcutInfo
+    } = await import(pathToFileURL(path.join(repoRoot, 'vendor', 'anti-claude', 'core', 'ms-lnk.mjs')).href);
+    const {
+      ensureWindowsShortcutsHaveCdpPort,
+      maskThoughtProtectedSpans,
+      unmaskThoughtProtectedSpans
+    } = await import(pathToFileURL(path.join(repoRoot, 'vendor', 'anti-claude', 'core', 'daemon.mjs')).href);
+
+    const fakeAppData = path.win32.join('C:\\Users\\Alice', 'AppData', 'Roaming');
+    const expectedTaskBar = path.win32.join(
+      fakeAppData,
+      'Microsoft',
+      'Internet Explorer',
+      'Quick Launch',
+      'User Pinned',
+      'TaskBar'
+    );
+    const roots = resolveWindowsShortcutRoots(
+      { USERPROFILE: 'C:\\Users\\Alice', APPDATA: fakeAppData },
+      { execRegFn: () => '', existsFn: () => true }
+    );
+    assert.ok(
+      roots.some((r) => r.toLowerCase() === expectedTaskBar.toLowerCase()),
+      'resolveWindowsShortcutRoots must include User Pinned\\TaskBar'
+    );
+
+    const buildTestAgyLnk = (argsStr = '') => {
+      const hdr = Buffer.alloc(LNK_HEADER_SIZE, 0);
+      hdr.writeUInt32LE(LNK_HEADER_SIZE, 0);
+      LNK_CLSID_BYTES.copy(hdr, 4);
+      let flags = LNK_FLAGS.IsUnicode;
+      const chunks = [hdr];
+      if (argsStr) {
+        flags |= LNK_FLAGS.HasArguments;
+        const strBuf = Buffer.from(argsStr, 'utf16le');
+        const lenBuf = Buffer.alloc(2);
+        lenBuf.writeUInt16LE(argsStr.length, 0);
+        chunks.push(lenBuf, strBuf);
+      }
+      hdr.writeUInt32LE(flags, 20);
+      const envBlock = Buffer.alloc(0x00000314, 0);
+      envBlock.writeUInt32LE(0x00000314, 0);
+      envBlock.writeUInt32LE(0xa0000001, 4);
+      Buffer.from('C:\\Program Files\\Antigravity\\Antigravity.exe\0', 'utf16le').copy(envBlock, 268);
+      const term = Buffer.alloc(4, 0);
+      chunks.push(envBlock, term);
+      return Buffer.concat(chunks);
+    };
+
+    const stateDir = path.join(tmp, 'ac-state');
+    fs.mkdirSync(path.join(stateDir, 'runtime'), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, 'runtime', '.prism-managed'), '1\n', 'utf8');
+    const scRoot = path.join(tmp, 'TaskBar');
+    fs.mkdirSync(scRoot, { recursive: true });
+    const bareLnk = path.join(scRoot, 'Antigravity.lnk');
+    const customDirLnk = path.join(scRoot, 'Antigravity Custom.lnk');
+    fs.writeFileSync(bareLnk, buildTestAgyLnk(''));
+    fs.writeFileSync(customDirLnk, buildTestAgyLnk('--user-data-dir="D:\\CustomAgy"'));
+
+    const heal1 = ensureWindowsShortcutsHaveCdpPort({ roots: [scRoot], stateDir });
+    assert.equal(heal1.ok, true);
+    assert.equal(heal1.checked, 2);
+    assert.equal(heal1.updated, 1, 'Must patch bare Antigravity.lnk while skipping custom --user-data-dir shortcut');
+    assert.match(readWindowsShortcutInfo(bareLnk).arguments, /--remote-debugging-port=0/);
+    assert.doesNotMatch(readWindowsShortcutInfo(customDirLnk).arguments, /--remote-debugging-port/);
+
+    const mtimeBefore = fs.statSync(bareLnk).mtimeMs;
+    const heal2 = ensureWindowsShortcutsHaveCdpPort({ roots: [scRoot], stateDir });
+    assert.equal(heal2.updated, 0, 'Steady-state shortcut check must perform zero writes');
+    assert.equal(fs.statSync(bareLnk).mtimeMs, mtimeBefore);
+
+    // 2. Mask placeholder normalization: converts full-width / angle / lenticular brackets safely WITHOUT corrupting literal [P0]
+    const maskedSample = maskThoughtProtectedSpans('Check `[P0]` priority in `src/app.mjs` and `--flag`.');
+    const llmMutated = `请核查 [P0] 优先级：⟪ P0 ⟫、<<P1>> 与 【P2】。`;
+    const restored = unmaskThoughtProtectedSpans(llmMutated, maskedSample.originals);
+    assert.match(restored, /^请核查 \[P0\] 优先级：`\[P0\]`、`src\/app\.mjs` 与 `--flag`。$/);
+
+    // 3. Relaunch worker script protects Electron-as-Node daemon.mjs & cleans stale DevToolsActivePort
+    const { buildWinRelaunchWorkerScript } = await import(
+      pathToFileURL(path.join(repoRoot, 'plugin', 'server', 'relaunch-client.mjs')).href
+    );
+    const relaunchPs = buildWinRelaunchWorkerScript({ targetPath: 'C:\\Program Files\\Antigravity\\Antigravity.exe' });
+    assert.match(relaunchPs, /daemon\\\.mjs/, 'Relaunch worker must exclude Electron-as-Node daemon.mjs from force-kill set');
+    assert.match(relaunchPs, /DevToolsActivePort/, 'Relaunch worker must purge stale DevToolsActivePort before spawning new client');
+
+    // 4. Win32 CredMan prefix enumeration resolves non-standard WSL distros (e.g. ArchLinux) and rejects ambiguous multi-distro hits
+    const { createAccountVault } = await import(
+      pathToFileURL(path.join(repoRoot, 'plugin', 'server', 'account-vault.mjs')).href
+    );
+    const secretBlobB64 = Buffer.from('sk-arch-secret-value-123', 'utf8').toString('base64');
+    const winVault = createAccountVault({
+      platform: 'win32',
+      isWsl: false,
+      homeDir: tmp,
+      runCmd: (_bin, _args, opts) => {
+        const req = JSON.parse(String(opts?.input || '{}'));
+        if (req.op === 'probe') return { status: 0, stdout: '{"ok":true}\n', stderr: '' };
+        if (req.op === 'list_targets') {
+          assert.equal(req.filter, 'prism-suite:wsl:*', 'CredEnumerateW filter must use trailing wildcard only');
+          return {
+            status: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              targets: [
+                'prism-suite:wsl:ArchLinux:provider:cpa-main',
+                'prism-suite:wsl:Ubuntu-20.04:provider:dup-gw',
+                'prism-suite:wsl:Debian:provider:dup-gw'
+              ]
+            }),
+            stderr: ''
+          };
+        }
+        if (req.op === 'read') {
+          if (req.target === 'prism-suite:wsl:ArchLinux:provider:cpa-main') {
+            return { status: 0, stdout: JSON.stringify({ ok: true, found: true, blobB64: secretBlobB64 }), stderr: '' };
+          }
+          return { status: 0, stdout: '{"ok":true,"found":false}\n', stderr: '' };
+        }
+        return { status: 0, stdout: '{"ok":true}\n', stderr: '' };
+      }
+    });
+    assert.equal(winVault.getProviderSecret('cpa-main'), 'sk-arch-secret-value-123');
+    assert.equal(winVault.getProviderSecret('dup-gw'), '', 'Ambiguous multi-distro targets must not cross-contaminate');
+
+    // 5. Model Hub: default firstByteTimeoutMs does not inflate to idleChunkTimeoutMs, and reasoning-exhausted empty stream triggers 1-hop failover
+    const { createPrismProfileManager } = await import(pathToFileURL(path.join(repoRoot, 'plugin', 'server', 'prism-profile.mjs')).href);
+    const { createModelHub } = await import(pathToFileURL(path.join(repoRoot, 'plugin', 'server', 'model-hub.mjs')).href);
+    const pm = createPrismProfileManager({
+      profilePath: path.join(tmp, 'mhub-profile.json'),
+      secretStore: { getSecret: () => 'sk-test', setSecret: () => {}, deleteSecret: () => {} }
+    });
+    pm.upsertProvider({ id: 'gw-a', label: 'A', protocol: 'openai-chat', baseUrl: 'https://gwa.example.test/v1', apiKey: 'sk-test' });
+    pm.upsertModel({ id: 'ds-flash', providerId: 'gw-a', upstreamModel: 'deepseek-v4.1-flash', tier: 'T3', vendor: 'deepseek', fallbackModelId: 'glm-backup' });
+    pm.upsertModel({ id: 'glm-backup', providerId: 'gw-a', upstreamModel: 'glm-5-3', tier: 'T3', vendor: 'glm' });
+
+    const hub = createModelHub({
+      profileManager: pm,
+      defaultTimeouts: { firstByteTimeoutMs: 120, idleChunkTimeoutMs: 5000, totalTimeoutMs: 5000 },
+      fetchFn: async (_url, init) => {
+        const body = JSON.parse(init.body);
+        const enc = new TextEncoder();
+        if (body.model === 'deepseek-v4.1-flash') {
+          // Reasoning-only SSE with zero content text -> must throw retriable EMPTY_RESPONSE & fail over to glm-backup
+          const s = new ReadableStream({
+            start(ctrl) {
+              ctrl.enqueue(enc.encode('data: {"choices":[{"delta":{"reasoning_content":"thinking..."}}]}\n\n'));
+              ctrl.enqueue(enc.encode('data: [DONE]\n\n'));
+              ctrl.close();
+            }
+          });
+          return new Response(s, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+        }
+        const s2 = new ReadableStream({
+          start(ctrl) {
+            ctrl.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"兜底成功"}}]}\n\n'));
+            ctrl.enqueue(enc.encode('data: [DONE]\n\n'));
+            ctrl.close();
+          }
+        });
+        return new Response(s2, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      }
+    });
+    const emptyFailover = await hub.askModel({ model: 'ds-flash', prompt: 'hello', maxTokens: 32 });
+    assert.equal(emptyFailover.usedFallback, true);
+    assert.equal(emptyFailover.actualModelId, 'glm-backup');
+    assert.equal(emptyFailover.text, '兜底成功');
+    assert.match(emptyFailover.fallbackReason, /模型思考耗尽 maxTokens 预算|EMPTY_RESPONSE/);
+
+    // Verify defaultTimeouts.firstByteTimeoutMs (90ms) triggers quickly even when headers arrive immediately and caller omits timeouts.firstByteTimeoutMs
+    const stalledStreamHub = createModelHub({
+      profileManager: pm,
+      defaultTimeouts: { firstByteTimeoutMs: 90, idleChunkTimeoutMs: 10000, totalTimeoutMs: 10000 },
+      fetchFn: async (_url, init) => {
+        const s = new ReadableStream({
+          start(ctrl) {
+            init.signal?.addEventListener('abort', () => {
+              try { ctrl.error(init.signal.reason || new Error('aborted')); } catch {}
+            });
+          }
+        });
+        return new Response(s, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      }
+    });
+    const t0 = Date.now();
+    await assert.rejects(
+      () => stalledStreamHub.askModel({ model: 'glm-backup', prompt: 'stall' }),
+      (err) => err?.code === 'FIRST_BYTE_TIMEOUT'
+    );
+    assert.ok(Date.now() - t0 < 1500, 'SSE first-chunk timeout must respect default firstByteTimeoutMs instead of 60s idleChunkTimeoutMs');
+
+    // 6. Handoff memory: tainted entries never evict clean handoff entries
+    const { createHandoffMemoryStore } = await import(
+      pathToFileURL(path.join(repoRoot, 'plugin', 'server', 'handoff-memory.mjs')).href
+    );
+    const memStore = createHandoffMemoryStore({
+      homeDir: tmp,
+      stateDir: path.join(tmp, 'mem-state'),
+      maxEntries: 3
+    });
+    try {
+      for (let i = 1; i <= 3; i++) {
+        memStore.store({ project: 'proj', slot: `s${i}`, summary: `clean-${i}`, tainted: false });
+      }
+      for (let i = 1; i <= 5; i++) {
+        memStore.store({ project: 'ext', slot: `t${i}`, summary: `tainted-${i}`, tainted: true });
+      }
+      const cleanList = memStore.list({ includeTainted: false, limit: 10 });
+      assert.equal(cleanList.entries.length, 3, 'Untrusted tainted entries must not evict clean handoff memories');
+    } finally {
+      memStore.close?.();
+    }
+
+    // 7. CUA Broker overlay Esc release + serial exit-before-spawn & Batch Engine pre/post-mutation idempotency
+    const { EventEmitter } = await import('node:events');
+    const { createCuaBroker } = await import(
+      pathToFileURL(path.join(repoRoot, 'vendor', 'anti-claude', 'core', 'cua-broker.mjs')).href
+    );
+    const spawnedOverlays = [];
+    const broker = createCuaBroker({
+      allowNonWin32ForTest: true,
+      autopilot: true,
+      spawnOverlayInMock: true,
+      homeDir: tmp,
+      prismSuiteDir: path.join(tmp, 'cua-suite'),
+      spawnOverlayFn: () => {
+        const proc = new EventEmitter();
+        proc.exitCode = null;
+        proc.killed = false;
+        proc.writes = [];
+        proc.stdin = Object.assign(new EventEmitter(), {
+          write: (chunk) => proc.writes.push(String(chunk)),
+          end: () => {}
+        });
+        proc.stdout = new EventEmitter();
+        proc.kill = () => {
+          proc.killed = true;
+          proc.exitCode = 0;
+          proc.emit('close', 0);
+        };
+        spawnedOverlays.push(proc);
+        return proc;
+      },
+      mockWorkerRunner: async ({ cmd }) => {
+        if (cmd === 'list-windows') {
+          return {
+            ok: true,
+            windows: [{ windowId: '0x00551100', hwnd: '0x00551100', title: 'Notepad', processName: 'notepad.exe' }]
+          };
+        }
+        if (cmd === 'observe') {
+          return {
+            ok: true,
+            window: { windowId: '0x00551100', hwnd: '0x00551100', title: 'Notepad', processName: 'notepad.exe' },
+            elements: [{ ref: '@w1', role: 'button', name: 'OK', bounds: { x: 80, y: 100, width: 40, height: 24 } }]
+          };
+        }
+        if (cmd === 'act') return { ok: true, delivery: 'uia_invoke', x: 100, y: 120, op: 'click' };
+        return { ok: true };
+      }
+    });
+    await broker.start();
+    try {
+      const { createPrismCuaServer } = await import(
+        pathToFileURL(path.join(repoRoot, 'plugin-cua', 'server', 'index.mjs')).href
+      );
+      const cuaSrv = createPrismCuaServer({
+        brokerFilePath: path.join(tmp, 'cua-suite', 'cua-broker.json'),
+        minPacingMs: 0
+      });
+      await cuaSrv.handleToolCall('cua_observe', { target: 'desktop', windowId: '0x00551100' });
+      const actOut = await cuaSrv.handleToolCall('cua_act', {
+        target: 'desktop',
+        windowId: '0x00551100',
+        actions: [{ op: 'click', x: 100, y: 120 }]
+      });
+      assert.equal(actOut.structuredContent.ok, true);
+      assert.equal(spawnedOverlays.length, 1);
+      // Immediately after desktop_act finishes in Autopilot mode, broker must send {"state":"ARMED"} before the 420ms hide timer!
+      assert.ok(
+        spawnedOverlays[0].writes.some((w) => w.includes('"EXECUTING"')),
+        'Overlay must enter EXECUTING during desktop_act'
+      );
+      assert.ok(
+        spawnedOverlays[0].writes[spawnedOverlays[0].writes.length - 1].includes('"ARMED"'),
+        'Autopilot 420ms idle hide must immediately send ARMED to release global VK_ESCAPE hotkey'
+      );
+    } finally {
+      await broker.stop();
+    }
+
+    const { createBatchEngine } = await import(
+      pathToFileURL(path.join(repoRoot, 'plugin-cua', 'server', 'batch-engine.mjs')).href
+    );
+    let preFailCount = 0;
+    let actRunCount = 0;
+    const preEngine = createBatchEngine({
+      observeFn: async () => {
+        preFailCount += 1;
+        if (preFailCount === 1) {
+          throw Object.assign(new Error('Broker temporarily offline'), { code: 'BROKER_UNREACHABLE' });
+        }
+        return {
+          ok: true,
+          target: 'desktop',
+          window: { windowId: 'w1', hwnd: 101, title: 'Editor', processName: 'notepad.exe' },
+          elements: [{ ref: '@w1', role: 'button', name: 'Save', bounds: { x: 10, y: 10, width: 40, height: 20 } }]
+        };
+      },
+      actFn: async () => {
+        actRunCount += 1;
+        return { ok: true, delivery: 'uia' };
+      }
+    });
+    const rPre1 = await preEngine.runBatch({
+      target: 'desktop',
+      hwnd: 101,
+      idempotencyKey: 'idem-pre-err',
+      actions: [{ op: 'click', ref: '@w1', expectBefore: { refExists: '@w1' } }]
+    });
+    assert.equal(rPre1.ok, false);
+    assert.equal(rPre1.code, 'BROKER_UNREACHABLE');
+    assert.equal(actRunCount, 0);
+
+    const rPre2 = await preEngine.runBatch({
+      target: 'desktop',
+      hwnd: 101,
+      idempotencyKey: 'idem-pre-err',
+      actions: [{ op: 'click', ref: '@w1', expectBefore: { refExists: '@w1' } }]
+    });
+    assert.equal(rPre2.ok, true, 'Pre-mutation BROKER_UNREACHABLE must not poison idempotencyKey cache');
+    assert.equal(actRunCount, 1);
+
+    let postActRuns = 0;
+    const postEngine = createBatchEngine({
+      observeFn: async () => {
+        if (postActRuns > 0) {
+          throw Object.assign(new Error('Lost connection during expectAfter'), { code: 'BROKER_UNREACHABLE' });
+        }
+        return {
+          ok: true,
+          target: 'desktop',
+          window: { windowId: 'w1', hwnd: 101, title: 'Editor', processName: 'notepad.exe' },
+          elements: [{ ref: '@w1', role: 'button', name: 'Submit', bounds: { x: 10, y: 10, width: 40, height: 20 } }]
+        };
+      },
+      actFn: async () => {
+        postActRuns += 1;
+        return { ok: true, delivery: 'uia' };
+      }
+    });
+    const rPost1 = await postEngine.runBatch({
+      target: 'desktop',
+      hwnd: 101,
+      idempotencyKey: 'idem-post-err',
+      actions: [{ op: 'click', ref: '@w1', expectAfter: { titleContains: 'Done' } }]
+    });
+    assert.equal(rPost1.ok, false);
+    assert.equal(rPost1.code, 'BROKER_UNREACHABLE');
+    assert.equal(postActRuns, 1);
+
+    const rPost2 = await postEngine.runBatch({
+      target: 'desktop',
+      hwnd: 101,
+      idempotencyKey: 'idem-post-err',
+      actions: [{ op: 'click', ref: '@w1', expectAfter: { titleContains: 'Done' } }]
+    });
+    assert.equal(rPost2.deduplicated, true, 'Post-mutation expectAfter failure MUST cache idempotencyKey to prevent double-click');
+    assert.equal(postActRuns, 1);
+
+    // 8. Frontend CSS/JS selector & UX invariants
+    const suiteCss = fs.readFileSync(path.join(repoRoot, 'extensions', 'prism-suite.css'), 'utf8');
+    const fxCss = fs.readFileSync(path.join(repoRoot, 'extensions', 'prism-suite-fx.css'), 'utf8');
+    const wfJs = fs.readFileSync(path.join(repoRoot, 'extensions', 'prism-suite-workflow.js'), 'utf8');
+    assert.doesNotMatch(suiteCss, /:has\(>\s*body\.dark\)/, 'prism-suite.css must not use root :has(> body.dark)');
+    assert.doesNotMatch(suiteCss, /#ag-ps-mascot-stage\s*\*/, 'Dead #ag-ps-mascot-stage * universal selector must be removed');
+    assert.match(suiteCss, /#ag-claude-projects-drawer/, 'prism-suite.css must adapt v3.1.13 #ag-claude-projects-drawer across palettes');
+    assert.doesNotMatch(fxCss, /\]\s+div:has\(>\s*\[data-hover-card-popup\]/, 'Unscoped div:has(...) must be narrowed to body > div:has(...)');
+    assert.match(fxCss, /body > div:has\(>\s*\[data-hover-card-popup\]/);
+    assert.match(wfJs, /rawPasteBypassUntil/, 'Long-paste interceptor must support Ctrl+Shift+V raw paste bypass');
+    assert.match(wfJs, /isCaretInsideUnclosedCodeFence/, 'Long-paste interceptor must skip raw code inside unclosed markdown fences');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

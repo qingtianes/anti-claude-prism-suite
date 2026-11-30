@@ -212,6 +212,17 @@ let activeRelaunchPromise = null;
 let wakeMacBootstrap = null;
 let shuttingDown = false;
 
+function writePidFileAtomic(pidFile, pid = process.pid) {
+  const tmpPid = `${pidFile}.tmp-${pid}-${Date.now()}`;
+  try {
+    fs.writeFileSync(tmpPid, `${pid}\n`, { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpPid, pidFile);
+  } catch {
+    try { fs.rmSync(tmpPid, { force: true }); } catch {}
+    fs.writeFileSync(pidFile, `${pid}\n`, 'utf8');
+  }
+}
+
 export function claimPidFile({
   pidFile = PID_FILE,
   stateDir = STATE_DIR,
@@ -231,7 +242,7 @@ export function claimPidFile({
         } catch {}
       }
     }
-    fs.writeFileSync(pidFile, `${process.pid}\n`, 'utf8');
+    writePidFileAtomic(pidFile, process.pid);
     if (bindExit && !pidCleanupBound && pidFile === PID_FILE) {
       pidCleanupBound = true;
       process.on('exit', () => {
@@ -3934,7 +3945,7 @@ export function redactSensitiveOutboundText(text) {
   return out;
 }
 
-function maskThoughtProtectedSpans(rawText) {
+export function maskThoughtProtectedSpans(rawText) {
   const originals = [];
   const put = (segment) => {
     const idx = originals.length;
@@ -3963,9 +3974,9 @@ function maskThoughtProtectedSpans(rawText) {
   return { masked: out, originals };
 }
 
-function unmaskThoughtProtectedSpans(text, originals) {
+export function unmaskThoughtProtectedSpans(text, originals) {
   if (!text || !Array.isArray(originals) || originals.length === 0) return text;
-  return String(text).replace(/(?:⟪|<<|《)\s*P\s*(\d+)\s*(?:⟫|>>|》)/gi, (full, numStr) => {
+  return String(text).replace(/(?:⟪|<<|《|⟨|【)\s*P\s*(\d+)\s*(?:⟫|>>|》|⟩|】)/gi, (full, numStr) => {
     const idx = Number(numStr);
     return Number.isInteger(idx) && idx >= 0 && idx < originals.length ? originals[idx] : full;
   });
@@ -4048,7 +4059,7 @@ export function splitTextForTranslation(text, maxChunkLen = 900) {
     if (buf.trim()) chunks.push(buf.trim());
   }
   pushCur();
-  return chunks.slice(0, 12);
+  return chunks.slice(0, 64);
 }
 
 async function translateChunk(chunk, tl, fetchFn = fetch) {
@@ -4285,6 +4296,7 @@ const daemonPredictLruCache = new Map(); // sig -> { suggestion, expiresAt }
 const daemonProviderCooldownMap = new Map(); // providerKey -> cooldownUntilMs
 const daemonVaultSecretCache = new Map(); // providerId -> { secret, expiresAt, profileUpdatedAt }
 let daemonVaultStorePromise = null;
+let daemonVaultLastNullAt = 0;
 
 async function resolveDaemonVaultSecret(providerId, profileUpdatedAt = '') {
   const cleanId = typeof providerId === 'string' ? providerId.trim() : '';
@@ -4295,13 +4307,16 @@ async function resolveDaemonVaultSecret(providerId, profileUpdatedAt = '') {
     return hit.secret;
   }
   try {
-    if (!daemonVaultStorePromise) {
-      daemonVaultStorePromise = (async () => {
+    if (!daemonVaultStorePromise && now - daemonVaultLastNullAt >= 15_000) {
+      const pendingLoad = (async () => {
         const { fileURLToPath, pathToFileURL } = await import('node:url');
         const candidates = [
           path.join(os.homedir(), '.gemini', 'config', 'plugins', 'prism-files', 'server', 'account-vault.mjs'),
           path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'plugin', 'server', 'account-vault.mjs')
         ];
+        for (const wslGem of discoverWslGeminiDirs()) {
+          candidates.push(path.join(wslGem, 'config', 'plugins', 'prism-files', 'server', 'account-vault.mjs'));
+        }
         for (const cand of candidates) {
           if (fs.existsSync(cand)) {
             const mod = await import(pathToFileURL(cand).href);
@@ -4312,19 +4327,25 @@ async function resolveDaemonVaultSecret(providerId, profileUpdatedAt = '') {
         }
         return null;
       })().catch(() => null);
+      daemonVaultStorePromise = pendingLoad;
+      const loaded = await pendingLoad;
+      if (!loaded && daemonVaultStorePromise === pendingLoad) {
+        daemonVaultStorePromise = null;
+        daemonVaultLastNullAt = Date.now();
+      }
     }
-    const vault = await daemonVaultStorePromise;
+    const vault = daemonVaultStorePromise ? await daemonVaultStorePromise : null;
     const secret = vault && typeof vault.getProviderSecret === 'function'
       ? String(vault.getProviderSecret(cleanId) || '').trim()
       : '';
     daemonVaultSecretCache.set(cleanId, {
       secret,
-      expiresAt: now + (secret ? 10 * 60_000 : 60_000),
+      expiresAt: now + (secret ? 10 * 60_000 : 30_000),
       profileUpdatedAt
     });
     return secret;
   } catch {
-    daemonVaultSecretCache.set(cleanId, { secret: '', expiresAt: now + 60_000, profileUpdatedAt });
+    daemonVaultSecretCache.set(cleanId, { secret: '', expiresAt: now + 30_000, profileUpdatedAt });
     return '';
   }
 }
@@ -4450,6 +4471,14 @@ async function translateMaskedViaModelHub(maskedText, tl = 'zh-CN', opts = {}) {
   if (!hasExplicitHubConfig && altProfileFile !== profileFile) {
     configSources.push({ kind: 'profile-alt', raw: readJsonOrFallback(altProfileFile, null) });
   }
+  if (!hasExplicitHubConfig) {
+    for (const wslGem of discoverWslGeminiDirs()) {
+      configSources.push({
+        kind: `wsl:${wslGem}`,
+        raw: readJsonOrFallback(path.join(wslGem, 'antigravity', 'anti-claude', 'prism-profile.json'), null)
+      });
+    }
+  }
   configSources.push({ kind: 'legacy', raw: readJsonOrFallback(hubFile, null) });
 
   const chunks = splitTextForTranslation(maskedText, 2800);
@@ -4504,12 +4533,14 @@ async function translateMaskedViaModelHub(maskedText, tl = 'zh-CN', opts = {}) {
       const envKeyName = typeof ep.apiKeyEnv === 'string' ? ep.apiKeyEnv.trim() : '';
       const envApiKey = envKeyName && isSafeLlmApiKeyEnvName(envKeyName) ? String(env[envKeyName] || '').trim() : '';
       const directApiKey = kind === 'legacy' && typeof ep.apiKey === 'string' ? ep.apiKey.trim() : '';
-      let apiKey = envApiKey || directApiKey;
-      if (!apiKey && ep.hasVaultKey) {
-        apiKey = typeof opts.vaultSecretResolver === 'function'
+      let vaultApiKey = '';
+      if (ep.hasVaultKey) {
+        vaultApiKey = typeof opts.vaultSecretResolver === 'function'
           ? String((await opts.vaultSecretResolver(ep.id)) || '').trim()
           : await resolveDaemonVaultSecret(ep.id, profileUpdatedAt);
       }
+      // Match prism-profile.mjs precedence: OS Vault secret first, then safe env var, then legacy direct key
+      const apiKey = vaultApiKey || envApiKey || directApiKey;
       if (!apiKey && !allowKeylessLocal) continue;
 
       const endpointUrl = isAnthropic
@@ -4611,9 +4642,10 @@ async function translateMaskedViaModelHub(maskedText, tl = 'zh-CN', opts = {}) {
               extracted = String(data?.choices?.[0]?.message?.content || '');
             }
 
+            // Normalize bracket/spacing variants (`⟪ P0 ⟫`, `<<P0>>`, `《P0》`, `⟨P0⟩`, `【P0】`) -> canonical `⟪P0⟫`; never touch `[P0]` priority tags!
             const cleaned = String(extracted || '')
               .replace(/<think>[\s\S]*?<\/think>/gi, '')
-              .replace(/(?:<<|《)\s*P\s*(\d+)\s*(?:>>|》)/gi, '⟪P$1⟫')
+              .replace(/(?:⟪|<<|《|⟨|【)\s*P\s*(\d+)\s*(?:⟫|>>|》|⟩|】)/gi, '⟪P$1⟫')
               .trim();
             if (!cleaned) {
               modelOk = false;
@@ -5227,6 +5259,52 @@ export function getFastWindowRestoreStatus({ env = process.env, roots = null } =
     };
   } catch (err) {
     return { ok: false, found: 0, enabledCount: 0, enabled: false, error: String(err?.message || err) };
+  }
+}
+
+export function ensureWindowsShortcutsHaveCdpPort({
+  env = process.env,
+  roots = null,
+  stateDir = STATE_DIR,
+  writeLnkArgsFn = writeWindowsShortcutArguments
+} = {}) {
+  try {
+    if (fs.existsSync(path.join(stateDir, '.install.lock'))) {
+      return { ok: true, skipped: 'install_in_progress', updated: 0, checked: 0 };
+    }
+    const isManaged =
+      fs.existsSync(path.join(stateDir, 'runtime', '.prism-managed')) ||
+      fs.existsSync(path.join(stateDir, 'install-state.json'));
+    if (!isManaged) {
+      return { ok: true, skipped: 'unmanaged', updated: 0, checked: 0 };
+    }
+    const searchRoots = Array.isArray(roots) ? roots : resolveWindowsShortcutRoots(env, { includeCommon: false });
+    const lnkFiles = collectAntigravityShortcutFiles(searchRoots);
+    let checked = 0;
+    let updated = 0;
+    for (const lnkPath of lnkFiles) {
+      const info = readWindowsShortcutInfo(lnkPath, { env });
+      if (!info.ok || !/(?:^|[\\/])Antigravity\.exe$/i.test(String(info.targetPath || ''))) {
+        continue;
+      }
+      checked += 1;
+      const args = String(info.arguments || '').trim();
+      if (/(?:^|\s)--remote-debugging-port(?:=|\s|$)/i.test(args)) {
+        continue; // Steady state: 0 disk writes, 0 mtime changes, 0 Explorer icon refresh
+      }
+      if (/(?:^|\s)--(?:user-data-dir|profile-directory)(?:=|\s|$)/i.test(args)) {
+        continue; // Respect isolated custom profile shortcuts
+      }
+      if (fs.existsSync(path.join(stateDir, '.install.lock'))) break;
+      const nextArgs = args ? `${args} --remote-debugging-port=0` : '--remote-debugging-port=0';
+      try {
+        writeLnkArgsFn(lnkPath, nextArgs);
+        updated += 1;
+      } catch {}
+    }
+    return { ok: true, checked, updated };
+  } catch (err) {
+    return { ok: false, checked: 0, updated: 0, error: String(err?.message || err) };
   }
 }
 
@@ -6585,6 +6663,16 @@ if (isMainModule) {
     await cuaLifecycle.syncNow();
     cuaLifecycle.startPolling();
     console.log(`[Anti-Claude Daemon] Started (${cachedVersion}) | userDir=${USER_DIR} | sqlite=${Boolean(DatabaseSync)}`);
+    if (process.platform === 'win32' && !NO_CDP_BOOTSTRAP) {
+      const runWinShortcutHeal = () => {
+        if (shuttingDown || !activeConfig.enabled) return;
+        ensureWindowsShortcutsHaveCdpPort();
+      };
+      setTimeout(runWinShortcutHeal, 3500).unref?.();
+      setInterval(() => {
+        if (attachedTargets.size === 0) runWinShortcutHeal();
+      }, 90_000).unref?.();
+    }
     await sync();
     setInterval(sync, 2500);
   }
