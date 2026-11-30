@@ -1565,7 +1565,9 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) #antigravity\.agentSidePan
   padding: 8px !important;
   border-radius: 14px !important;
   user-select: none !important;
+  contain: layout style !important;
   transform-origin: bottom left !important;
+  will-change: transform, opacity !important;
   transition: opacity 140ms cubic-bezier(0.16, 1, 0.3, 1), transform 140ms cubic-bezier(0.16, 1, 0.3, 1) !important;
 }
 
@@ -1574,7 +1576,7 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) #antigravity\.agentSidePan
 }
 
 #ag-claude-model-subpop {
-  width: 278px !important;
+  width: 280px !important;
 }
 
 #ag-claude-model-tripop {
@@ -1779,17 +1781,6 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) .ag-cm-row:is(:hover, [dat
 
 :is(html[data-ag-theme-mode="dark"] body, body.dark) .ag-cm-sub-divider {
   border-top-color: rgba(255, 255, 255, 0.10) !important;
-}
-
-.ag-cm-orch-eff {
-  font-size: 12px !important;
-  font-weight: 500 !important;
-  color: #2F75C3 !important;
-  white-space: nowrap !important;
-}
-
-:is(html[data-ag-theme-mode="dark"] body, body.dark) .ag-cm-orch-eff {
-  color: #5E9EFF !important;
 }
 
 .ag-cm-sub-exec-row {
@@ -3179,7 +3170,7 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) #ag-claude-recent-section 
 #ag-project-action-menu {
   position: fixed !important;
   z-index: 2147483640 !important;
-  width: 196px !important;
+  width: 208px !important;
   padding: 4px !important;
   border-radius: 10px !important;
   font-family: var(--font-sans) !important;

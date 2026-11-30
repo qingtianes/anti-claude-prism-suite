@@ -339,6 +339,56 @@ function extractCleanScreenshot(obsOrPayload) {
   return { data, mimeType };
 }
 
+function firstNonEmptyStr(...vals) {
+  for (const v of vals) {
+    if (v === undefined || v === null) continue;
+    const s = String(v).trim();
+    if (s) return s;
+  }
+  return '';
+}
+
+function sanitizeUntrustedInlineLabel(raw, maxLen = 64) {
+  let s = String(raw ?? '');
+  if (typeof s.toWellFormed === 'function') s = s.toWellFormed();
+  s = s
+    .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ')
+    .replace(/\[\/?\s*(?:UNTRUSTED_CUA_OBSERVATION|HANDOFF\s+REQUIRED)[^\]]*\]?/gi, '')
+    .replace(/["`]+/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+  return s.length > maxLen ? `${s.slice(0, maxLen)}…` : s;
+}
+
+export function formatUiaCaptureNotice(obs) {
+  if (!obs || typeof obs !== 'object') return '';
+  const rawNote = sanitizeUntrustedInlineLabel(firstNonEmptyStr(obs.uiaNote, obs.window?.uiaNote), 48);
+  if (!rawNote) return '';
+  const safeTitle = sanitizeUntrustedInlineLabel(
+    firstNonEmptyStr(obs.title, obs.windowTitle, obs.window?.title),
+    64
+  );
+  const candHwnd = firstNonEmptyStr(obs.windowId, obs.hwnd, obs.window?.hwnd);
+  const safeHwnd = /^(?:0x[0-9a-fA-F]{1,16}|\d{1,20})$/.test(candHwnd) ? candHwnd : '';
+  const winTag = safeTitle
+    ? `"${safeTitle}"${safeHwnd ? ` (${safeHwnd})` : ''}`
+    : (safeHwnd || '目标窗口');
+
+  if (rawNote === 'WINDOW_HUNG') {
+    return `[⚠️ UIA 抓取未完成: ${winTag} 当前未响应 (WINDOW_HUNG)，无障碍控件树已省略；请等待窗口恢复响应后重试]`;
+  }
+  if (rawNote === 'UIA_TIMEOUT') {
+    return `[⚠️ UIA 抓取超时: ${winTag} 控件树枚举超过 2.5s (UIA_TIMEOUT)，列表可能不完整；可稍后重试或开启 gridOverlay 标尺截图定位]`;
+  }
+  if (rawNote.startsWith('UIA_ERROR:')) {
+    return `[⚠️ UIA 抓取失败: ${winTag} 采集异常 (${rawNote})，控件树已省略；可稍后重试或开启 gridOverlay 标尺截图定位]`;
+  }
+  if (rawNote === 'CHROME_WIDGETWIN_1_TYPING_GUARD') {
+    return '[提示: Chromium/Electron 窗口已启用 0ms 防卡顿保护跳过桌面 UIA 枚举；浏览器网页请使用 target="browser"，桌面客户端可开启 gridOverlay 标尺定位]';
+  }
+  return `[⚠️ UIA 状态提示 (${winTag}): ${rawNote}]`;
+}
+
 function formatCompactElementList(obs, maxItems = 80) {
   if (!obs || typeof obs !== 'object') return ['(无控件节点)'];
   if (obs.includeTree === false || obs.treeOmitted === true) {
@@ -390,7 +440,12 @@ function formatCompactElementList(obs, maxItems = 80) {
     visit([obs.tree]);
   }
 
-  return items.length > 0 ? items : ['(当前视图无可枚举 @ref 子控件，可开启 gridOverlay 标尺截图辅助定位)'];
+  const uiaNotice = formatUiaCaptureNotice(obs);
+  if (items.length > 0) {
+    if (uiaNotice) items.push(uiaNotice);
+    return items;
+  }
+  return uiaNotice ? [uiaNotice] : ['(当前视图无可枚举 @ref 子控件，可开启 gridOverlay 标尺截图辅助定位)'];
 }
 
 function escapeUntrustedBoundaryTags(raw) {

@@ -53,6 +53,55 @@ const ASSERTION_KEYS = new Set([
 
 const REF_TOKEN_RE = /^@[A-Za-z0-9_.-]{1,64}$/;
 
+function firstNonEmptyText(...vals) {
+  for (const v of vals) {
+    if (v === undefined || v === null) continue;
+    const s = String(v).trim();
+    if (s) return s;
+  }
+  return '';
+}
+
+function sanitizeUntrustedDiagnosticField(raw, maxLen = 64) {
+  let s = String(raw ?? '');
+  if (typeof s.toWellFormed === 'function') s.toWellFormed && (s = s.toWellFormed());
+  s = s
+    .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ')
+    .replace(/\[\/?\s*(?:UNTRUSTED_CUA_OBSERVATION|HANDOFF\s+REQUIRED)[^\]]*\]?/gi, '')
+    .replace(/["`]+/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+  return s.length > maxLen ? `${s.slice(0, maxLen)}…` : s;
+}
+
+function formatObservationUiaFailureSuffix(obs, fallbackResp = null) {
+  const rawNote = sanitizeUntrustedDiagnosticField(
+    firstNonEmptyText(
+      obs?.uiaNote,
+      obs?.window?.uiaNote,
+      fallbackResp?.uiaNote,
+      fallbackResp?.window?.uiaNote,
+      fallbackResp?.observation?.uiaNote,
+      fallbackResp?.observation?.window?.uiaNote
+    ),
+    48
+  );
+  if (!rawNote || rawNote === 'CHROME_WIDGETWIN_1_TYPING_GUARD') return '';
+  const safeTitle = sanitizeUntrustedDiagnosticField(
+    firstNonEmptyText(
+      obs?.title,
+      obs?.windowTitle,
+      obs?.window?.title,
+      fallbackResp?.window?.title,
+      fallbackResp?.observation?.title,
+      fallbackResp?.observation?.window?.title
+    ),
+    64
+  );
+  const label = safeTitle ? ` "${safeTitle}"` : '';
+  return `（目标窗口${label} UIA 控件树抓取未完成 [${rawNote}]，请等待窗口加载/恢复响应后重试）`;
+}
+
 function isPlainObject(val) {
   if (!val || typeof val !== 'object' || Array.isArray(val)) return false;
   const proto = Object.getPrototypeOf(val);
@@ -1018,7 +1067,7 @@ export function createBatchEngine({
             assertionStage: 'expectBefore',
             failedStepIndex: i,
             failedAssertion: preCheck,
-            error: `第 ${i + 1} 步前置断言 (expectBefore) 未通过：${preCheck.reason}`,
+            error: `第 ${i + 1} 步前置断言 (expectBefore) 未通过：${preCheck.reason}${formatObservationUiaFailureSuffix(currentObs)}`,
             completedSteps: i,
             totalSteps: actions.length,
             stepResults,
@@ -1120,10 +1169,12 @@ export function createBatchEngine({
       }
 
       if (actResp && actResp.ok === false) {
+        const baseErr = String(actResp.error?.message ?? actResp.error ?? actResp.message ?? `第 ${i + 1} 步 (${step.op}) 执行失败`);
+        const safeErr = typeof baseErr.toWellFormed === 'function' ? baseErr.toWellFormed() : baseErr;
         return finishAndCache({
           ok: false,
           code: actResp.code || 'STEP_EXECUTION_FAILED',
-          error: String(actResp.error?.message ?? actResp.error ?? actResp.message ?? `第 ${i + 1} 步 (${step.op}) 执行失败`),
+          error: `${safeErr}${formatObservationUiaFailureSuffix(currentObs, actResp)}`,
           failedStepIndex: i,
           completedSteps: i,
           totalSteps: actions.length,
@@ -1266,7 +1317,7 @@ export function createBatchEngine({
             assertionStage: 'expectAfter',
             failedStepIndex: i,
             failedAssertion: postCheck,
-            error: `第 ${i + 1} 步后置断言 (expectAfter) 未通过：${postCheck.reason}`,
+            error: `第 ${i + 1} 步后置断言 (expectAfter) 未通过：${postCheck.reason}${formatObservationUiaFailureSuffix(currentObs, postObsResp)}`,
             completedSteps: i + 1,
             totalSteps: actions.length,
             stepResults,

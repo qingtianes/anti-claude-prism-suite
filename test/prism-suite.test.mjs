@@ -1752,7 +1752,7 @@ test('v0.6.0 bundled Anti-Claude v3.1.9 kernel, per-pool quota recommendation ve
     assert.equal(daemonCompat.found, true);
     assert.equal(daemonCompat.compatible, true, `Bundled kernel missing hooks: ${daemonCompat.missing.join(', ')}`);
     const vendorPkg = JSON.parse(fs.readFileSync(path.join(vendorKernelDir, 'package.json'), 'utf8'));
-    assert.equal(vendorPkg.version, '3.1.10');
+    assert.equal(vendorPkg.version, '3.1.11');
 
     const sandboxStateDir = path.join(tmp, 'anti-claude');
     const sandboxUserDir = path.join(sandboxStateDir, 'user');
@@ -4576,10 +4576,10 @@ test('v0.9.3 Anti-Claude v3.1.10 compat, placeholder-masked thought translation,
   const pluginUp = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(rootUp, pluginUp, 'Root upstream.json and plugin/upstream.json must stay byte-for-byte identical');
   const parsedUp = JSON.parse(rootUp);
-  assert.equal(parsedUp.upstreams.antiClaude.baselineTag, 'v3.1.10');
-  assert.equal(parsedUp.upstreams.antiClaude.baselineCommit, 'c49103c');
-  assert.equal(parsedUp.upstreams.agyPowertools.baselineTag, 'v2.17.3');
-  assert.equal(parsedUp.upstreams.agyPowertools.baselineCommit, '2f4bbb1');
+  assert.equal(parsedUp.upstreams.antiClaude.baselineTag, 'v3.1.11');
+  assert.equal(parsedUp.upstreams.antiClaude.baselineCommit, 'c742fc2');
+  assert.equal(parsedUp.upstreams.agyPowertools.baselineTag, 'v2.18.0');
+  assert.equal(parsedUp.upstreams.agyPowertools.baselineCommit, '54ff014');
 
   const daemonSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'core', 'daemon.mjs'), 'utf8');
   const customSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
@@ -5393,8 +5393,8 @@ test('33. Clean-Room Long-Paste Auto-Convert to .txt & Autopilot Overlay Idle Hi
   const plugUp = fs.readFileSync(path.join(repoRoot, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(rootUp, plugUp, 'upstream.json and plugin/upstream.json must stay byte-identical');
   const parsedUp = JSON.parse(rootUp);
-  assert.equal(parsedUp.upstreams.agyPowertools.baselineTag, 'v2.17.3');
-  assert.equal(parsedUp.upstreams.agyPowertools.baselineCommit, '2f4bbb1');
+  assert.equal(parsedUp.upstreams.agyPowertools.baselineTag, 'v2.18.0');
+  assert.equal(parsedUp.upstreams.agyPowertools.baselineCommit, '54ff014');
 
   // 2. Verify account-manager UI prefs sanitizer preserves longPasteToTxt & clamps longPasteThreshold
   const { sanitizePrismUiPrefs } = await import(
@@ -5828,4 +5828,71 @@ test('34. Thought Translation prioritizes GLM/DeepSeek via Model Hub with placeh
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('35. Anti-Claude v3.1.11 bundle, UIA failed-capture notice surfacing, TaskBar shortcut root & upstream baselines', async () => {
+  const repoRoot = REPO;
+
+  // 1. Verify Anti-Claude v3.1.11 features present alongside Prism bridge card
+  const customJs = fs.readFileSync(path.join(repoRoot, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
+  assert.match(customJs, /copyConversationTextToClipboard/, 'Must include v3.1.11 Copy Conversation ID helper');
+  assert.match(customJs, /setPopHtmlIfChanged/, 'Must include v3.1.11 sub-millisecond model menu diffing');
+  assert.match(customJs, /ag-cux-prism-bridge-card/, 'Must preserve Prism Suite UX bridge card');
+
+  // 2. Verify Windows Setup.exe scans TaskBar pinned shortcuts symmetrically
+  const installerCs = fs.readFileSync(path.join(repoRoot, 'installer', 'win', 'PrismSuiteInstaller.cs'), 'utf8');
+  const taskBarMatches = installerCs.match(/User Pinned\\TaskBar/g) || [];
+  assert.equal(taskBarMatches.length, 2, 'Install and Uninstall must both cover TaskBar pinned shortcuts symmetrically');
+
+  // 3. Verify Clean-Room UIA failed capture notice (WINDOW_HUNG / UIA_TIMEOUT / UIA_ERROR + lone surrogate repair)
+  const { createPrismCuaServer, formatUiaCaptureNotice } = await import(
+    pathToFileURL(path.join(repoRoot, 'plugin-cua', 'server', 'index.mjs')).href
+  );
+  const hungNotice = formatUiaCaptureNotice({
+    window: { hwnd: '0x00101', title: 'Frozen App\ud83d', uiaNote: 'WINDOW_HUNG' }
+  });
+  assert.equal(hungNotice.isWellFormed(), true, 'Lone UTF-16 surrogates in hung window title must be repaired');
+  assert.match(hungNotice, /WINDOW_HUNG/);
+  assert.match(hungNotice, /Frozen App/);
+
+  const mockCua = createPrismCuaServer({
+    minPacingMs: 0,
+    brokerClient: {
+      getStatus: async () => ({ ok: true, state: 'ARMED_INTERACTIVE', autopilot: true, escArmed: true }),
+      observe: async () => ({
+        ok: true,
+        target: 'desktop',
+        window: { hwnd: '0x00257', title: 'Busy Editor', processName: 'editor.exe', uiaNote: 'UIA_TIMEOUT' },
+        elements: []
+      }),
+      act: async () => ({
+        ok: false,
+        code: 'WAIT_TIMEOUT',
+        error: 'Timed out waiting for target',
+        uiaNote: 'UIA_TIMEOUT'
+      })
+    }
+  });
+
+  const obsOut = await mockCua.handleToolCall('cua_observe', { target: 'desktop', windowId: '0x00257' });
+  assert.equal(obsOut.structuredContent.ok, true);
+  assert.match(obsOut.content[0].text, /UIA 抓取超时[\s\S]*Busy Editor[\s\S]*UIA_TIMEOUT/);
+
+  const actTimeoutOut = await mockCua.handleToolCall('cua_act', {
+    target: 'desktop',
+    windowId: '0x00257',
+    actions: [{ op: 'wait_for', timeoutMs: 50 }]
+  });
+  assert.equal(actTimeoutOut.isError, true);
+  assert.match(actTimeoutOut.structuredContent.error, /UIA 控件树抓取未完成 \[UIA_TIMEOUT\]/);
+
+  // 4. Verify all 7 upstream baselines in upstream.json === plugin/upstream.json
+  const up1 = fs.readFileSync(path.join(repoRoot, 'upstream.json'), 'utf8');
+  const up2 = fs.readFileSync(path.join(repoRoot, 'plugin', 'upstream.json'), 'utf8');
+  assert.equal(up1, up2);
+  const upObj = JSON.parse(up1).upstreams;
+  assert.equal(upObj.antiClaude.baselineCommit, 'c742fc2');
+  assert.equal(upObj.windowsMcp.baselineCommit, 'f73b2ee');
+  assert.equal(upObj.agySwitch.baselineCommit, '75fdf3e');
+  assert.equal(upObj.obsidianPrism.baselineCommit, '98eea61');
 });

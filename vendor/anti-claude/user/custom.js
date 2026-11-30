@@ -2594,7 +2594,11 @@
   };
   const onWindowResizePopover = () => {
     if (quotaPopoverOpen) positionQuotaPopover();
-    if (modelPopoverOpen) positionModelPopovers();
+    if (modelPopoverOpen) {
+      const b = findModelTriggerBtn();
+      if (b) cachedModelTriggerRect = b.getBoundingClientRect();
+      positionModelPopovers();
+    }
   };
   document.addEventListener('pointerdown', onOutsidePopoverPointerDown, true);
   document.addEventListener('keydown', onPopoverKeyDown, true);
@@ -2634,6 +2638,10 @@
   let modelPopoverOpen = false;
   let activeModelSubmenu = null; // null | 'effort' | 'more'
   let activeModelTrimenu = null; // null | { kind: 'planner', familyName } | { kind: 'executor' }
+  let modelCascadeShiftX = 0;
+  let cachedModelTriggerRect = null;
+  let cachedActiveSubRowTop = null;
+  let prefStoreLastMissTs = 0;
   let activeModelTriggerBtn = null;
   let lastPreferredEffort = 'Medium';
   let currentCatalogSnapshot = null;
@@ -3263,6 +3271,7 @@
     ) {
       if (cachedPrefStore !== window.__ag_test_pref_store) {
         cachedPrefStore = window.__ag_test_pref_store;
+        prefStoreLastMissTs = 0;
         bindPrefStoreSubscription(cachedPrefStore);
       }
       return cachedPrefStore;
@@ -3275,6 +3284,7 @@
         }
       } catch {}
     }
+    if (!cachedPrefStore && Date.now() - prefStoreLastMissTs < 5000) return null;
     const root = document.getElementById('root') || (document.body && document.body.firstElementChild);
     if (!root) return null;
     const fk = Object.keys(root).find((k) => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
@@ -3313,6 +3323,7 @@
       if (f.child) queue.push(f.child);
       if (f.sibling) queue.push(f.sibling);
     }
+    prefStoreLastMissTs = Date.now();
     return null;
   }
 
@@ -3324,7 +3335,10 @@
     return null;
   }
 
-  function ensureOrchestratorRolesLoaded() {
+  function ensureOrchestratorRolesLoaded(api) {
+    if (api && Array.isArray(api.orchestratorExecutors) && api.orchestratorExecutors.length > 0) {
+      return;
+    }
     if (
       typeof window === 'object' &&
       window &&
@@ -3435,7 +3449,7 @@
   }
 
   function buildExecutorCatalog(api) {
-    ensureOrchestratorRolesLoaded();
+    ensureOrchestratorRolesLoaded(api);
     const empty = {
       families: [],
       activeFamily: null,
@@ -3506,7 +3520,8 @@
     const defaultFamily = families[0] || null;
     const defaultVariant =
       defaultFamily && defaultFamily.variants.length
-        ? defaultFamily.variants[defaultFamily.variants.length - 1]
+        ? defaultFamily.variants.find((v) => /^high$/i.test(v.effort)) ||
+          defaultFamily.variants[defaultFamily.variants.length - 1]
         : null;
 
     const prefVal = readExecutorModelPrefValue();
@@ -3563,6 +3578,7 @@
         if (activeModelSubmenu !== nextSub) {
           activeModelSubmenu = nextSub;
           activeModelTrimenu = null;
+          if (activeModelSubmenu !== 'more') modelCascadeShiftX = 0;
           renderModelPopovers();
         }
       });
@@ -3587,6 +3603,7 @@
           const kind = subTrigger.getAttribute('data-ag-cm-subtrigger');
           activeModelSubmenu = activeModelSubmenu === kind ? null : kind;
           activeModelTrimenu = null;
+          if (activeModelSubmenu !== 'more') modelCascadeShiftX = 0;
           renderModelPopovers();
           return;
         }
@@ -3638,6 +3655,12 @@
             activeModelTrimenu.kind === nextTri.kind &&
             activeModelTrimenu.familyName === nextTri.familyName);
         if (!same) {
+          if (nextTri) {
+            const rr = row.getBoundingClientRect();
+            cachedActiveSubRowTop = rr && rr.height > 0 ? rr.top : null;
+          } else {
+            cachedActiveSubRowTop = null;
+          }
           activeModelTrimenu = nextTri;
           renderModelPopovers();
         }
@@ -3665,8 +3688,14 @@
         if (triTrig) {
           const kind = triTrig.getAttribute('data-ag-cm-tritrigger');
           if (kind === 'executor') {
-            activeModelTrimenu =
-              activeModelTrimenu && activeModelTrimenu.kind === 'executor' ? null : { kind: 'executor' };
+            const nextExec = activeModelTrimenu && activeModelTrimenu.kind === 'executor' ? null : { kind: 'executor' };
+            if (nextExec) {
+              const rr = triTrig.getBoundingClientRect();
+              cachedActiveSubRowTop = rr && rr.height > 0 ? rr.top : null;
+            } else {
+              cachedActiveSubRowTop = null;
+            }
+            activeModelTrimenu = nextExec;
             renderModelPopovers();
           }
           return;
@@ -3756,31 +3785,57 @@
     const triPop = document.getElementById('ag-claude-model-tripop');
     if (!btn || !mainPop) return;
 
-    const r = btn.getBoundingClientRect();
+    const vw = window.innerWidth || 1200;
+    const vh = window.innerHeight || 800;
+    const r = cachedModelTriggerRect || btn.getBoundingClientRect();
     const mainW = 254;
+    const subW = 280;
     const openBelow = btn.hasAttribute('data-ag-pd-model-trigger') || r.top < 320;
     const rawLeft = openBelow ? Math.round(r.right - mainW) : Math.round(r.left);
-    const left = Math.max(12, Math.min(rawLeft, window.innerWidth - mainW - 14));
+    const baseLeft = Math.max(12, Math.min(rawLeft, vw - mainW - 14));
+    const subOpen = Boolean(subPop && subPop.getAttribute('data-open') === 'true');
+    const triOpen = Boolean(subOpen && triPop && triPop.getAttribute('data-open') === 'true');
+    const subOnRight = baseLeft + mainW + 6 + subW <= vw - 10 || baseLeft - subW - 6 < 10;
+
+    if (!subOpen || activeModelSubmenu !== 'more' || !subOnRight) {
+      modelCascadeShiftX = 0;
+    } else if (triOpen) {
+      const isExec = triPop.getAttribute('data-tri-kind') === 'executor';
+      const hasExecRow = Boolean(subPop && subPop.querySelector('[data-ag-cm-tritrigger="executor"]'));
+      const reserveTriW = hasExecRow ? 264 : isExec ? 264 : 232;
+      const baseTriRight = baseLeft + mainW + 6 + subW + 6 + reserveTriW;
+      const neededShift = Math.max(0, baseTriRight - (vw - 10));
+      const maxLeftRoom = Math.max(0, baseLeft - 12);
+      modelCascadeShiftX = Math.max(modelCascadeShiftX, Math.min(neededShift, maxLeftRoom));
+    }
+
+    const shiftX = subOpen && subOnRight ? modelCascadeShiftX : 0;
+    const left = baseLeft - shiftX;
+    if (shiftX > 0) {
+      mainPop.setAttribute('data-cascade-shifted', 'true');
+      if (subPop) subPop.setAttribute('data-cascade-shifted', 'true');
+    } else {
+      mainPop.removeAttribute('data-cascade-shifted');
+      if (subPop) subPop.removeAttribute('data-cascade-shifted');
+    }
+
     mainPop.style.left = `${left}px`;
     if (openBelow) {
-      const top = Math.max(12, Math.min(Math.round(r.bottom + 8), window.innerHeight - 280));
+      const top = Math.max(12, Math.min(Math.round(r.bottom + 8), vh - 280));
       mainPop.style.top = `${top}px`;
       mainPop.style.bottom = 'auto';
       mainPop.style.transformOrigin = 'top right';
     } else {
-      const bottom = Math.max(12, Math.round(window.innerHeight - r.top + 8));
+      const bottom = Math.max(12, Math.round(vh - r.top + 8));
       mainPop.style.top = 'auto';
       mainPop.style.bottom = `${bottom}px`;
       mainPop.style.transformOrigin = 'bottom left';
     }
 
-    if (subPop && subPop.getAttribute('data-open') === 'true') {
-      const mr = mainPop.getBoundingClientRect();
-      const subW = 278;
-      let subLeft = Math.round(mr.right + 6);
-      if (subLeft + subW > window.innerWidth - 10) {
-        subLeft = Math.max(10, Math.round(mr.left - subW - 6));
-      }
+    if (subOpen) {
+      const subLeft = subOnRight
+        ? Math.max(10, Math.min(vw - subW - 10, left + mainW + 6))
+        : Math.max(10, left - subW - 6);
       subPop.style.left = `${subLeft}px`;
       if (openBelow) {
         subPop.style.top = mainPop.style.top;
@@ -3790,26 +3845,24 @@
         subPop.style.bottom = mainPop.style.bottom;
       }
 
-      if (triPop && triPop.getAttribute('data-open') === 'true') {
-        const sr = subPop.getBoundingClientRect();
+      if (triOpen) {
         const isExec = triPop.getAttribute('data-tri-kind') === 'executor';
         const triW = isExec ? 264 : 232;
-        const subOnRight = sr.left >= mr.left;
-        let triLeft = subOnRight ? Math.round(sr.right + 6) : Math.round(sr.left - triW - 6);
-        if (triLeft + triW > window.innerWidth - 10) {
-          triLeft = Math.max(10, Math.round(sr.left - triW - 6));
+        let triLeft;
+        if (subOnRight) {
+          const idealTriLeft = subLeft + subW + 6;
+          const rightEdgeClamp = Math.max(10, vw - triW - 10);
+          const minRightStep = Math.min(subLeft + 56, rightEdgeClamp);
+          triLeft = Math.max(minRightStep, Math.min(idealTriLeft, rightEdgeClamp));
+        } else {
+          triLeft = Math.max(10, subLeft - triW - 6);
         }
-        if (triLeft < 10) {
-          triLeft = Math.min(window.innerWidth - triW - 10, Math.round(sr.right + 6));
-        }
-        triPop.style.left = `${Math.max(10, triLeft)}px`;
+        triPop.style.left = `${Math.round(triLeft)}px`;
 
-        const activeSubRow = subPop.querySelector('[data-active-sub="true"]');
-        const triH = Math.max(triPop.offsetHeight || 0, isExec ? 190 : 170);
-        if (activeSubRow) {
-          const ar = activeSubRow.getBoundingClientRect();
-          const idealTop = Math.round(ar.top - 8);
-          const clampedTop = Math.max(12, Math.min(idealTop, window.innerHeight - triH - 12));
+        const triH = triPop.__agEstH || (isExec ? 250 : 190);
+        if (cachedActiveSubRowTop !== null) {
+          const idealTop = Math.round(cachedActiveSubRowTop - 8);
+          const clampedTop = Math.max(12, Math.min(idealTop, vh - triH - 12));
           triPop.style.top = `${clampedTop}px`;
           triPop.style.bottom = 'auto';
         } else if (openBelow) {
@@ -3875,9 +3928,7 @@
       </button>`
       : '';
 
-    const effSubActive = activeModelSubmenu === 'effort' && hasAdjustableEffort ? ' data-active-sub="true"' : '';
     const effDisabled = hasAdjustableEffort ? '' : ' data-disabled="true"';
-    const moreSubActive = activeModelSubmenu === 'more' ? ' data-active-sub="true"' : '';
 
     const rawTooltipNote = typeof api?.tooltipNote === 'string' ? api.tooltipNote.trim() : '';
     const tooltipNoteText =
@@ -3894,20 +3945,28 @@
       ? ''
       : `<button type="button" class="ag-cm-row" data-ag-cm-hover="${
           hasAdjustableEffort ? 'effort' : 'none'
-        }" data-ag-cm-subtrigger="effort"${effSubActive}${effDisabled}>
+        }" data-ag-cm-subtrigger="effort"${effDisabled}>
         <span>${L('思考强度', 'Thinking effort')}</span>
         <span class="ag-cm-right"><span>${escapeHtml(curEffortText)}</span>${
           hasAdjustableEffort ? SVG_CM_CHEVRON : ''
         }</span>
       </button>`;
 
-    mainPop.innerHTML = `
+    const setPopHtmlIfChanged = (el, html) => {
+      if (el.__agHtml !== html) {
+        el.__agHtml = html;
+        el.innerHTML = html;
+        el.__agNeedA11y = true;
+      }
+    };
+
+    const nextMainHtml = `
       <div class="ag-cm-sec-hdr">${L('模型 · 本次会话', 'Models · This chat')}</div>
       ${tooltipNoteHtml}
       <div>${primaryRowsHtml}</div>
       <div class="ag-cm-divider"></div>
       ${effortRowHtml}
-      <button type="button" class="ag-cm-row" data-ag-cm-hover="more" data-ag-cm-subtrigger="more"${moreSubActive}>
+      <button type="button" class="ag-cm-row" data-ag-cm-hover="more" data-ag-cm-subtrigger="more">
         <span style="display:inline-flex;align-items:center;gap:6px;">
           <span>${L('更多模型', 'More models')}</span>
           ${activeInMore ? '<span class="ag-cm-dot"></span>' : ''}
@@ -3918,10 +3977,22 @@
       </button>
       ${nativeRowHtml}
     `;
+    setPopHtmlIfChanged(mainPop, nextMainHtml);
+    mainPop.querySelectorAll('[data-ag-cm-subtrigger]').forEach((row) => {
+      const k = row.getAttribute('data-ag-cm-subtrigger');
+      const isAct = (k === 'effort' && activeModelSubmenu === 'effort' && hasAdjustableEffort) || (k === 'more' && activeModelSubmenu === 'more');
+      if (isAct) {
+        if (row.getAttribute('data-active-sub') !== 'true') row.setAttribute('data-active-sub', 'true');
+      } else if (row.hasAttribute('data-active-sub')) {
+        row.removeAttribute('data-active-sub');
+      }
+      const nextExp = isAct ? 'true' : 'false';
+      if (row.getAttribute('aria-expanded') !== nextExp) row.setAttribute('aria-expanded', nextExp);
+    });
 
     if (activeModelSubmenu === 'effort' && hasAdjustableEffort) {
       const famTitle = cat.activeFamily ? cat.activeFamily.baseName : '';
-      subPop.innerHTML =
+      const effSubHtml =
         `<div class="ag-cm-sec-hdr">${L('思考强度', 'Thinking effort')} · ${escapeHtml(famTitle)}</div>` +
         multiEfforts
           .map((v) => {
@@ -3937,6 +4008,7 @@
             </button>`;
           })
           .join('');
+      setPopHtmlIfChanged(subPop, effSubHtml);
       subPop.setAttribute('data-open', 'true');
       triPop.setAttribute('data-open', 'false');
     } else if (activeModelSubmenu === 'more' && cat.moreFamilies.length > 0) {
@@ -3954,18 +4026,8 @@
             const on = Boolean(cat.activeFamily && cat.activeFamily.baseName === fam.baseName);
             const multiEff = fam.variants.filter((v) => Boolean(v.effort));
             const hasMulti = multiEff.length > 1;
-            const triOn = Boolean(
-              hasMulti &&
-                activeModelTrimenu &&
-                activeModelTrimenu.kind === 'planner' &&
-                activeModelTrimenu.familyName === fam.baseName
-            );
-            const activeEffText =
-              on && cat.activeVariant && cat.activeVariant.effort
-                ? `<span class="ag-cm-orch-eff">${escapeHtml(displayEffortLabel(cat.activeVariant.effort))}</span>`
-                : '';
             const rightHtml = hasMulti
-              ? `<span class="ag-cm-right">${activeEffText}${SVG_CM_CHEVRON}</span>`
+              ? `<span class="ag-cm-right">${on ? '<span class="ag-cm-dot"></span>' : ''}${SVG_CM_CHEVRON}</span>`
               : on
                 ? SVG_CM_CHECK
                 : '';
@@ -3973,7 +4035,7 @@
               fam.baseName
             )}" data-ag-cm-tri-hover="${hasMulti ? 'planner' : 'none'}" data-ag-cm-tri-family="${escapeHtml(
               fam.baseName
-            )}"${triOn ? ' data-active-sub="true"' : ''}>
+            )}">
               <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(fam.baseName)}</span>
               ${rightHtml}
             </button>`;
@@ -3981,9 +4043,7 @@
           .join('');
         if (hasExecRow) {
           subHtml += `<div class="ag-cm-sub-divider"></div>
-            <button type="button" class="ag-cm-row ag-cm-sub-exec-row" data-ag-cm-tri-hover="executor" data-ag-cm-tritrigger="executor"${
-              isExecTriActive ? ' data-active-sub="true"' : ''
-            }>
+            <button type="button" class="ag-cm-row ag-cm-sub-exec-row" data-ag-cm-tri-hover="executor" data-ag-cm-tritrigger="executor">
               <span class="ag-cm-exec-label">
                 <span>${L('执行模型', 'Executor model')}</span>
                 ${!execCat.isDefault ? '<span class="ag-cm-dot"></span>' : ''}
@@ -4013,7 +4073,25 @@
           .join('');
       }
 
-      subPop.innerHTML = subHtml;
+      setPopHtmlIfChanged(subPop, subHtml);
+      subPop.querySelectorAll('[data-ag-cm-tritrigger], [data-ag-cm-tri-hover="planner"]').forEach((row) => {
+        const isExecBtn = row.getAttribute('data-ag-cm-tritrigger') === 'executor';
+        const isAct = isExecBtn
+          ? isExecTriActive
+          : Boolean(
+              !hideThinkingEffort &&
+                activeModelTrimenu &&
+                activeModelTrimenu.kind === 'planner' &&
+                row.getAttribute('data-ag-cm-tri-family') === activeModelTrimenu.familyName
+            );
+        if (isAct) {
+          if (row.getAttribute('data-active-sub') !== 'true') row.setAttribute('data-active-sub', 'true');
+        } else if (row.hasAttribute('data-active-sub')) {
+          row.removeAttribute('data-active-sub');
+        }
+        const nextExp = isAct ? 'true' : 'false';
+        if (row.getAttribute('aria-expanded') !== nextExp) row.setAttribute('aria-expanded', nextExp);
+      });
       subPop.setAttribute('data-open', 'true');
 
       /* Level 3 popover: either Orchestrator planner thinking effort OR official whitelisted Executor picker */
@@ -4025,7 +4103,8 @@
           const shortTitle = entry.fam.baseName.replace(/^Orchestrator\s*·\s*/i, '').trim() || entry.fam.baseName;
           const isActiveFam = Boolean(cat.activeFamily && cat.activeFamily.baseName === entry.fam.baseName);
           triPop.setAttribute('data-tri-kind', 'planner');
-          triPop.innerHTML =
+          triPop.__agEstH = 44 + effs.length * 48;
+          const plannerTriHtml =
             `<div class="ag-cm-sec-hdr">${L('主模型强度', 'Planner effort')} · ${escapeHtml(shortTitle)}</div>` +
             effs
               .map((v) => {
@@ -4043,6 +4122,7 @@
                 </button>`;
               })
               .join('');
+          setPopHtmlIfChanged(triPop, plannerTriHtml);
           triPop.setAttribute('data-open', 'true');
           triOpen = true;
         }
@@ -4081,10 +4161,12 @@
              </button>`
           : '';
         triPop.setAttribute('data-tri-kind', 'executor');
-        triPop.innerHTML =
+        triPop.__agEstH = 46 + execCat.families.length * 68 + (!execCat.isDefault ? 46 : 0);
+        const execTriHtml =
           `<div class="ag-cm-sec-hdr ag-cm-exec-hdr"><span>${L('执行模型与强度 · 全局', 'Executor · Global')}</span><span class="ag-cm-exec-tag">${L('白名单', 'Official')}</span></div>` +
           execRowsHtml +
           resetHtml;
+        setPopHtmlIfChanged(triPop, execTriHtml);
         triPop.setAttribute('data-open', 'true');
         triOpen = true;
       }
@@ -4139,19 +4221,26 @@
       const pop = document.getElementById(id);
       if (!pop) continue;
       const open = pop.getAttribute('data-open') === 'true';
-      pop.setAttribute('role', 'menu');
-      pop.setAttribute('aria-hidden', open ? 'false' : 'true');
-      if (open) pop.removeAttribute('inert');
-      else pop.setAttribute('inert', '');
-      pop.querySelectorAll('.ag-cm-row').forEach((row) => {
-        row.setAttribute('role', 'menuitem');
-        row.setAttribute('tabindex', '-1');
-        if (row.getAttribute('data-disabled') === 'true') row.setAttribute('aria-disabled', 'true');
-      });
-      pop.querySelectorAll('[data-ag-cm-subtrigger], [data-ag-cm-tritrigger], [data-ag-cm-tri-hover="planner"]').forEach((row) => {
-        row.setAttribute('aria-haspopup', 'menu');
-        row.setAttribute('aria-expanded', row.hasAttribute('data-active-sub') ? 'true' : 'false');
-      });
+      if (pop.getAttribute('role') !== 'menu') pop.setAttribute('role', 'menu');
+      const nextHidden = open ? 'false' : 'true';
+      if (pop.getAttribute('aria-hidden') !== nextHidden) pop.setAttribute('aria-hidden', nextHidden);
+      if (open) {
+        if (pop.hasAttribute('inert')) pop.removeAttribute('inert');
+      } else if (!pop.hasAttribute('inert')) {
+        pop.setAttribute('inert', '');
+      }
+      if (pop.__agNeedA11y) {
+        pop.__agNeedA11y = false;
+        pop.querySelectorAll('.ag-cm-row').forEach((row) => {
+          row.setAttribute('role', 'menuitem');
+          row.setAttribute('tabindex', '-1');
+          if (row.getAttribute('data-disabled') === 'true') row.setAttribute('aria-disabled', 'true');
+        });
+        pop.querySelectorAll('[data-ag-cm-subtrigger], [data-ag-cm-tritrigger], [data-ag-cm-tri-hover="planner"]').forEach((row) => {
+          row.setAttribute('aria-haspopup', 'menu');
+          row.setAttribute('aria-expanded', row.hasAttribute('data-active-sub') ? 'true' : 'false');
+        });
+      }
     }
   }
 
@@ -4181,6 +4270,7 @@
     const btn = btnEl || findModelTriggerBtn();
     const api = discoverModelSelectorApi(btn);
     if (!api) return false;
+    cachedModelTriggerRect = btn ? btn.getBoundingClientRect() : null;
     if (quotaPopoverOpen) closeQuotaPopover();
     hideMetricsTooltipOverlay();
     broadcastClosePeerPopovers('model');
@@ -4194,16 +4284,17 @@
     modelPopoverOpen = true;
     activeModelSubmenu = null;
     activeModelTrimenu = null;
-    ensureOrchestratorRolesLoaded();
+    modelCascadeShiftX = 0;
+    cachedActiveSubRowTop = null;
+    ensureOrchestratorRolesLoaded(api);
     if (btn) {
       btn.setAttribute('data-ag-model-open', 'true');
       btn.setAttribute('aria-expanded', 'true');
     }
     const { mainPop } = ensureModelPopovers();
-    renderModelPopoversRaw();
     mainPop.setAttribute('data-open', 'true');
+    renderModelPopoversRaw();
     syncMenuA11y();
-    positionModelPopovers();
     if (opts.focus) focusFirstRow(mainPop, true);
     return true;
   }
@@ -4213,6 +4304,9 @@
     modelPopoverOpen = false;
     activeModelSubmenu = null;
     activeModelTrimenu = null;
+    modelCascadeShiftX = 0;
+    cachedModelTriggerRect = null;
+    cachedActiveSubRowTop = null;
     currentCatalogSnapshot = null;
     if (activeModelTriggerBtn) {
       activeModelTriggerBtn.removeAttribute('data-ag-model-open');
@@ -4222,8 +4316,14 @@
     const mainPop = document.getElementById('ag-claude-model-popover');
     const subPop = document.getElementById('ag-claude-model-subpop');
     const triPop = document.getElementById('ag-claude-model-tripop');
-    if (mainPop) mainPop.setAttribute('data-open', 'false');
-    if (subPop) subPop.setAttribute('data-open', 'false');
+    if (mainPop) {
+      mainPop.setAttribute('data-open', 'false');
+      mainPop.removeAttribute('data-cascade-shifted');
+    }
+    if (subPop) {
+      subPop.setAttribute('data-open', 'false');
+      subPop.removeAttribute('data-cascade-shifted');
+    }
     if (triPop) triPop.setAttribute('data-open', 'false');
     syncMenuA11y();
     if (opts.returnFocus || hadFocus) {
@@ -4371,6 +4471,7 @@
         const kind = activeModelSubmenu;
         activeModelSubmenu = null;
         activeModelTrimenu = null;
+        modelCascadeShiftX = 0;
         renderModelPopovers();
         const t = mainPop && mainPop.querySelector(`[data-ag-cm-subtrigger="${kind}"]`);
         if (t) t.focus();
@@ -4407,6 +4508,8 @@
       const triKind = active.getAttribute('data-ag-cm-tri-hover');
       if (triKind === 'executor') {
         stop();
+        const rr = active.getBoundingClientRect();
+        cachedActiveSubRowTop = rr && rr.height > 0 ? rr.top : null;
         activeModelTrimenu = { kind: 'executor' };
         renderModelPopovers();
         focusFirstRow(triPop, true);
@@ -4416,6 +4519,8 @@
         const familyName = active.getAttribute('data-ag-cm-tri-family');
         if (familyName) {
           stop();
+          const rr = active.getBoundingClientRect();
+          cachedActiveSubRowTop = rr && rr.height > 0 ? rr.top : null;
           activeModelTrimenu = { kind: 'planner', familyName };
           renderModelPopovers();
           focusFirstRow(triPop, true);
@@ -4433,6 +4538,7 @@
       const kind = activeModelSubmenu;
       activeModelSubmenu = null;
       activeModelTrimenu = null;
+      modelCascadeShiftX = 0;
       renderModelPopovers();
       const t = mainPop && mainPop.querySelector(`[data-ag-cm-subtrigger="${kind}"]`);
       if (t) t.focus();
@@ -4995,6 +5101,8 @@
     '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 4.4A1.2 1.2 0 0 1 3.4 3.2h3.1l1.2 1.3h4.9a1.2 1.2 0 0 1 1.2 1.2v6.1a1.2 1.2 0 0 1-1.2 1.2H3.4a1.2 1.2 0 0 1-1.2-1.2V4.4z"/></svg>';
   const RECENT_RENAME_SVG =
     '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.3 2.7l2 2-7.8 7.8-2.6.6.6-2.6 7.8-7.8z"/></svg>';
+  const RECENT_COPY_SVG =
+    '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.3"/><path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/></svg>';
   const RECENT_ARCHIVE_SVG =
     '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="2.8" rx="0.8"/><path d="M3.2 5.8v6.4a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1V5.8"/><path d="M6.4 8.8h3.2"/></svg>';
   const RECENT_TRASH_SVG =
@@ -5990,6 +6098,32 @@
     }
   }
 
+  async function copyConversationTextToClipboard(text) {
+    const value = String(text || '');
+    if (!value) return false;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(value);
+        return true;
+      }
+    } catch {}
+    if (!document.body) return false;
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
+    document.body.appendChild(ta);
+    try {
+      ta.focus();
+      ta.select();
+      return typeof document.execCommand === 'function' ? Boolean(document.execCommand('copy')) : false;
+    } catch {
+      return false;
+    } finally {
+      ta.remove();
+    }
+  }
+
   function closeRecentRowMenu() {
     recentMenuState = null;
     const menu = document.getElementById('ag-recent-row-menu');
@@ -6074,17 +6208,32 @@
           return;
         }
         if (act === 'pin') {
+          const nextPinned = !cur.pinned;
+          const after = cur.onAfterMutate;
           closeRecentRowMenu();
-          mutateRecentConversationAnnotation(cur.id, { pinned: true }, bindings);
+          mutateRecentConversationAnnotation(cur.id, { pinned: nextPinned }, bindings).then((ok) => {
+            if (ok && after) after();
+          });
           return;
         }
         if (act === 'rename') {
           startRecentInlineRename(cur.id);
           return;
         }
-        if (act === 'archive') {
+        if (act === 'copy-id') {
+          const idToCopy = cur.id;
           closeRecentRowMenu();
-          mutateRecentConversationAnnotation(cur.id, { archived: true }, bindings);
+          copyConversationTextToClipboard(idToCopy).then((copied) => {
+            if (copied) showProjectsFloatingNotice(L('已复制会话 ID', 'Conversation ID copied'), 1800);
+          });
+          return;
+        }
+        if (act === 'archive') {
+          const after = cur.onAfterMutate;
+          closeRecentRowMenu();
+          mutateRecentConversationAnnotation(cur.id, { archived: true }, bindings).then((ok) => {
+            if (ok && after) after();
+          });
           return;
         }
         if (act === 'delete') {
@@ -6093,8 +6242,11 @@
             renderRecentRowMenu();
             return;
           }
+          const after = cur.onAfterMutate;
           closeRecentRowMenu();
-          deleteRecentConversation(cur.id, bindings);
+          deleteRecentConversation(cur.id, bindings).then((ok) => {
+            if (ok && after) after();
+          });
         }
       });
       document.body.appendChild(menu);
@@ -6107,17 +6259,24 @@
         : st.projectName
           ? `<div class="ag-rm-meta">${RECENT_FOLDER_SVG}<span class="ag-rm-label">${escapeHtml(st.projectName)}</span></div><div class="ag-rm-sep"></div>`
           : '';
+    const pinLabel = st.pinned ? L('取消置顶', 'Unpin') : L('置顶对话', 'Pin');
+    const renamePart =
+      st.allowRename !== false
+        ? `<button type="button" class="ag-rm-item" data-ag-rm-act="rename"${canMutate ? '' : ' disabled'}>${RECENT_RENAME_SVG}<span class="ag-rm-label">${escapeHtml(L('重命名', 'Rename'))}</span></button>`
+        : '';
+    const copyPart = `<button type="button" class="ag-rm-item" data-ag-rm-act="copy-id"${st.id ? '' : ' disabled'}>${RECENT_COPY_SVG}<span class="ag-rm-label">${escapeHtml(L('复制会话 ID', 'Copy Conversation ID'))}</span></button>`;
     const delLabel = st.confirmDelete ? L('确认删除？', 'Confirm delete?') : L('删除', 'Delete');
     menu.innerHTML =
       projPart +
-      `<button type="button" class="ag-rm-item" data-ag-rm-act="pin"${canMutate ? '' : ' disabled'}>${RECENT_PIN_SVG}<span class="ag-rm-label">${escapeHtml(L('置顶对话', 'Pin'))}</span></button>` +
-      `<button type="button" class="ag-rm-item" data-ag-rm-act="rename"${canMutate ? '' : ' disabled'}>${RECENT_RENAME_SVG}<span class="ag-rm-label">${escapeHtml(L('重命名', 'Rename'))}</span></button>` +
+      `<button type="button" class="ag-rm-item" data-ag-rm-act="pin"${canMutate ? '' : ' disabled'}>${RECENT_PIN_SVG}<span class="ag-rm-label">${escapeHtml(pinLabel)}</span></button>` +
+      renamePart +
+      copyPart +
       `<button type="button" class="ag-rm-item" data-ag-rm-act="archive"${canMutate ? '' : ' disabled'}>${RECENT_ARCHIVE_SVG}<span class="ag-rm-label">${escapeHtml(L('归档', 'Archive'))}</span></button>` +
       `<div class="ag-rm-sep"></div>` +
       `<button type="button" class="ag-rm-item ag-rm-danger" data-ag-rm-act="delete" data-confirm="${st.confirmDelete ? '1' : '0'}"${canMutate ? '' : ' disabled'}>${RECENT_TRASH_SVG}<span class="ag-rm-label">${escapeHtml(delLabel)}</span></button>`;
 
-    const menuW = 196;
-    const menuH = Math.max(152, menu.offsetHeight || 176);
+    const menuW = 208;
+    const menuH = Math.max(182, menu.offsetHeight || 208);
     const vw = window.innerWidth || 1200;
     const vh = window.innerHeight || 800;
     const left = Math.min(Math.max(8, st.x), Math.max(8, vw - menuW - 8));
@@ -6133,9 +6292,9 @@
     }
   }
 
-  function openRecentRowMenu(item, x, y) {
+  function openRecentRowMenu(item, x, y, opts = {}) {
     if (!item || !item.id) return;
-    if (recentMenuState && recentMenuState.id === item.id) {
+    if (recentMenuState && recentMenuState.id === item.id && !opts.fromContextMenu) {
       closeRecentRowMenu();
       return;
     }
@@ -6144,6 +6303,9 @@
       title: item.title,
       projectId: item.projectId || '',
       projectName: item.project || '',
+      pinned: Boolean(item.pinned),
+      allowRename: opts.allowRename !== false,
+      onAfterMutate: typeof opts.onAfterMutate === 'function' ? opts.onAfterMutate : null,
       x,
       y,
       confirmDelete: false
@@ -6322,7 +6484,7 @@
         sec.querySelectorAll('[data-dragging="true"]').forEach((n) => n.removeAttribute('data-dragging'));
       });
       sec.addEventListener('contextmenu', (ev) => {
-        if (sec.getAttribute('data-mode') !== 'unified') return;
+        if (ev.altKey) return;
         const row = ev.target && ev.target.closest && ev.target.closest('[data-ag-recent-id]');
         if (!row) return;
         const cid = row.getAttribute('data-ag-recent-id');
@@ -6331,7 +6493,10 @@
         if (!item) return;
         ev.preventDefault();
         ev.stopPropagation();
-        openRecentRowMenu(item, ev.clientX + 2, ev.clientY + 2);
+        openRecentRowMenu(item, ev.clientX + 2, ev.clientY + 2, {
+          fromContextMenu: true,
+          allowRename: sec.getAttribute('data-mode') === 'unified'
+        });
       });
       sec.addEventListener('keydown', (ev) => {
         const input = ev.target && ev.target.closest && ev.target.closest('[data-ag-recent-rename-input]');
@@ -10211,7 +10376,7 @@
     }));
   }
 
-  function showProjectsFloatingNotice(msg) {
+  function showProjectsFloatingNotice(msg, durationMs = 4500) {
     if (disposed || !document.body || !msg) return;
     const old = document.getElementById('ag-projects-float-toast');
     if (old) old.remove();
@@ -10225,7 +10390,7 @@
     document.body.appendChild(toast);
     later(() => {
       if (toast.isConnected) toast.remove();
-    }, 4500);
+    }, durationMs);
   }
 
   function startNewChatInProject(project, initialPrompt = '', mentionEntries = [], mediaEntries = [], rollbackDraft = null) {
@@ -10656,7 +10821,7 @@
               ? `<span class="ag-pd-chat-pin" title="${escapeHtml(L('已置顶', 'Pinned'))}">${RECENT_PIN_SVG}</span>`
               : '';
             const timeTxt = c.lastSec ? formatProjectTimeAgo(c.lastSec) : '';
-            return `<button type="button" class="ag-pd-chat-row" draggable="true" data-ag-pd-chat="${escapeHtml(c.id)}" data-ag-pd-chat-title="${escapeHtml(c.title)}">
+            return `<button type="button" class="ag-pd-chat-row" draggable="true" data-ag-pd-chat="${escapeHtml(c.id)}" data-ag-pd-chat-title="${escapeHtml(c.title)}" data-ag-pd-chat-pinned="${c.pinned ? '1' : '0'}">
               <div class="ag-pd-chat-main">
                 <span class="ag-pd-chat-title">${statusDot}${pinBadge}${escapeHtml(c.title)}</span>
               </div>
@@ -11189,6 +11354,31 @@
       btn.addEventListener('click', () => {
         if (Date.now() - pdLastDragEndTs < 260) return;
         openConversationFromProject(btn.getAttribute('data-ag-pd-chat'));
+      });
+      btn.addEventListener('contextmenu', (e) => {
+        if (e.altKey) return;
+        const cid = btn.getAttribute('data-ag-pd-chat');
+        if (!cid) return;
+        e.preventDefault();
+        e.stopPropagation();
+        openRecentRowMenu(
+          {
+            id: cid,
+            title: btn.getAttribute('data-ag-pd-chat-title') || '',
+            project: '',
+            projectId: '',
+            pinned: btn.getAttribute('data-ag-pd-chat-pinned') === '1'
+          },
+          e.clientX + 2,
+          e.clientY + 2,
+          {
+            fromContextMenu: true,
+            allowRename: false,
+            onAfterMutate: () => {
+              if (projectsViewOpen) renderProjectsSurface();
+            }
+          }
+        );
       });
       btn.addEventListener('dragstart', (e) => {
         const cid = btn.getAttribute('data-ag-pd-chat');
@@ -12422,11 +12612,13 @@
       // Only pinned section exists in virtual list (no native Projects/Conversations headers rendered)
       const last = indexed[indexed.length - 1];
       const estH = Math.max(0, Math.round(parseVirtualTranslateY(last.el) + ((last.el.getBoundingClientRect && last.el.getBoundingClientRect().height) || 33) + 12));
-      sbParent.setAttribute('data-ag-sb-unified', estH > 0 ? 'pinned' : 'empty');
-      sbParent.style.setProperty('--ag-sb-pinned-height', `${estH}px`);
+      const nextUni = estH > 0 ? 'pinned' : 'empty';
+      const nextPx = `${estH}px`;
+      if (sbParent.getAttribute('data-ag-sb-unified') !== nextUni) sbParent.setAttribute('data-ag-sb-unified', nextUni);
+      if (sbParent.style.getPropertyValue('--ag-sb-pinned-height') !== nextPx) sbParent.style.setProperty('--ag-sb-pinned-height', nextPx);
       for (const { el } of indexed) {
-        el.removeAttribute('data-ag-sb-hide-proj');
-        el.removeAttribute('data-ag-sb-shift-up');
+        if (el.hasAttribute('data-ag-sb-hide-proj')) el.removeAttribute('data-ag-sb-hide-proj');
+        if (el.hasAttribute('data-ag-sb-shift-up')) el.removeAttribute('data-ag-sb-shift-up');
       }
       return;
     }
@@ -12452,17 +12644,19 @@
         list.dataset.agPinnedH = String(pinnedH);
       }
     }
-    sbParent.setAttribute('data-ag-sb-unified', pinnedH > 0 ? 'pinned' : 'empty');
-    sbParent.style.setProperty('--ag-sb-pinned-height', `${pinnedH}px`);
-    list.style.removeProperty('--ag-sb-proj-shift');
+    const nextUni = pinnedH > 0 ? 'pinned' : 'empty';
+    const nextPx = `${pinnedH}px`;
+    if (sbParent.getAttribute('data-ag-sb-unified') !== nextUni) sbParent.setAttribute('data-ag-sb-unified', nextUni);
+    if (sbParent.style.getPropertyValue('--ag-sb-pinned-height') !== nextPx) sbParent.style.setProperty('--ag-sb-pinned-height', nextPx);
+    if (list.style.getPropertyValue('--ag-sb-proj-shift')) list.style.removeProperty('--ag-sb-proj-shift');
 
     for (const { idx, el } of indexed) {
-      el.removeAttribute('data-ag-sb-shift-up');
+      if (el.hasAttribute('data-ag-sb-shift-up')) el.removeAttribute('data-ag-sb-shift-up');
       const isPinnedRow = Boolean(el.querySelector('[data-testid="conversation-row-sidebar"][data-pinned="true"]'));
       if (idx >= cutIdx && !isPinnedRow) {
-        el.setAttribute('data-ag-sb-hide-proj', '1');
+        if (el.getAttribute('data-ag-sb-hide-proj') !== '1') el.setAttribute('data-ag-sb-hide-proj', '1');
       } else {
-        el.removeAttribute('data-ag-sb-hide-proj');
+        if (el.hasAttribute('data-ag-sb-hide-proj')) el.removeAttribute('data-ag-sb-hide-proj');
       }
     }
   }
@@ -13390,7 +13584,6 @@
       ensureProjectsSidebarObserver();
       positionProjectsOverlay();
     }
-    syncSidebarHideNativeProjects();
   }
 
   /* ==========================================================================
@@ -14578,7 +14771,7 @@
               t.parentElement.querySelectorAll(':scope > .ag-collapse-ghost').forEach((g) => g.remove());
             }
           }
-          if (!isOwnNode(t)) needSync = true;
+          if (!isOwnNode(t) && !(t.matches && t.matches(TRIGGER_SEL))) needSync = true;
         } else if (m.attributeName === 'class') {
           if (!isOwnNode(t) && t.closest && t.closest(CLASS_WATCH_SEL)) needSync = true;
         }
@@ -14751,6 +14944,9 @@
       prefStoreUnsub = null;
     }
     cachedPrefStore = null;
+    prefStoreLastMissTs = 0;
+    cachedModelTriggerRect = null;
+    cachedActiveSubRowTop = null;
     cachedExecutorRoleBaseIds = null;
     executorRolesFetchInFlight = false;
     executorRolesLastTryTs = 0;
