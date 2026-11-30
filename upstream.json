@@ -9,8 +9,8 @@
       "license": "MIT",
       "absorptionPolicy": "compat-first-selective",
       "adoptionBoundary": "仅追踪 user/extensions 加载钩子、getUsageSummary/translateText 等扩展契约变化，不打包反编译核心逻辑。",
-      "baselineTag": "v3.1.11",
-      "baselineCommit": "c742fc2",
+      "baselineTag": "v3.1.13",
+      "baselineCommit": "43815d6",
       "watchedPaths": [
         "core/daemon.mjs",
         "core/runtime.js",
@@ -36,8 +36,8 @@
       "license": "MIT",
       "absorptionPolicy": "selective-feature-ideas",
       "adoptionBoundary": "关注 Antigravity 凭据库路径变动与有趣轻量小工具/视觉创意；不照搬全盘重写与闭环强耦合逻辑。",
-      "baselineTag": "v2.18.0",
-      "baselineCommit": "54ff014",
+      "baselineTag": "v2.19.1",
+      "baselineCommit": "1252f9d",
       "watchedPaths": [
         "lib/credential-vault.mjs",
         "extensions/",
@@ -57,7 +57,7 @@
       "license": "GPL-3.0",
       "absorptionPolicy": "inspiration-only-no-code",
       "adoptionBoundary": "Clean-Room 红线：仅提取排版/动效交互思路供用户选择，严禁复制或移植任何 GPL-3.0 源码。",
-      "baselineTag": "v1.0.8",
+      "baselineTag": "v1.0.9-beta.1",
       "baselineCommit": "98eea61",
       "watchedPaths": [
         "CHANGELOG.md",
@@ -75,8 +75,8 @@
       "license": "MIT",
       "absorptionPolicy": "ecosystem-signal-only",
       "adoptionBoundary": "仅观察 Antigravity 凭据目标名/OAuth 格式突变等底层信号，不引入外部 Electron/桌面重依赖。",
-      "baselineTag": "v4.10.19",
-      "baselineCommit": "75fdf3e",
+      "baselineTag": "v4.10.20",
+      "baselineCommit": "e290af1",
       "watchedPaths": [
         "src/main/",
         "electron/",
@@ -95,7 +95,7 @@
       "absorptionPolicy": "clean-room-cua-patterns",
       "adoptionBoundary": "Clean-Room 参考 UIA 无障碍树压缩、control_overlay 边缘指示胶囊与 control_consent 显式授权机制；严禁引入外部二进制或开启遥测，外部兼容连接须强制 ANONYMIZED_TELEMETRY=false 并排除 Shell/Registry/FileSystem/Process。",
       "baselineTag": "v0.9.0",
-      "baselineCommit": "f73b2ee",
+      "baselineCommit": "10c2564",
       "watchedPaths": [
         "src/",
         "manifest.json",
@@ -115,7 +115,7 @@
       "absorptionPolicy": "clean-room-browser-protocol",
       "adoptionBoundary": "关注 --extension 浏览器扩展桥协议与无障碍快照压缩策略；不捆绑重型浏览器驱动，若复用 Apache-2.0 代码片段须同步登记 THIRD_PARTY_NOTICES.md。",
       "baselineTag": "v0.0.86",
-      "baselineCommit": "2337aff",
+      "baselineCommit": "5acc195",
       "watchedPaths": [
         "src/",
         "cli.js",

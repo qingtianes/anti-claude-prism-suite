@@ -1752,7 +1752,7 @@ test('v0.6.0 bundled Anti-Claude v3.1.9 kernel, per-pool quota recommendation ve
     assert.equal(daemonCompat.found, true);
     assert.equal(daemonCompat.compatible, true, `Bundled kernel missing hooks: ${daemonCompat.missing.join(', ')}`);
     const vendorPkg = JSON.parse(fs.readFileSync(path.join(vendorKernelDir, 'package.json'), 'utf8'));
-    assert.equal(vendorPkg.version, '3.1.11');
+    assert.equal(vendorPkg.version, '3.1.13');
 
     const sandboxStateDir = path.join(tmp, 'anti-claude');
     const sandboxUserDir = path.join(sandboxStateDir, 'user');
@@ -4305,11 +4305,20 @@ test('v0.9.0 mini-dom runtime execution, [MS-SHLLINK] binary codec, AV-hygiene g
     assert.equal(envOut.ELECTRON_RUN_AS_NODE, '1');
 
     // AV-hygiene static gates: zero WScript.Shell and zero -WindowStyle Hidden
-    for (const rel of ['installer/win/PrismSuiteInstaller.cs', 'vendor/anti-claude/core/daemon.mjs', 'vendor/anti-claude/install.mjs']) {
+    for (const rel of [
+      'installer/win/PrismSuiteInstaller.cs',
+      'vendor/anti-claude/core/daemon.mjs',
+      'vendor/anti-claude/install.mjs',
+      'plugin/server/companion-daemon.mjs'
+    ]) {
       const src = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
       assert.doesNotMatch(src, /WScript\.Shell/i, `${rel} must not contain WScript.Shell`);
     }
-    for (const rel of ['plugin/server/upstream-radar.mjs', 'plugin/server/relaunch-client.mjs']) {
+    for (const rel of [
+      'plugin/server/upstream-radar.mjs',
+      'plugin/server/relaunch-client.mjs',
+      'plugin/server/companion-daemon.mjs'
+    ]) {
       const src = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
       assert.doesNotMatch(src, /-WindowStyle\s+Hidden/i, `${rel} must not use -WindowStyle Hidden`);
     }
@@ -4576,10 +4585,10 @@ test('v0.9.3 Anti-Claude v3.1.10 compat, placeholder-masked thought translation,
   const pluginUp = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(rootUp, pluginUp, 'Root upstream.json and plugin/upstream.json must stay byte-for-byte identical');
   const parsedUp = JSON.parse(rootUp);
-  assert.equal(parsedUp.upstreams.antiClaude.baselineTag, 'v3.1.11');
-  assert.equal(parsedUp.upstreams.antiClaude.baselineCommit, 'c742fc2');
-  assert.equal(parsedUp.upstreams.agyPowertools.baselineTag, 'v2.18.0');
-  assert.equal(parsedUp.upstreams.agyPowertools.baselineCommit, '54ff014');
+  assert.equal(parsedUp.upstreams.antiClaude.baselineTag, 'v3.1.13');
+  assert.equal(parsedUp.upstreams.antiClaude.baselineCommit, '43815d6');
+  assert.equal(parsedUp.upstreams.agyPowertools.baselineTag, 'v2.19.1');
+  assert.equal(parsedUp.upstreams.agyPowertools.baselineCommit, '1252f9d');
 
   const daemonSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'core', 'daemon.mjs'), 'utf8');
   const customSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
@@ -5393,8 +5402,8 @@ test('33. Clean-Room Long-Paste Auto-Convert to .txt & Autopilot Overlay Idle Hi
   const plugUp = fs.readFileSync(path.join(repoRoot, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(rootUp, plugUp, 'upstream.json and plugin/upstream.json must stay byte-identical');
   const parsedUp = JSON.parse(rootUp);
-  assert.equal(parsedUp.upstreams.agyPowertools.baselineTag, 'v2.18.0');
-  assert.equal(parsedUp.upstreams.agyPowertools.baselineCommit, '54ff014');
+  assert.equal(parsedUp.upstreams.agyPowertools.baselineTag, 'v2.19.1');
+  assert.equal(parsedUp.upstreams.agyPowertools.baselineCommit, '1252f9d');
 
   // 2. Verify account-manager UI prefs sanitizer preserves longPasteToTxt & clamps longPasteThreshold
   const { sanitizePrismUiPrefs } = await import(
@@ -5891,8 +5900,280 @@ test('35. Anti-Claude v3.1.11 bundle, UIA failed-capture notice surfacing, TaskB
   const up2 = fs.readFileSync(path.join(repoRoot, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(up1, up2);
   const upObj = JSON.parse(up1).upstreams;
-  assert.equal(upObj.antiClaude.baselineCommit, 'c742fc2');
-  assert.equal(upObj.windowsMcp.baselineCommit, 'f73b2ee');
-  assert.equal(upObj.agySwitch.baselineCommit, '75fdf3e');
+  assert.equal(upObj.antiClaude.baselineCommit, '43815d6');
+  assert.equal(upObj.windowsMcp.baselineCommit, '10c2564');
+  assert.equal(upObj.agySwitch.baselineCommit, 'e290af1');
   assert.equal(upObj.obsidianPrism.baselineCommit, '98eea61');
+});
+
+test('36. Companion core daemon auto-start, Windows HKCU\\Run explicit wscript auto-start & fallback, and Anti-Claude v3.1.13 perf bundle', async () => {
+  const repoRoot = REPO;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-companion-36-'));
+  try {
+    // 1. Companion auto-starter: opt-out guards, pre-reboot stale PID detection, PID reuse healing, single-winner lock & WSL wake
+    const {
+      ensureCompanionCoreDaemon,
+      buildCleanDaemonEnv,
+      resolveDaemonNodeRuntime
+    } = await import(pathToFileURL(path.join(repoRoot, 'plugin', 'server', 'companion-daemon.mjs')).href);
+
+    const companionSrc = fs.readFileSync(path.join(repoRoot, 'plugin', 'server', 'companion-daemon.mjs'), 'utf8');
+    assert.doesNotMatch(companionSrc, /console\.log|process\.stdout\.write/, 'MCP companion module must never pollute stdio stdout');
+
+    const cleanedEnv = buildCleanDaemonEnv(
+      {
+        PATH: '/usr/bin',
+        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:9999',
+        ANTIGRAVITY_CSRF_TOKEN: 'secret-csrf',
+        ANTIGRAVITY_SIDECAR_FOO: '1',
+        PRISM_FILES_BRAIN_DIR: '/tmp/brain',
+        ELECTRON_RUN_AS_NODE: '1'
+      },
+      { useElectronAsNode: false }
+    );
+    assert.equal(cleanedEnv.ANTIGRAVITY_LS_ADDRESS, undefined);
+    assert.equal(cleanedEnv.ANTIGRAVITY_CSRF_TOKEN, undefined);
+    assert.equal(cleanedEnv.ANTIGRAVITY_SIDECAR_FOO, undefined);
+    assert.equal(cleanedEnv.PRISM_FILES_BRAIN_DIR, undefined);
+    assert.equal(cleanedEnv.ELECTRON_RUN_AS_NODE, undefined);
+
+    const electronFallbackRt = resolveDaemonNodeRuntime({
+      platform: 'win32',
+      execPath: 'C:\\Program Files\\nodejs\\node.exe',
+      nodeVersion: '18.19.0',
+      isElectron: false,
+      env: { ProgramFiles: 'C:\\Program Files', LOCALAPPDATA: 'C:\\Users\\Dev\\AppData\\Local' },
+      existsSyncFn: (p) => p === 'C:\\Program Files\\nodejs\\node.exe' || p === 'C:\\Users\\Dev\\AppData\\Local\\Programs\\Antigravity\\Antigravity.exe'
+    });
+    assert.deepEqual(electronFallbackRt, {
+      bin: 'C:\\Users\\Dev\\AppData\\Local\\Programs\\Antigravity\\Antigravity.exe',
+      useElectronAsNode: true
+    });
+
+    const stateDir = path.join(tmp, '.gemini', 'antigravity', 'anti-claude');
+    const runtimeCoreDir = path.join(stateDir, 'runtime', 'core');
+    const userDir = path.join(stateDir, 'user');
+    fs.mkdirSync(runtimeCoreDir, { recursive: true });
+    fs.mkdirSync(userDir, { recursive: true });
+
+    // Missing daemon.mjs -> skipped
+    const rMissing = await ensureCompanionCoreDaemon({ platform: 'win32', isWsl: false, homeDir: tmp, env: {} });
+    assert.equal(rMissing.skipped, 'kernel_not_installed');
+
+    fs.writeFileSync(path.join(runtimeCoreDir, 'daemon.mjs'), '// stub\n', 'utf8');
+    // Unmanaged runtime (no .prism-managed or install-state.json) -> skipped
+    const rUnmanaged = await ensureCompanionCoreDaemon({ platform: 'win32', isWsl: false, homeDir: tmp, env: {} });
+    assert.equal(rUnmanaged.skipped, 'unmanaged_runtime');
+
+    fs.writeFileSync(path.join(stateDir, 'runtime', '.prism-managed'), '{"schema":1}\n', 'utf8');
+
+    // Respect user/config.json enabled:false
+    fs.writeFileSync(path.join(userDir, 'config.json'), '{"enabled":false}\n', 'utf8');
+    const rDisabledCfg = await ensureCompanionCoreDaemon({ platform: 'win32', isWsl: false, homeDir: tmp, env: {} });
+    assert.equal(rDisabledCfg.skipped, 'disabled_in_user_config');
+    fs.writeFileSync(path.join(userDir, 'config.json'), '{"enabled":true}\n', 'utf8');
+
+    // Respect install-state.json options.desktop:false
+    fs.writeFileSync(path.join(stateDir, 'install-state.json'), '{"options":{"desktop":false}}\n', 'utf8');
+    const rCliOnly = await ensureCompanionCoreDaemon({ platform: 'win32', isWsl: false, homeDir: tmp, env: {} });
+    assert.equal(rCliOnly.skipped, 'cli_only_mode');
+    fs.writeFileSync(path.join(stateDir, 'install-state.json'), '{"options":{"desktop":true}}\n', 'utf8');
+
+    // Pre-reboot stale daemon.pid (mtime older than bootTimeMs - 15s) spawns immediately without calling probeCmdLineAsync
+    const pidPath = path.join(stateDir, 'daemon.pid');
+    fs.writeFileSync(pidPath, '4120\n', 'utf8');
+    const preBootSec = Math.floor((Date.now() - 120000) / 1000);
+    fs.utimesSync(pidPath, preBootSec, preBootSec);
+    let probeCalls = 0;
+    const spawns = [];
+    const rPreBoot = await ensureCompanionCoreDaemon({
+      platform: 'win32',
+      isWsl: false,
+      homeDir: tmp,
+      env: {},
+      execPath: process.execPath,
+      nodeVersion: '22.14.0',
+      nowFn: () => Date.now(),
+      uptimeFn: () => 30, // booted 30s ago, while pidFile is 120s old!
+      probeCmdLineAsync: async () => {
+        probeCalls += 1;
+        return { reachable: true, cmdLine: 'daemon.mjs' };
+      },
+      spawnDaemonFn: (opts) => {
+        spawns.push(opts);
+        return 19764;
+      }
+    });
+    assert.equal(probeCalls, 0, 'Pre-reboot stale PID must bypass slow command-line probe');
+    assert.equal(rPreBoot.action, 'spawned');
+    assert.equal(rPreBoot.reason, 'stale_before_boot');
+    assert.equal(rPreBoot.pid, 19764);
+    assert.equal(spawns.length, 1);
+
+    // Concurrent second window within 12s wake lock TTL skips duplicate spawn
+    const rSecondWin = await ensureCompanionCoreDaemon({
+      platform: 'win32',
+      isWsl: false,
+      homeDir: tmp,
+      env: {},
+      execPath: process.execPath,
+      nodeVersion: '22.14.0',
+      uptimeFn: () => 30,
+      spawnDaemonFn: () => {
+        spawns.push({});
+        return 99999;
+      }
+    });
+    assert.equal(rSecondWin.action, 'wake_in_progress');
+    assert.equal(spawns.length, 1, 'Second concurrent window must not double-spawn daemon');
+
+    // Active verified daemon in current boot -> already_running (0 spawns)
+    fs.rmSync(path.join(stateDir, '.companion-wake.lock'), { force: true });
+    fs.writeFileSync(pidPath, '19764\n', 'utf8');
+    const rRunning = await ensureCompanionCoreDaemon({
+      platform: 'win32',
+      isWsl: false,
+      homeDir: tmp,
+      env: {},
+      uptimeFn: () => 3600,
+      killProbe: () => true,
+      probeCmdLineAsync: async () => ({
+        reachable: true,
+        cmdLine: '"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\Dev\\.gemini\\antigravity\\anti-claude\\runtime\\core\\daemon.mjs" --user-dir "..."'
+      }),
+      spawnDaemonFn: () => {
+        throw new Error('Must not spawn when daemon is already running');
+      }
+    });
+    assert.equal(rRunning.action, 'already_running');
+    assert.equal(rRunning.pid, 19764);
+
+    // Current-boot PID reused by non-daemon process -> heals & spawns new daemon
+    const rReused = await ensureCompanionCoreDaemon({
+      platform: 'win32',
+      isWsl: false,
+      homeDir: tmp,
+      env: {},
+      execPath: process.execPath,
+      nodeVersion: '22.14.0',
+      uptimeFn: () => 3600,
+      killProbe: () => true,
+      probeCmdLineAsync: async () => ({
+        reachable: true,
+        cmdLine: 'C:\\Windows\\System32\\svchost.exe -k netsvcs'
+      }),
+      spawnDaemonFn: () => 20888
+    });
+    assert.equal(rReused.action, 'spawned');
+    assert.equal(rReused.reason, 'pid_reused_or_exited');
+    assert.equal(rReused.pid, 20888);
+
+    // WSL2 -> Windows host companion wake invokes PowerShell with -EncodedCommand
+    let wslExecArgs = null;
+    const rWsl = await ensureCompanionCoreDaemon({
+      platform: 'linux',
+      isWsl: true,
+      homeDir: tmp,
+      env: {},
+      fsMod: {
+        ...fs,
+        existsSync: (p) => p === '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe' || fs.existsSync(p)
+      },
+      execFileFn: (bin, args, _opts, cb) => {
+        wslExecArgs = { bin, args };
+        cb(null, '{"ok":true,"action":"spawned","method":"explorer"}\r\n', '');
+      }
+    });
+    assert.equal(rWsl.ok, true);
+    assert.equal(rWsl.action, 'spawned');
+    assert.match(wslExecArgs.bin, /powershell\.exe$/i);
+    assert.ok(wslExecArgs.args.includes('-EncodedCommand'));
+
+    // 2. Windows HKCU\Run explicit wscript //B //Nologo //E:vbscript registration, GPO fallback & symmetric uninstall
+    const {
+      WIN_RUN_REG_KEY,
+      WIN_RUN_VALUE_NAME,
+      buildWinRunRegCommand,
+      registerWinDaemonAutoStart,
+      unregisterWinDaemonAutoStart
+    } = await import(pathToFileURL(path.join(repoRoot, 'vendor', 'anti-claude', 'install.mjs')).href);
+
+    const legacyVbs = path.join(tmp, 'Startup', 'Anti-Claude-Daemon.vbs');
+    fs.mkdirSync(path.dirname(legacyVbs), { recursive: true });
+    fs.writeFileSync(legacyVbs, 'legacy\r\n', 'utf8');
+
+    const regCalls = [];
+    const regOk = registerWinDaemonAutoStart('Set sh = CreateObject("Shell.Application")\r\n', {
+      stateDir,
+      legacyStartupVbsPath: legacyVbs,
+      env: { SystemRoot: 'C:\\Windows' },
+      writeFileFn: (p, c) => {
+        fs.mkdirSync(path.dirname(p), { recursive: true });
+        fs.writeFileSync(p, c, 'utf8');
+      },
+      execFileSyncFn: (bin, args) => {
+        regCalls.push({ bin, args });
+      }
+    });
+    assert.equal(regOk.ok, true);
+    assert.equal(regOk.mode, 'hkcu_run');
+    assert.equal(fs.existsSync(path.join(stateDir, 'Anti-Claude-Daemon.vbs')), true);
+    assert.equal(fs.existsSync(legacyVbs), false, 'Legacy Startup-folder VBS must be cleaned up to prevent double-launch at login');
+    assert.equal(
+      regOk.runCommand,
+      buildWinRunRegCommand(path.join(stateDir, 'Anti-Claude-Daemon.vbs'), { env: { SystemRoot: 'C:\\Windows' } })
+    );
+    assert.match(regOk.runCommand, /wscript\.exe" \/\/B \/\/Nologo \/\/E:vbscript "/i);
+    assert.deepEqual(regCalls[0].args.slice(0, 6), ['add', WIN_RUN_REG_KEY, '/v', WIN_RUN_VALUE_NAME, '/t', 'REG_SZ']);
+
+    // Fallback to Startup folder when reg.exe is blocked by group policy
+    const regFallback = registerWinDaemonAutoStart('Set sh = CreateObject("Shell.Application")\r\n', {
+      stateDir: path.join(tmp, 'gpo-state'),
+      legacyStartupVbsPath: legacyVbs,
+      env: { SystemRoot: 'C:\\Windows' },
+      writeFileFn: (p, c) => {
+        fs.mkdirSync(path.dirname(p), { recursive: true });
+        fs.writeFileSync(p, c, 'utf8');
+      },
+      execFileSyncFn: () => {
+        throw new Error('ERROR: Registry editing has been disabled by your administrator.');
+      }
+    });
+    assert.equal(regFallback.ok, true);
+    assert.equal(regFallback.mode, 'startup_folder_fallback');
+    assert.equal(fs.existsSync(legacyVbs), true);
+    assert.match(regFallback.warning, /disabled by your administrator/);
+
+    // Symmetric uninstall removes HKCU\Run value + state VBS + legacy Startup VBS
+    const delCalls = [];
+    const removedAny = unregisterWinDaemonAutoStart({
+      stateDir,
+      legacyStartupVbsPath: legacyVbs,
+      env: { SystemRoot: 'C:\\Windows' },
+      execFileSyncFn: (_bin, args) => {
+        delCalls.push(args);
+      }
+    });
+    assert.equal(removedAny, true);
+    assert.equal(fs.existsSync(path.join(stateDir, 'Anti-Claude-Daemon.vbs')), false);
+    assert.equal(fs.existsSync(legacyVbs), false);
+    assert.ok(delCalls.some((a) => a[0] === 'delete' && a.includes(WIN_RUN_VALUE_NAME)));
+
+    // 3. Anti-Claude v3.1.13 performance bundle & PrismSuiteInstaller.cs Run-key symmetry
+    const customCss = fs.readFileSync(path.join(repoRoot, 'vendor', 'anti-claude', 'user', 'custom.css'), 'utf8');
+    const customJs = fs.readFileSync(path.join(repoRoot, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
+    const runtimeJs = fs.readFileSync(path.join(repoRoot, 'vendor', 'anti-claude', 'core', 'runtime.js'), 'utf8');
+    const installerCs = fs.readFileSync(path.join(repoRoot, 'installer', 'win', 'PrismSuiteInstaller.cs'), 'utf8');
+
+    assert.doesNotMatch(customCss, /div:has\(>\s*\[data-testid="settings-sidebar"\]\)/);
+    assert.doesNotMatch(customCss, /:is\(code,\s*pre,\s*pre \*,/);
+    assert.match(customJs, /ag-claude-projects-drawer/, 'Must include v3.1.13 sidebar quick-expand Projects drawer');
+    assert.match(customJs, /isFastSkippedI18nTarget/, 'Must include v3.1.13 fast chat i18n skip');
+    assert.match(customJs, /inConvList/, 'Must preserve Prism virtualized sidebar scroll skip alongside v3.1.13');
+    assert.match(runtimeJs, /if \(!forceLayout && !isNewPill && isMountedHere && window\.__ag_last_metrics_layout_sig\)/);
+    assert.match(installerCs, /EnsureWindowsDaemonRunAutoStart/);
+    assert.match(installerCs, /RemoveWindowsDaemonAutoStart/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

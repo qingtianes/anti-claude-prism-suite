@@ -1372,9 +1372,120 @@ function runLiveTeardownOnce() {
 /* Standalone Core Daemon & Auto-Update Service Management                    */
 /* -------------------------------------------------------------------------- */
 
+export const WIN_RUN_REG_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+export const WIN_RUN_VALUE_NAME = 'Anti-Claude-Daemon';
+
+function getWinStateVbsPath(stateDir = STATE_DIR) {
+  return path.join(stateDir, 'Anti-Claude-Daemon.vbs');
+}
+
 function getWinStartupVbsPath() {
   const appData = process.env.APPDATA || path.join(HOME, 'AppData', 'Roaming');
   return path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Anti-Claude-Daemon.vbs');
+}
+
+export function getWinSystemWscriptPath(env = process.env) {
+  const sysRoot = String(env?.SystemRoot || env?.WINDIR || 'C:\\Windows').trim() || 'C:\\Windows';
+  return path.win32.join(sysRoot, 'System32', 'wscript.exe');
+}
+
+export function buildWinRunRegCommand(vbsPath, { env = process.env } = {}) {
+  const wscriptExe = getWinSystemWscriptPath(env);
+  return `"${wscriptExe}" //B //Nologo //E:vbscript "${vbsPath}"`;
+}
+
+export function registerWinDaemonAutoStart(
+  vbsContent,
+  {
+    stateDir = STATE_DIR,
+    legacyStartupVbsPath = getWinStartupVbsPath(),
+    env = process.env,
+    writeFileFn = writeFileAtomic,
+    rmFileFn = (p) => fs.rmSync(p, { force: true }),
+    execFileSyncFn = execFileSync
+  } = {}
+) {
+  const stateVbsPath = path.join(stateDir, 'Anti-Claude-Daemon.vbs');
+  const sysRoot = String(env?.SystemRoot || env?.WINDIR || 'C:\\Windows').trim() || 'C:\\Windows';
+  const regExe = path.win32.join(sysRoot, 'System32', 'reg.exe');
+  const runCommand = buildWinRunRegCommand(stateVbsPath, { env });
+
+  let regErrMsg = '';
+  try {
+    writeFileFn(stateVbsPath, vbsContent);
+    execFileSyncFn(
+      regExe,
+      ['add', WIN_RUN_REG_KEY, '/v', WIN_RUN_VALUE_NAME, '/t', 'REG_SZ', '/d', runCommand, '/f'],
+      { stdio: 'pipe', timeout: 5000, windowsHide: true }
+    );
+    // Remove legacy Startup-folder copy so Windows Explorer never double-launches two daemons at login
+    try {
+      rmFileFn(legacyStartupVbsPath);
+    } catch {}
+    return {
+      ok: true,
+      mode: 'hkcu_run',
+      startupVbs: stateVbsPath,
+      runKey: `${WIN_RUN_REG_KEY}\\${WIN_RUN_VALUE_NAME}`,
+      runCommand
+    };
+  } catch (err) {
+    regErrMsg = String(err?.stderr || err?.message || err).trim().split(/\r?\n/)[0];
+  }
+
+  try {
+    writeFileFn(legacyStartupVbsPath, vbsContent);
+    return {
+      ok: true,
+      mode: 'startup_folder_fallback',
+      startupVbs: legacyStartupVbsPath,
+      warning: regErrMsg || 'reg_add_failed'
+    };
+  } catch (vbsErr) {
+    const vbsMsg = String(vbsErr?.message || vbsErr).trim().split(/\r?\n/)[0];
+    return {
+      ok: false,
+      mode: 'none',
+      startupVbs: stateVbsPath,
+      warning: `${regErrMsg || 'reg_add_failed'}; startup_folder: ${vbsMsg}`
+    };
+  }
+}
+
+export function unregisterWinDaemonAutoStart({
+  stateDir = STATE_DIR,
+  legacyStartupVbsPath = getWinStartupVbsPath(),
+  env = process.env,
+  existsSyncFn = fs.existsSync,
+  rmFileFn = (p) => fs.rmSync(p, { force: true }),
+  execFileSyncFn = execFileSync
+} = {}) {
+  let removed = false;
+  const sysRoot = String(env?.SystemRoot || env?.WINDIR || 'C:\\Windows').trim() || 'C:\\Windows';
+  const regExe = path.win32.join(sysRoot, 'System32', 'reg.exe');
+  try {
+    execFileSyncFn(regExe, ['query', WIN_RUN_REG_KEY, '/v', WIN_RUN_VALUE_NAME], {
+      stdio: 'ignore',
+      timeout: 3000,
+      windowsHide: true
+    });
+    execFileSyncFn(regExe, ['delete', WIN_RUN_REG_KEY, '/v', WIN_RUN_VALUE_NAME, '/f'], {
+      stdio: 'ignore',
+      timeout: 4000,
+      windowsHide: true
+    });
+    removed = true;
+  } catch {}
+
+  for (const p of [path.join(stateDir, 'Anti-Claude-Daemon.vbs'), legacyStartupVbsPath]) {
+    if (p && existsSyncFn(p)) {
+      try {
+        rmFileFn(p);
+        removed = true;
+      } catch {}
+    }
+  }
+  return removed;
 }
 
 function getLinuxSystemdUnitPath() {
@@ -1551,13 +1662,17 @@ function ensureCoreDaemon() {
   }
 
   if (process.platform === 'win32') {
-    const vbsPath = getWinStartupVbsPath();
     const vbs = buildWinStartupVbs(nodePath, CORE_DAEMON_SCRIPT, USER_DIR, { useElectronAsNode });
-    try {
-      writeFileAtomic(vbsPath, vbs);
-    } catch {}
+    const regRes = registerWinDaemonAutoStart(vbs);
     const pid = spawnDetachedDaemon(nodePath);
-    return { ok: true, startupVbs: vbsPath, pid };
+    return {
+      ok: true,
+      startupMode: regRes.mode,
+      startupVbs: regRes.startupVbs,
+      ...(regRes.runKey ? { runKey: regRes.runKey } : {}),
+      ...(regRes.warning ? { startupWarning: regRes.warning } : {}),
+      pid
+    };
   }
 
   const unitPath = getLinuxSystemdUnitPath();
@@ -1627,10 +1742,15 @@ function disableCoreDaemon() {
     fs.rmSync(DAEMON_PLIST, { force: true });
     stopped = true;
   } else if (process.platform === 'win32') {
-    const vbsPath = getWinStartupVbsPath();
-    if (fs.existsSync(vbsPath)) {
-      fs.rmSync(vbsPath, { force: true });
-      stopped = true;
+    if (!NO_LAUNCHD) {
+      if (unregisterWinDaemonAutoStart()) stopped = true;
+    } else {
+      for (const p of [getWinStateVbsPath(), getWinStartupVbsPath()]) {
+        if (fs.existsSync(p)) {
+          fs.rmSync(p, { force: true });
+          stopped = true;
+        }
+      }
     }
   } else {
     const unitPath = getLinuxSystemdUnitPath();
@@ -1686,8 +1806,28 @@ function inspectCoreDaemon() {
     };
   }
   if (process.platform === 'win32') {
-    const vbsPath = getWinStartupVbsPath();
-    return { installed: fs.existsSync(vbsPath), running: pidAlive, pid, startupVbs: vbsPath };
+    const stateVbsPath = getWinStateVbsPath();
+    const legacyVbsPath = getWinStartupVbsPath();
+    let runKeyPresent = false;
+    try {
+      const sysRoot = String(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows').trim() || 'C:\\Windows';
+      const regExe = path.win32.join(sysRoot, 'System32', 'reg.exe');
+      execFileSync(regExe, ['query', WIN_RUN_REG_KEY, '/v', WIN_RUN_VALUE_NAME], {
+        stdio: 'ignore',
+        timeout: 3000,
+        windowsHide: true
+      });
+      runKeyPresent = true;
+    } catch {}
+    const hasStateVbs = fs.existsSync(stateVbsPath);
+    const hasLegacyVbs = fs.existsSync(legacyVbsPath);
+    return {
+      installed: Boolean((runKeyPresent && hasStateVbs) || hasLegacyVbs),
+      running: pidAlive,
+      pid,
+      runKeyPresent,
+      startupVbs: hasStateVbs ? stateVbsPath : legacyVbsPath
+    };
   }
   const unitPath = getLinuxSystemdUnitPath();
   return { installed: fs.existsSync(unitPath), running: pidAlive, pid, systemdUnit: unitPath };
@@ -2342,6 +2482,8 @@ async function cmdUninstall() {
   for (const p of [
     STATE_FILE,
     PID_FILE,
+    getWinStateVbsPath(),
+    path.join(STATE_DIR, '.companion-wake.lock'),
     PROJECTS_REGISTRY_FILE,
     UI_PREFS_FILE,
     BACKUP_DIR,

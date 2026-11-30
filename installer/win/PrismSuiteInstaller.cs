@@ -1236,6 +1236,171 @@ namespace AntiClaudePrismSuiteInstaller
             return updated;
         }
 
+        private const string WinDaemonRunSubKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string WinDaemonRunValueName = "Anti-Claude-Daemon";
+
+        private static string EncodeVbsExpr(string raw)
+        {
+            string s = raw ?? string.Empty;
+            List<string> parts = new List<string>();
+            StringBuilder buf = new StringBuilder();
+            for (int i = 0; i < s.Length; i++)
+            {
+                char ch = s[i];
+                if (ch == '"')
+                {
+                    buf.Append("\"\"");
+                }
+                else if (ch >= 32 && ch <= 126)
+                {
+                    buf.Append(ch);
+                }
+                else
+                {
+                    if (buf.Length > 0)
+                    {
+                        parts.Add("\"" + buf.ToString() + "\"");
+                        buf.Length = 0;
+                    }
+                    parts.Add("ChrW(" + ((int)ch).ToString() + ")");
+                }
+            }
+            if (buf.Length > 0)
+            {
+                parts.Add("\"" + buf.ToString() + "\"");
+            }
+            return parts.Count > 0 ? string.Join(" & ", parts.ToArray()) : "\"\"";
+        }
+
+        private static string BuildWinStartupVbsContent(string nodeExe, string daemonScript, string userDir, bool useElectronAsNode)
+        {
+            string workDir = Path.GetDirectoryName(daemonScript) ?? string.Empty;
+            if (useElectronAsNode)
+            {
+                string cmdArgs = string.Format("/d /s /c \"set \"ELECTRON_RUN_AS_NODE=1\" && \"{0}\" \"{1}\" --user-dir \"{2}\"\"", nodeExe, daemonScript, userDir);
+                return "Set sh = CreateObject(\"Shell.Application\")\r\nsh.ShellExecute \"cmd.exe\", "
+                    + EncodeVbsExpr(cmdArgs) + ", " + EncodeVbsExpr(workDir) + ", \"open\", 0\r\n";
+            }
+            string directArgs = string.Format("\"{0}\" --user-dir \"{1}\"", daemonScript, userDir);
+            return "Set sh = CreateObject(\"Shell.Application\")\r\nsh.ShellExecute "
+                + EncodeVbsExpr(nodeExe) + ", " + EncodeVbsExpr(directArgs) + ", " + EncodeVbsExpr(workDir) + ", \"open\", 0\r\n";
+        }
+
+        private static string GetLegacyStartupVbsPath()
+        {
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            if (string.IsNullOrEmpty(appData)) return string.Empty;
+            return Path.Combine(Path.Combine(Path.Combine(Path.Combine(appData, "Microsoft"), "Windows"), "Start Menu"), @"Programs\Startup\Anti-Claude-Daemon.vbs");
+        }
+
+        private static void EnsureWindowsDaemonRunAutoStart(string stateDir, string runtimeDir, string userDir, NodeRuntimeResolution rt, bool forceWriteVbs)
+        {
+            if (string.IsNullOrEmpty(stateDir) || string.IsNullOrEmpty(runtimeDir) || rt == null || string.IsNullOrEmpty(rt.ExePath))
+            {
+                return;
+            }
+            string daemonScript = Path.Combine(Path.Combine(runtimeDir, "core"), "daemon.mjs");
+            if (!File.Exists(daemonScript)) return;
+
+            string stateVbs = Path.Combine(stateDir, "Anti-Claude-Daemon.vbs");
+            string legacyVbs = GetLegacyStartupVbsPath();
+            string vbsContent = BuildWinStartupVbsContent(rt.ExePath, daemonScript, userDir, rt.UseElectronAsNode);
+            try
+            {
+                if (!IsExistingReparsePoint(stateVbs))
+                {
+                    if (forceWriteVbs || !File.Exists(stateVbs))
+                    {
+                        File.WriteAllText(stateVbs, vbsContent, new UTF8Encoding(false));
+                    }
+                    string sysDir = Environment.SystemDirectory;
+                    if (string.IsNullOrEmpty(sysDir)) sysDir = @"C:\Windows\System32";
+                    string wscriptExe = Path.Combine(sysDir, "wscript.exe");
+                    string runCmd = string.Format("\"{0}\" //B //Nologo //E:vbscript \"{1}\"", wscriptExe, stateVbs);
+                    using (Microsoft.Win32.RegistryKey rk = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(WinDaemonRunSubKey))
+                    {
+                        if (rk != null)
+                        {
+                            rk.SetValue(WinDaemonRunValueName, runCmd, Microsoft.Win32.RegistryValueKind.String);
+                            if (!string.IsNullOrEmpty(legacyVbs) && File.Exists(legacyVbs) && !IsExistingReparsePoint(legacyVbs))
+                            {
+                                try { File.Delete(legacyVbs); } catch { }
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            // Fallback to Startup folder if HKCU\Run write is blocked by policy
+            try
+            {
+                if (!string.IsNullOrEmpty(legacyVbs) && !File.Exists(legacyVbs) && !IsExistingReparsePoint(legacyVbs))
+                {
+                    string parent = Path.GetDirectoryName(legacyVbs);
+                    if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                    File.WriteAllText(legacyVbs, vbsContent, new UTF8Encoding(false));
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private static void RemoveWindowsDaemonAutoStart(string stateDir)
+        {
+            try
+            {
+                using (Microsoft.Win32.RegistryKey rk = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(WinDaemonRunSubKey, true))
+                {
+                    if (rk != null)
+                    {
+                        rk.DeleteValue(WinDaemonRunValueName, false);
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            if (!string.IsNullOrEmpty(stateDir))
+            {
+                string[] stateArtifacts = new string[]
+                {
+                    Path.Combine(stateDir, "Anti-Claude-Daemon.vbs"),
+                    Path.Combine(stateDir, ".companion-wake.lock")
+                };
+                for (int i = 0; i < stateArtifacts.Length; i++)
+                {
+                    try
+                    {
+                        if (File.Exists(stateArtifacts[i]) && !IsExistingReparsePoint(stateArtifacts[i]))
+                        {
+                            File.Delete(stateArtifacts[i]);
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+
+            try
+            {
+                string legacyVbs = GetLegacyStartupVbsPath();
+                if (!string.IsNullOrEmpty(legacyVbs) && File.Exists(legacyVbs) && !IsExistingReparsePoint(legacyVbs))
+                {
+                    File.Delete(legacyVbs);
+                }
+            }
+            catch
+            {
+            }
+        }
+
         private static void RemovePrismNativeMessagingRegistryKeys(Action<string> log)
         {
             string[] subKeys = new string[]
@@ -1483,7 +1648,7 @@ namespace AntiClaudePrismSuiteInstaller
                 }
             }
 
-            log(string.Format("[完成] 内置 Anti-Claude v3.1.11 运行时内核已部署至 {0}（共 {1} 个文件）", runtimeDir, count));
+            log(string.Format("[完成] 内置 Anti-Claude v3.1.13 运行时内核已部署至 {0}（共 {1} 个文件）", runtimeDir, count));
 
             if (activateHostDaemon)
             {
@@ -1515,6 +1680,7 @@ namespace AntiClaudePrismSuiteInstaller
                             : string.Format("\"{0}\" install --no-auto-update --no-agents-rule", installScript);
 
                         bool finishedInTime = RunProcessNoHandleInherit(rt.ExePath, installArgs, runtimeDir, 25000, rt.UseElectronAsNode);
+                        EnsureWindowsDaemonRunAutoStart(fullStateDir, runtimeDir, fullUserDir, rt, !finishedInTime);
                         if (!finishedInTime)
                         {
                             log("  [提示] Anti-Claude 内核守护进程激活超时，将在下次登录时通过启动项自动拉起。");
@@ -1525,7 +1691,7 @@ namespace AntiClaudePrismSuiteInstaller
                         }
                         else
                         {
-                            log("  [内核] 已激活 Anti-Claude v3.1.11 后台 CDP 守护进程与开机自启（无需再单独安装 Anti-Claude）");
+                            log("  [内核] 已激活 Anti-Claude v3.1.13 后台 CDP 守护进程与开机自启（无需再单独安装 Anti-Claude）");
                         }
                     }
                     catch (Exception ex)
@@ -1569,14 +1735,8 @@ namespace AntiClaudePrismSuiteInstaller
                     catch { }
                 }
 
-                // Fallback: ensure Windows Startup VBS is removed even if runtime was absent
-                try
-                {
-                    string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-                    string vbs = Path.Combine(Path.Combine(Path.Combine(Path.Combine(appData, "Microsoft"), "Windows"), "Start Menu"), @"Programs\Startup\Anti-Claude-Daemon.vbs");
-                    if (File.Exists(vbs)) File.Delete(vbs);
-                }
-                catch { }
+                // Fallback: ensure Windows HKCU\Run entry & Startup VBS are removed even if runtime was absent
+                RemoveWindowsDaemonAutoStart(stateDir);
 
                 RemovePrismNativeMessagingRegistryKeys(log);
                 RemoveDebugPortFromUserShortcuts(log);
@@ -2661,7 +2821,7 @@ namespace AntiClaudePrismSuiteInstaller
             lblTitle.Margin = SPad(0, 0, 0, 4);
 
             lblSubtitle = new Label();
-            lblSubtitle.Text = "已内嵌 Anti-Claude v3.1.11 内核 + 棱镜扩展 + Prism 七合一工作台 + 受控电脑操控桥（免装 Node.js · 零前置依赖）";
+            lblSubtitle.Text = "已内嵌 Anti-Claude v3.1.13 内核 + 棱镜扩展 + Prism 七合一工作台 + 受控电脑操控桥（免装 Node.js · 零前置依赖）";
             lblSubtitle.ForeColor = Color.FromArgb(148, 163, 184);
             lblSubtitle.Font = MakeFont(8.6f, FontStyle.Regular);
             lblSubtitle.AutoSize = true;
@@ -3055,7 +3215,7 @@ namespace AntiClaudePrismSuiteInstaller
         private void OnFormShown(object sender, EventArgs e)
         {
             SyncResponsiveWrapWidths();
-            AppendLog(string.Format("已载入内嵌资源清单：共 {0} 个文件（含内置 Anti-Claude v3.1.11 内核）。", manifestEntries.Count));
+            AppendLog(string.Format("已载入内嵌资源清单：共 {0} 个文件（含内置 Anti-Claude v3.1.13 内核）。", manifestEntries.Count));
             AppendLog("正在检测 WSL Antigravity 环境（最多等待 3 秒）...");
 
             ThreadPool.QueueUserWorkItem(delegate

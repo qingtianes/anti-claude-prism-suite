@@ -151,3 +151,31 @@ jobs:
                 labels: [labelName]
               });
             }
+
+      - name: Auto-close resolved upstream-watch Issue when HIGH and MEDIUM are zero
+        if: steps.check.outputs.high == '0' && steps.check.outputs.medium == '0' && github.event.inputs.force_issue != 'true'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const existing = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'upstream-watch',
+              per_page: 5
+            });
+            for (const issue of existing.data) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                body: '所有 HIGH / MEDIUM 上游候选变动已完成评估并同步至最新基线，自动归档本巡查单。'
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                state: 'closed',
+                state_reason: 'completed'
+              });
+            }

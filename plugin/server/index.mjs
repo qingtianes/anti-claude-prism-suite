@@ -36,6 +36,7 @@ import { createHandoffMemoryStore } from './handoff-memory.mjs';
 import { createPrismProfileManager } from './prism-profile.mjs';
 import { createModelHub } from './model-hub.mjs';
 import { checkUpstreams, renderMarkdownReport, syncUpstreamBaseline, checkPrismSelfUpdate, applyPrismSelfUpdate } from './upstream-radar.mjs';
+import { ensureCompanionCoreDaemon } from './companion-daemon.mjs';
 import {
   redactSensitiveText,
   isSensitiveFilePath,
@@ -43,7 +44,7 @@ import {
   realpathNearestSafe
 } from './redact-shared.mjs';
 
-export { redactSensitiveText, isSensitiveFilePath };
+export { redactSensitiveText, isSensitiveFilePath, ensureCompanionCoreDaemon };
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
@@ -4931,6 +4932,12 @@ if (isMain) {
     }
   } catch {}
   const server = createPrismFilesServer({ dataDir, defaultRoot: effectiveDefaultRoot });
+  const companionBootTimer = setTimeout(() => {
+    ensureCompanionCoreDaemon().catch(() => {});
+  }, 300);
+  if (companionBootTimer && typeof companionBootTimer.unref === 'function') {
+    companionBootTimer.unref();
+  }
   let buffer = '';
 
   const sendLine = (obj) => {

@@ -17,6 +17,12 @@ const ver = String(pkg.version || '').trim();
 if (!/^\d+\.\d+\.\d+$/.test(ver)) {
   throw new Error(`Invalid semver version in package.json: ${ver}`);
 }
+const kernelPkg = JSON.parse(fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'package.json'), 'utf8'));
+const kernelVer = String(kernelPkg.version || '').trim();
+if (!/^\d+\.\d+\.\d+$/.test(kernelVer)) {
+  throw new Error(`Invalid kernel semver version in vendor/anti-claude/package.json: ${kernelVer}`);
+}
+const kernelAnchorVer = kernelVer.replace(/\./g, '');
 
 const RULES = [
   {
@@ -25,6 +31,7 @@ const RULES = [
       s
         .replace(/"version":\s*"\d+\.\d+\.\d+"/, `"version": "${ver}"`)
         .replace(/Anti-Claude Prism Suite v\d+\.\d+\.\d+/g, `Anti-Claude Prism Suite v${ver}`)
+        .replace(/内置 Anti-Claude v\d+\.\d+\.\d+ 增强内核/g, `内置 Anti-Claude v${kernelVer} 增强内核`)
   },
   {
     rel: 'plugin-cua/plugin.json',
@@ -90,6 +97,7 @@ const RULES = [
         .replace(/\[assembly: AssemblyFileVersion\("\d+\.\d+\.\d+\.0"\)\]/, `[assembly: AssemblyFileVersion("${ver}.0")]`)
         .replace(/一键安装器(\s*)v\d+\.\d+\.\d+/g, `一键安装器$1v${ver}`)
         .replace(/Anti-Claude Prism Suite v\d+\.\d+\.\d+ 安装成功/g, `Anti-Claude Prism Suite v${ver} 安装成功`)
+        .replace(/Anti-Claude v\d+\.\d+\.\d+/g, `Anti-Claude v${kernelVer}`)
   },
   {
     rel: 'native/win-cua/PrismWinCua.cs',
@@ -121,6 +129,14 @@ const RULES = [
         .replace(/badge\/version-v\d+\.\d+\.\d+-2563eb/g, `badge/version-v${ver}-2563eb`)
         .replace(/alt="Version v\d+\.\d+\.\d+"/g, `alt="Version v${ver}"`)
         .replace(/Anti-Claude Prism Suite v\d+\.\d+\.\d+（单包独立完整版/g, `Anti-Claude Prism Suite v${ver}（单包独立完整版`)
+        .replace(/badge\/kernel-Anti--Claude%20v\d+\.\d+\.\d+%20Bundled-7c3aed/g, `badge/kernel-Anti--Claude%20v${kernelVer}%20Bundled-7c3aed`)
+        .replace(/alt="Bundled Anti-Claude v\d+\.\d+\.\d+"/g, `alt="Bundled Anti-Claude v${kernelVer}"`)
+        .replace(/\[Anti-Claude\]\(https:\/\/github\.com\/hongqi7\/Anti-Claude\) `v\d+\.\d+\.\d+` 运行时内核/g, `[Anti-Claude](https://github.com/hongqi7/Anti-Claude) \`v${kernelVer}\` 运行时内核`)
+        .replace(/Anti-Claude v\d+\.\d+\.\d+/g, `Anti-Claude v${kernelVer}`)
+        .replace(/#一内置增强版-anti-claude-v\d+-内核与-windows-原生适配/g, `#一内置增强版-anti-claude-v${kernelAnchorVer}-内核与-windows-原生适配`)
+        .replace(/\(v3\.1\.\d+ \+ 四级防抢鼠执行器/g, `(v${kernelVer} + 四级防抢鼠执行器`)
+        .replace(/完整继承上游 `v3\.1\.\d+` 全部桌面能力/g, `完整继承上游 \`v${kernelVer}\` 全部桌面能力`)
+        .replace(/`host-runtime`：内嵌 `v3\.1\.\d+` 运行时底座/g, `\`host-runtime\`：内嵌 \`v${kernelVer}\` 运行时底座`)
   }
 ];
 
