@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.9.9 - 2026-12-01
+
+- **伴随启动零句柄泄漏、快捷方式运行期无闪烁自愈与免 Node 切号守护保护（[companion-daemon.mjs](plugin/server/companion-daemon.mjs) / [vendor/anti-claude/install.mjs](vendor/anti-claude/install.mjs) / [daemon.mjs](vendor/anti-claude/core/daemon.mjs) / [ms-lnk.mjs](vendor/anti-claude/core/ms-lnk.mjs) / [relaunch-client.mjs](plugin/server/relaunch-client.mjs) / [PrismSuiteInstaller.cs](installer/win/PrismSuiteInstaller.cs)）**：
+  - **彻底根除 Windows 子进程管道继承（`bInheritHandles=FALSE`）与进程树耦合**：绕开 Node.js `libuv` 在 Windows 下默认传入 `bInheritHandles=TRUE` 导致新守护进程继承 MCP `stdio` 或终端管道的问题，统一升级为 **Explorer `ShellWindows` 脱离父进程树拉起 + `.NET ProcessStartInfo`（`RedirectStandard*=false` 强制零句柄继承）兜底**，重载插件或退出父进程绝不挂起；
+  - **运行期快捷方式零闪烁自愈与任务栏全覆盖**：内核守护与安装/卸载器全面覆盖任务栏固定快捷方式（`User Pinned\TaskBar`），当客户端自动更新覆盖快捷方式时自动补回 `--remote-debugging-port=0`（已含参数时 `0` 磁盘写入、`0` 图标闪烁，自动跳过自定义 `--user-data-dir` 实例），并升级 `daemon.pid` 为原子替换写入；
+  - **免 Node 模式切号防误杀与 30s 节流按需自愈**：切号重启器排除 `ELECTRON_RUN_AS_NODE=1` 形态下的 `daemon.mjs` 进程并清理旧 `DevToolsActivePort`；`prism-files` 新增 `createThrottledCompanionChecker()` 在工作台打开与 CUA 离线探测时非阻塞自愈，升级安装器时保留用户已开启的 `prism-cua` 状态。
+- **模型中枢（Model Hub）流式首包/空流容灾、跨任意 WSL 发行版凭据枚举与思考实时中译增强（[model-hub.mjs](plugin/server/model-hub.mjs) / [account-vault.mjs](plugin/server/account-vault.mjs) / [daemon.mjs](vendor/anti-claude/core/daemon.mjs) / [prism-suite.js](extensions/prism-suite.js)）**：
+  - **流式首包预算校准与推理耗尽单跳降级**：修复缺省调用时 `streamFirstChunkBudgetMs` 误退回 `60s` 块间超时的问题；当思考模型耗尽小 `maxTokens` 未产出正文或网关返回空流时，抛出可重试 `EMPTY_RESPONSE` 自动触发单跳备用模型降级（测速探针保持独立豁免）；
+  - **Win32 `CredEnumerateW` 动态枚举任意 WSL 发行版凭据**：跨桥读取 WSL 写入的网关密钥时自动前缀枚举 `prism-suite:wsl:*`（原生支持 Arch / Ubuntu-20.04 等任意自定义发行版名，多发行版同名冲突自动拒读防串号）；守护进程支持 WSL `prism-profile.json` 自动发现并消除凭据库 `null` 死缓存；
+  - **流式思考 `700ms` 防抖、UTF-16 安全截断与占位符精准归一**：排除 `Thinking 3s` / `正在思考` 进行中状态误判，消除 `.finally()` 零延迟连环重译，截断处自动保护 Emoji 代理对并闭合奇数个 ```` ``` ```` 代码围栏；安全归一 `⟪ P0 ⟫`、`<<P0>>`、`《P0》`、`【P0】` 占位符且绝不误改英文正文原生的 `[P0]` 标签。
+- **电脑操控（CUA）Autopilot 热键零抢占、串行退场防冲突与断言幂等分治（[cua-broker.mjs](vendor/anti-claude/core/cua-broker.mjs) / [PrismWinCua.cs](native/win-cua/PrismWinCua.cs) / [batch-engine.mjs](plugin-cua/server/batch-engine.mjs) / [plugin-cua/server/index.mjs](plugin-cua/server/index.mjs)）**：
+  - **Autopilot `420ms` 淡出期立即释放 `Esc` 与串行重启**：动作结束进入空闲收起前立即向悬浮窗发送 `ARMED` 释放全局 `VK_ESCAPE`，通过 `stoppingOverlayPromise` 串行等待旧悬浮窗退出后再拉起新实例，并为 `RegisterEscHotKey` 增加 `60ms` 冲突重试及 `SUSPEND_ESC` 专属提示文案；
+  - **前置/后置断言容错与变更前/后分治幂等缓存**：补齐断言阶段 `doObserve` 异常与人工接管信号透传；未执行任何变更动作前的瞬态断连不写死幂等缓存，而已派发点击/输入后的 `expectAfter` 异常严格保留幂等缓存防止重试二次点击；清洗控件摘要中的控制字符与 Bidi 覆写符。
+- **流式渲染零强制布局热点、`v3.1.13` 抽屉主题适配与 `Ctrl+Shift+V` 原样粘贴（[prism-suite.css](extensions/prism-suite.css) / [prism-suite-fx.css](extensions/prism-suite-fx.css) / [prism-suite-fx.js](extensions/prism-suite-fx.js) / [prism-suite-workflow.js](extensions/prism-suite-workflow.js) / [handoff-memory.mjs](plugin/server/handoff-memory.mjs)）**：
+  - **消除流式期间 `2.4s` 轮询重排与高开销 `:has()`**：移除 `prism-suite.css` 全部 6 处顶层 `:has(> body.dark)` 与 `#ag-ps-mascot-stage *`，收窄 `prism-suite-fx.css` 裸 `div:has(...)` 至 `body > div:has(...)`；为像素伙伴避障、大纲导轨与轮次微操作栏补齐签名短路与 `WeakMap` 宿主缓存；
+  - **侧栏项目抽屉 6 主题联动、底栏重排通知与外部记忆独立分桶**：为 `#ag-claude-projects-drawer` 补齐 6 套深浅主题配色，`#ag-ps-quota-chip` 显隐变化主动触发底栏速率胶囊重排；超长粘贴转 `.txt` 新增 **`Ctrl+Shift+V` 原样粘贴绕过**及未闭合 ```` ``` ```` 代码围栏内自动放行；`handoff-memory` 对 `tainted` 外部记忆独立分桶裁剪以保护正常交接记录。
+
 ## 0.9.8 - 2026-11-30
 
 - **重启伴随启动双重保障：插件侧零 VBScript 异步唤醒 + Windows `HKCU\Run` 显式自启（[companion-daemon.mjs](plugin/server/companion-daemon.mjs) / [index.mjs](plugin/server/index.mjs) / [vendor/anti-claude/install.mjs](vendor/anti-claude/install.mjs) / [PrismSuiteInstaller.cs](installer/win/PrismSuiteInstaller.cs)）**：

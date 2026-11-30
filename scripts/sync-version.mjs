@@ -137,6 +137,11 @@ const RULES = [
         .replace(/\(v3\.1\.\d+ \+ 四级防抢鼠执行器/g, `(v${kernelVer} + 四级防抢鼠执行器`)
         .replace(/完整继承上游 `v3\.1\.\d+` 全部桌面能力/g, `完整继承上游 \`v${kernelVer}\` 全部桌面能力`)
         .replace(/`host-runtime`：内嵌 `v3\.1\.\d+` 运行时底座/g, `\`host-runtime\`：内嵌 \`v${kernelVer}\` 运行时底座`)
+  },
+  {
+    rel: 'test/prism-suite.test.mjs',
+    apply: (s) =>
+      s.replace(/assert\.equal\(pkgJson\.version,\s*'\d+\.\d+\.\d+'\);/, `assert.equal(pkgJson.version, '${ver}');`)
   }
 ];
 
