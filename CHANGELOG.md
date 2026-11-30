@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.9.7 - 2026-11-30
+
+- **内置内核升级 `Anti-Claude v3.1.11` + 任务栏快捷方式自动挂端口 + 设置直跳修复（[custom.js](vendor/anti-claude/user/custom.js) / [custom.css](vendor/anti-claude/user/custom.css) / [PrismSuiteInstaller.cs](installer/win/PrismSuiteInstaller.cs) / [prism-suite.js](extensions/prism-suite.js)）**：
+  - **同步 `Anti-Claude v3.1.11` 宿主底座**：恢复统一侧栏与项目列表右键菜单的「复制会话 ID」，优化三级模型选择器向右自然级联展开并对齐 `Antigravity v2.36.0` 默认执行模型档位，将模型菜单打开与悬停渲染耗时从 `65ms` 降至 **`0.6–2.0ms`**；
+  - **补齐任务栏固定图标调试端口与控制中心直跳**：Windows 一键安装器安装与卸载路径对称扫描任务栏固定快捷方式（`User Pinned\TaskBar`）自动补齐/清理 `--remote-debugging-port=0`，并修复 `✦ 棱镜 → 全部设置 ⚙` 精准点击 `settings-nav-item-ClaudeUX` 直达「界面增强」页。
+- **思考过程实时中译升级为模型中枢 `GLM / DeepSeek` 第一顺位引擎（[daemon.mjs](vendor/anti-claude/core/daemon.mjs) / [prism-suite.js](extensions/prism-suite.js)）**：
+  - **优先调用本机模型中枢 `GLM / DeepSeek` 轻量快模型（Google 仅作无配置回退）**：新增 `selectPreferredTranslationModels` 严格按 `GLM / DeepSeek Flash` → `GLM / DeepSeek 标准版` → `其他 T4 快模型` → `Google 双节点备选` 顺延调用，同档按实测 `TTFT` 升序选路，彻底告别共享代理出口 IP 被 Google `302/429` 风控导致的静默失效，且零消耗 Antigravity Pro 额度；
+  - **`100%` 代码/路径占位符零丢失强校验与点开即译**：扩展路径掩码支持 `#L` 行号区间后缀，自动剥离 `<think>` 块并强制校验 `100%` 受保护占位符完整保留；前端新增折叠思考块点击监听，展开历史思考块 `65ms` 即刻触发双语对照翻译。
+- **Clean-Room 吸收「超长粘贴自动转原生 `.txt` 附件」（[prism-suite-workflow.js](extensions/prism-suite-workflow.js) / [prism-suite.js](extensions/prism-suite.js) / [account-manager.mjs](plugin/server/account-manager.mjs)）**：
+  - **长日志/大段代码一键收折不撑爆输入框**：在提问输入框粘贴纯文本达阈值（默认开启 `2,000` 字，支持 `1K / 2K / 4K / 8K` 四档调节）时，自动转为会话私有附件 `pasted-1.txt`、`pasted-2.txt`（仅存于 `.user_uploaded/`，零工作区与 Git 污染），完整支持 WSL 窗口；
+  - **并发防撞名与异常原文无损恢复**：内置 `inFlightPasteNames` 并发锁防止快速连按 `Ctrl+V` 撞名或突破 5 附件上限，遇到超 `1MB`、含图片文件或远程 `(SSH: ...)` 窗口无感回退原生粘贴，异步挂载失败自动恢复全文防丢数据。
+- **电脑操控（CUA）Autopilot 待机零打扰、密码库四层硬隔离与 UIA 异常显式上报（[cua-broker.mjs](vendor/anti-claude/core/cua-broker.mjs) / [PrismWinCua.cs](native/win-cua/PrismWinCua.cs) / [background.js](extensions/chrome-cua-bridge/background.js) / [plugin-cua/server/index.mjs](plugin-cua/server/index.mjs) / [batch-engine.mjs](plugin-cua/server/batch-engine.mjs) / [install.mjs](install.mjs)）**：
+  - **Autopilot 待机自动收起桌面悬浮条 & 待机不抢 `Esc`**：`OverlayPillForm` 仅在 `EXECUTING` 执行期或 `PAUSED_HANDOFF` 人工接管期显示，动作结束后 `420ms` 自动退出隐藏（连续 `batch_actions` 复用不闪烁），且仅在 `EXECUTING` 期间挂载全局 `Esc` 热键；
+  - **密码管理面板四层硬屏蔽与热同步免停机加固**：在扩展桥、Broker、原生宿主与安全策略四层硬拦截标题含 `Vaultwarden / Bitwarden / 1Password / KeePass / LastPass / Dashlane` 的网页与浏览器窗口，过滤 Win11 记事本 `40×48` 残影窗，放宽冷启动密码库同步超时并修复 Native Messaging 运行期 `runtime\bin` 热同步 `EPERM` 报错；
+  - **桌面窗口 UIA 采集受阻显式提示**：将 `WINDOW_HUNG`、`UIA_TIMEOUT` 与 `UIA_ERROR` 状态经不可信标题清洗后透出至 `cua_observe` 与 `cua_act` 超时诊断中，并同步全部 7 个监控上游基线归零。
+
 ## 0.9.6 - 2026-11-29
 
 - **Codex 同款免确认全自动就绪（Autopilot）桌面与 Chrome 全标签页操控（[cua-broker.mjs](vendor/anti-claude/core/cua-broker.mjs) / [background.js](extensions/chrome-cua-bridge/background.js) / [content-agent.js](extensions/chrome-cua-bridge/content-agent.js) / [popup.js](extensions/chrome-cua-bridge/popup.js) / [PrismWinCua.cs](native/win-cua/PrismWinCua.cs) / [install.mjs](install.mjs)）**：
