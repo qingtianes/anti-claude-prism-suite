@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.8 - 2026-11-30
+
+- **重启伴随启动双重保障：插件侧零 VBScript 异步唤醒 + Windows `HKCU\Run` 显式自启（[companion-daemon.mjs](plugin/server/companion-daemon.mjs) / [index.mjs](plugin/server/index.mjs) / [vendor/anti-claude/install.mjs](vendor/anti-claude/install.mjs) / [PrismSuiteInstaller.cs](installer/win/PrismSuiteInstaller.cs)）**：
+  - **`prism-files` 随客户端启动异步伴随拉起内核（覆盖 Windows 本地与 WSL2 跨端唤醒）**：每次打开 Antigravity 时自动后台自检 `runtime/core/daemon.mjs`（MCP `initialize` 零阻塞、零 `stdout` 污染、Windows 下强制 `stdio: 'ignore'` 杜绝管道继承）；利用系统启动时间戳（`Date.now() - os.uptime() * 1000`）`0ms` 秒辨跨重启陈旧 `daemon.pid`，结合进程命令行校验防 PID 复用假阳性，即便系统禁用 `VBScript` 或用户在任务管理器关闭开机自启也能开箱伴随运行；
+  - **防并发双拉起与尊重禁用/卸载边界**：内置 `.companion-wake.lock` 单胜出互斥锁防止多窗口同时启动双拉起，并在拿锁后二次复核 `.install.lock`、`install-state.json`（`desktop: false`）与 `user/config.json`（`enabled: false`），确保禁用或卸载过程中绝不复活；
+  - **升级 `HKCU\...\Run` 显式 `wscript.exe //B //Nologo //E:vbscript` 自启与对称清理**：将启动脚本迁入受管目录 `~/.gemini/antigravity/anti-claude/Anti-Claude-Daemon.vbs` 并写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Anti-Claude-Daemon`（免疫 VS Code / 记事本接管 `.vbs` 文件关联，同时自动移除旧 `Startup` 目录重复脚本防登录双启动；组策略拦截注册表时自动回退 `Startup` 目录），安装器与 CLI 卸载均对称清理注册表键、状态脚本与唤醒锁。
+- **内置宿主底座升级 `Anti-Claude v3.1.13` 重磅性能加固 + 7 源雷达基线归零与自动关单（[runtime.js](vendor/anti-claude/core/runtime.js) / [custom.css](vendor/anti-claude/user/custom.css) / [custom.js](vendor/anti-claude/user/custom.js) / [sync-version.mjs](scripts/sync-version.mjs) / [upstream-watch.yml](.github/workflows/upstream-watch.yml) / [upstream.json](upstream.json)）**：
+  - **合入 `Anti-Claude v3.1.12–v3.1.13` 久用性能与交互修复**：移除 `pre *` 与 4 组顶层高开销 `:has(...)` 选择器、消除 `ensureMetricsPill()` 后台巡检强制同步布局（实测样式重算耗时下降 `93.6%`、强制布局清零，同时完整保留本仓侧栏虚拟滚动优化与桥接卡片）；新增侧栏项目快捷展开抽屉、修复项目/文件夹搜索中文 IME 合成中断及新建空项目零对话时「思考强度」锁死问题；
+  - **内核版本号全仓自动同步与雷达追踪单自动闭环**：扩展 `sync-version.mjs` 自动同步全仓 `Anti-Claude v3.1.13` 版本标识；完成 `agy-powertools v2.19.1`、`agy-switch v4.10.20`、`Windows-MCP 10c2564`、`playwright-mcp 5acc195` 兼容核验并同步全部 7 源基线归零，为 `upstream-watch.yml` 补齐 `HIGH/MEDIUM` 归零后自动评论关闭追踪单步骤。
+
 ## 0.9.7 - 2026-11-30
 
 - **内置内核升级 `Anti-Claude v3.1.11` + 任务栏快捷方式自动挂端口 + 设置直跳修复（[custom.js](vendor/anti-claude/user/custom.js) / [custom.css](vendor/anti-claude/user/custom.css) / [PrismSuiteInstaller.cs](installer/win/PrismSuiteInstaller.cs) / [prism-suite.js](extensions/prism-suite.js)）**：
