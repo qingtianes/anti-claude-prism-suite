@@ -30,6 +30,10 @@ const BASE64_BODY_RE = /^[A-Za-z0-9+/_-]+={0,2}$/;
 
 const PS_CREDMAN_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
+if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
+  Write-Output '{"ok":false,"code":"CONSTRAINED_LANGUAGE","error":"PowerShell non-FullLanguage mode blocks Add-Type"}'
+  exit 22
+}
 Add-Type -Language CSharp -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
@@ -580,6 +584,20 @@ export function resolveWslInteropEnv(baseEnv = process.env, isWsl = false, {
   return envCopy;
 }
 
+export const CONSTRAINED_LANGUAGE_DIAG_ZH =
+  'Windows PowerShell 处于受限语言模式（ConstrainedLanguage，通常由企业 WDAC / AppLocker 安全策略开启），已阻止 Add-Type 访问凭据管理器；请联系管理员放行或切换不受限环境';
+
+export function isConstrainedLanguageError(stderr = '', stdout = '') {
+  const combined = `${String(stderr || '')}\n${String(stdout || '')}`;
+  return (
+    /\bCONSTRAINED_LANGUAGE\b/i.test(combined) ||
+    /\b(?:ConstrainedLanguage|RestrictedLanguage|NoLanguage)\b/i.test(combined) ||
+    /\b(?:CannotDefineNewType|ScriptsNotAllowed)\b/i.test(combined) ||
+    (/Add-Type/i.test(combined) && /(?:language\s+mode|语言模式)/i.test(combined)) ||
+    /Only\s+core\s+types\s+are\s+supported\s+in\s+this\s+language\s+mode/i.test(combined)
+  );
+}
+
 export function cleanPowerShellError(stderr = '', stdout = '', status = 1, signal = '') {
   let raw = String(stderr || stdout || '').trim();
   if (raw) {
@@ -710,13 +728,28 @@ export function createAccountVault(options = {}) {
       { input: jsonIn, timeoutMs: 20000, cwd: execCwd, env: execEnv }
     );
     if (res.status !== 0) {
+      if (isConstrainedLanguageError(res.stderr, res.stdout)) {
+        throw Object.assign(new Error(CONSTRAINED_LANGUAGE_DIAG_ZH), {
+          code: 'VAULT_COMMAND_FAILED',
+          reason: 'CONSTRAINED_LANGUAGE',
+          constrainedLanguage: true
+        });
+      }
       const safeMsg = cleanPowerShellError(res.stderr, res.stdout, res.status, res.signal);
       throw Object.assign(new Error(`Windows 凭据管理器调用失败: ${safeMsg.slice(0, 180)}`), {
         code: 'VAULT_COMMAND_FAILED'
       });
     }
     const line = String(res.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || '{}';
-    return JSON.parse(line);
+    const parsed = JSON.parse(line);
+    if (parsed && parsed.ok === false && parsed.code === 'CONSTRAINED_LANGUAGE') {
+      throw Object.assign(new Error(CONSTRAINED_LANGUAGE_DIAG_ZH), {
+        code: 'VAULT_COMMAND_FAILED',
+        reason: 'CONSTRAINED_LANGUAGE',
+        constrainedLanguage: true
+      });
+    }
+    return parsed;
   }
 
   function invokeWinCredBatch(ops) {
@@ -984,6 +1017,7 @@ export function createAccountVault(options = {}) {
       return {
         ok: false,
         ...backendInfo,
+        ...(err?.constrainedLanguage ? { constrainedLanguage: true, reason: 'CONSTRAINED_LANGUAGE' } : {}),
         error: String(err?.message || err)
       };
     }

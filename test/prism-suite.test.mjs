@@ -4587,8 +4587,8 @@ test('v0.9.3 Anti-Claude v3.1.10 compat, placeholder-masked thought translation,
   const parsedUp = JSON.parse(rootUp);
   assert.equal(parsedUp.upstreams.antiClaude.baselineTag, 'v3.1.13');
   assert.equal(parsedUp.upstreams.antiClaude.baselineCommit, '43815d6');
-  assert.equal(parsedUp.upstreams.agyPowertools.baselineTag, 'v2.19.1');
-  assert.equal(parsedUp.upstreams.agyPowertools.baselineCommit, '1252f9d');
+  assert.match(parsedUp.upstreams.agyPowertools.baselineTag, /^v\d+\.\d+\.\d+/);
+  assert.match(parsedUp.upstreams.agyPowertools.baselineCommit, /^[0-9a-f]{7,40}$/);
 
   const daemonSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'core', 'daemon.mjs'), 'utf8');
   const customSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
@@ -5402,8 +5402,8 @@ test('33. Clean-Room Long-Paste Auto-Convert to .txt & Autopilot Overlay Idle Hi
   const plugUp = fs.readFileSync(path.join(repoRoot, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(rootUp, plugUp, 'upstream.json and plugin/upstream.json must stay byte-identical');
   const parsedUp = JSON.parse(rootUp);
-  assert.equal(parsedUp.upstreams.agyPowertools.baselineTag, 'v2.19.1');
-  assert.equal(parsedUp.upstreams.agyPowertools.baselineCommit, '1252f9d');
+  assert.match(parsedUp.upstreams.agyPowertools.baselineTag, /^v\d+\.\d+\.\d+/);
+  assert.match(parsedUp.upstreams.agyPowertools.baselineCommit, /^[0-9a-f]{7,40}$/);
 
   // 2. Verify account-manager UI prefs sanitizer preserves longPasteToTxt & clamps longPasteThreshold
   const { sanitizePrismUiPrefs } = await import(
@@ -5903,7 +5903,7 @@ test('35. Anti-Claude v3.1.11 bundle, UIA failed-capture notice surfacing, TaskB
   assert.equal(upObj.antiClaude.baselineCommit, '43815d6');
   assert.equal(upObj.windowsMcp.baselineCommit, '10c2564');
   assert.equal(upObj.agySwitch.baselineCommit, 'e290af1');
-  assert.equal(upObj.obsidianPrism.baselineCommit, '98eea61');
+  assert.match(upObj.obsidianPrism.baselineCommit, /^[0-9a-f]{7,40}$/);
 });
 
 test('36. Companion core daemon auto-start, Windows HKCU\\Run explicit wscript auto-start & fallback, and Anti-Claude v3.1.13 perf bundle', async () => {
@@ -6570,5 +6570,321 @@ test('deep audit & multi-model council convergence: shortcut healing, mask brack
     assert.match(wfJs, /isCaretInsideUnclosedCodeFence/, 'Long-paste interceptor must skip raw code inside unclosed markdown fences');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('ConstrainedLanguage vault diagnostics, Windows system proxy HTTP CONNECT fallback, and upstream.json byte-sync', async () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const httpMod = await import('node:http');
+  const httpsMod = await import('node:https');
+  const netMod = await import('node:net');
+
+  // 1. upstream.json & plugin/upstream.json must stay byte-for-byte identical
+  const rootUpstream = fs.readFileSync(path.join(repoRoot, 'upstream.json'));
+  const pluginUpstream = fs.readFileSync(path.join(repoRoot, 'plugin', 'upstream.json'));
+  assert.equal(Buffer.compare(rootUpstream, pluginUpstream), 0, 'upstream.json and plugin/upstream.json must be byte-identical');
+  const syncedUp = JSON.parse(rootUpstream.toString('utf8')).upstreams;
+  assert.equal(syncedUp.agyPowertools.baselineCommit, '35b1fa3');
+  assert.equal(syncedUp.obsidianPrism.baselineCommit, 'bf64fdc');
+
+  // 2. PowerShell ConstrainedLanguage policy detection & diagnostics in account-vault.mjs
+  const {
+    CONSTRAINED_LANGUAGE_DIAG_ZH,
+    isConstrainedLanguageError,
+    createAccountVault: createVaultFresh
+  } = await import(pathToFileURL(path.join(repoRoot, 'plugin', 'server', 'account-vault.mjs')).href);
+
+  assert.equal(isConstrainedLanguageError('', '{"ok":false,"code":"CONSTRAINED_LANGUAGE"}'), true);
+  assert.equal(isConstrainedLanguageError('Add-Type : Cannot create type. Only core types are supported in this language mode. + FullyQualifiedErrorId : CannotDefineNewType', ''), true);
+  assert.equal(isConstrainedLanguageError('Win32Exception: Element not found', ''), false);
+
+  const vaultExit22 = createVaultFresh({
+    platform: 'win32',
+    isWsl: false,
+    runCmd: () => ({
+      status: 22,
+      signal: '',
+      stdout: '{"ok":false,"code":"CONSTRAINED_LANGUAGE","error":"PowerShell ConstrainedLanguage mode blocks Add-Type"}\n',
+      stderr: ''
+    })
+  });
+  const probeClm = vaultExit22.probe({ force: true });
+  assert.equal(probeClm.ok, false);
+  assert.equal(probeClm.constrainedLanguage, true);
+  assert.equal(probeClm.reason, 'CONSTRAINED_LANGUAGE');
+  assert.equal(probeClm.error, CONSTRAINED_LANGUAGE_DIAG_ZH);
+
+  const vaultStderrClm = createVaultFresh({
+    platform: 'win32',
+    isWsl: false,
+    runCmd: () => ({
+      status: 1,
+      signal: '',
+      stdout: '',
+      stderr: 'Add-Type : CannotDefineNewType in ConstrainedLanguage mode'
+    })
+  });
+  assert.throws(
+    () => vaultStderrClm.inspectActive(),
+    (err) =>
+      err?.code === 'VAULT_COMMAND_FAILED' &&
+      err?.reason === 'CONSTRAINED_LANGUAGE' &&
+      err?.constrainedLanguage === true &&
+      err?.message === CONSTRAINED_LANGUAGE_DIAG_ZH
+  );
+
+  // 3. Windows Internet Settings registry parsing, WinINET proxy schemes & bypass rules
+  const {
+    parseWindowsSystemProxyRegistry,
+    parseWindowsProxyServerValue,
+    isHostBypassedByProxyRules,
+    resolveEffectiveProxyForUrl,
+    fetchWithSystemProxyFallback,
+    resetUpstreamRadarRuntimeCachesForTest
+  } = await import(pathToFileURL(path.join(repoRoot, 'plugin', 'server', 'upstream-radar.mjs')).href);
+
+  resetUpstreamRadarRuntimeCachesForTest();
+  const regOut = [
+    'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings',
+    '    ProxyEnable    REG_DWORD    0x1',
+    '    ProxyServer    REG_SZ    http=127.0.0.1:7890;https=127.0.0.1:7897;socks=127.0.0.1:7891',
+    '    ProxyOverride    REG_SZ    localhost;127.*;*.corp.internal;<local>'
+  ].join('\r\n');
+  const parsedReg = parseWindowsSystemProxyRegistry(regOut);
+  assert.equal(parsedReg.enabled, true);
+  assert.equal(parseWindowsProxyServerValue(parsedReg.proxyServer, 'https:'), 'http://127.0.0.1:7897');
+  assert.equal(parseWindowsProxyServerValue('http=127.0.0.1:7890', 'https:'), '', 'Explicit http= only must not proxy https://');
+  assert.equal(parseWindowsProxyServerValue('127.0.0.1:7890', 'https:'), 'http://127.0.0.1:7890');
+  assert.equal(parseWindowsProxyServerValue('socks5://127.0.0.1:7891', 'https:'), '');
+  assert.equal(isHostBypassedByProxyRules('git.corp.internal', { proxyOverride: parsedReg.proxyOverride }), true);
+  assert.equal(isHostBypassedByProxyRules('intranetbox', { proxyOverride: parsedReg.proxyOverride }), true);
+  assert.equal(isHostBypassedByProxyRules('api.github.com', { noProxy: '.github.com' }), true);
+  assert.equal(isHostBypassedByProxyRules('api.github.com', { targetPort: 443, noProxy: 'api.github.com:8443' }), false);
+  assert.equal(isHostBypassedByProxyRules('api.github.com', { targetPort: 8443, noProxy: 'api.github.com:8443' }), true);
+  assert.equal(isHostBypassedByProxyRules('[2001:db8::1]', { noProxy: '2001:db8::1' }), true, 'Bare IPv6 trailing :1 must not be stripped as port');
+  assert.equal(isHostBypassedByProxyRules('api.github.com', { proxyOverride: parsedReg.proxyOverride }), false);
+
+  const resolvedWinProxy = await resolveEffectiveProxyForUrl('https://api.github.com/repos/x/y', {
+    env: {},
+    platform: 'win32',
+    isWsl: false,
+    regExecFn: async () => ({ stdout: regOut })
+  });
+  assert.equal(resolvedWinProxy, 'http://127.0.0.1:7897');
+
+  const resolvedEnvOverride = await resolveEffectiveProxyForUrl('https://api.github.com/repos/x/y', {
+    env: { HTTPS_PROXY: 'http://127.0.0.1:8888' },
+    platform: 'win32',
+    isWsl: false,
+    regExecFn: async () => ({ stdout: regOut })
+  });
+  assert.equal(resolvedEnvOverride, 'http://127.0.0.1:8888');
+
+  // 4. End-to-end loopback HTTP CONNECT + TLS 1.3 tunnel (with pure-Node ephemeral X.509 SAN cert)
+  const derLen = (n) => {
+    if (n < 0x80) return Buffer.from([n]);
+    const hex = n.toString(16).padStart(n > 0xff ? 4 : 2, '0');
+    const bytes = Buffer.from(hex, 'hex');
+    return Buffer.concat([Buffer.from([0x80 | bytes.length]), bytes]);
+  };
+  const tlv = (tag, body) => Buffer.concat([Buffer.from([tag]), derLen(body.length), body]);
+  const seq = (...items) => tlv(0x30, Buffer.concat(items));
+
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const spki = publicKey.export({ type: 'spki', format: 'der' });
+  const algId = Buffer.from('300d06092a864886f70d01010b0500', 'hex');
+  const cnVal = tlv(0x0c, Buffer.from('api.github.com', 'utf8'));
+  const issuerName = seq(tlv(0x31, seq(Buffer.from('0603550403', 'hex'), cnVal)));
+  const validity = seq(tlv(0x17, Buffer.from('250101000000Z')), tlv(0x17, Buffer.from('450101000000Z')));
+  const sanVal = seq(
+    tlv(0x82, Buffer.from('api.github.com', 'ascii')),
+    tlv(0x82, Buffer.from('objects.githubusercontent.com', 'ascii'))
+  );
+  const exts = tlv(
+    0xa3,
+    seq(
+      seq(Buffer.from('0603551d13', 'hex'), tlv(0x04, Buffer.from('30030101ff', 'hex'))),
+      seq(Buffer.from('0603551d11', 'hex'), tlv(0x04, sanVal))
+    )
+  );
+  const tbs = seq(
+    tlv(0xa0, Buffer.from('020102', 'hex')),
+    tlv(0x02, Buffer.from('010203040506', 'hex')),
+    algId,
+    issuerName,
+    validity,
+    issuerName,
+    spki,
+    exts
+  );
+  const sig = crypto.sign('sha256', tbs, privateKey);
+  const certDer = seq(tbs, algId, tlv(0x03, Buffer.concat([Buffer.from([0x00]), sig])));
+  const certPem = `-----BEGIN CERTIFICATE-----\n${certDer.toString('base64').match(/.{1,64}/g).join('\n')}\n-----END CERTIFICATE-----\n`;
+  const keyPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+
+  const seenOriginRequests = [];
+  const originSrv = httpsMod.createServer({ key: keyPem, cert: certPem }, (req, res) => {
+    seenOriginRequests.push({ host: req.headers.host, url: req.url, auth: req.headers.authorization || '' });
+    if (req.url === '/redirect-asset') {
+      res.writeHead(302, { location: 'https://objects.githubusercontent.com/blob-ok' });
+      res.end();
+      return;
+    }
+    if (req.url === '/redirect-evil') {
+      res.writeHead(302, { location: 'https://evil.example.com/pwn' });
+      res.end();
+      return;
+    }
+    if (req.url === '/oversized') {
+      res.writeHead(200, { 'content-type': 'application/octet-stream' });
+      res.end(Buffer.alloc(4096, 0x61));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json', etag: '"proxy-etag-1"' });
+    res.end(JSON.stringify({ ok: true, viaProxyTunnel: true, host: req.headers.host, path: req.url }));
+  });
+  await new Promise((r) => originSrv.listen(0, '127.0.0.1', r));
+  const originPort = originSrv.address().port;
+
+  let connectCount = 0;
+  const connectProxy = httpMod.createServer();
+  connectProxy.on('connect', (_req, clientSocket, head) => {
+    connectCount += 1;
+    const upstream = netMod.connect(originPort, '127.0.0.1', () => {
+      clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (head && head.length) upstream.write(head);
+      upstream.pipe(clientSocket);
+      clientSocket.pipe(upstream);
+    });
+    upstream.on('error', () => clientSocket.destroy());
+    upstream.on('close', () => clientSocket.destroy());
+    clientSocket.on('error', () => upstream.destroy());
+    clientSocket.on('close', () => upstream.destroy());
+  });
+  await new Promise((r) => connectProxy.listen(0, '127.0.0.1', r));
+  const proxyPort = connectProxy.address().port;
+
+  try {
+    const winProxyRegText = [
+      'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings',
+      '    ProxyEnable    REG_DWORD    0x1',
+      `    ProxyServer    REG_SZ    127.0.0.1:${proxyPort}`
+    ].join('\r\n');
+
+    // 4a. JSON + ETag via Windows System Proxy registry fallback
+    const jsonRes = await fetchWithSystemProxyFallback(
+      'https://api.github.com/repos/wushuai0802/anti-claude-prism-suite/releases/latest',
+      { headers: { Authorization: 'Bearer ghp_testtoken12345678', Accept: 'application/vnd.github+json' } },
+      {
+        fetchImpl: async () => {
+          throw new Error('Direct fetch should not be called when system proxy succeeds');
+        },
+        proxyOpts: { env: {}, platform: 'win32', isWsl: false, regExecFn: async () => ({ stdout: winProxyRegText }) },
+        allowedRedirectHosts: new Set(['api.github.com', 'objects.githubusercontent.com']),
+        tlsCa: certPem
+      }
+    );
+    assert.equal(jsonRes.ok, true);
+    assert.equal(jsonRes.headers.get('etag'), '"proxy-etag-1"');
+    const bodyJson = await jsonRes.json();
+    assert.equal(bodyJson.viaProxyTunnel, true);
+    assert.equal(connectCount, 1);
+
+    // 4b. Cross-host redirect strips Authorization header while succeeding on allowlisted host
+    const redirRes = await fetchWithSystemProxyFallback(
+      'https://api.github.com/redirect-asset',
+      { headers: { Authorization: 'Bearer ghp_secret_should_strip' } },
+      {
+        fetchImpl: async () => {
+          throw new Error('Direct fetch should not be called');
+        },
+        proxyOpts: { env: { HTTPS_PROXY: `http://127.0.0.1:${proxyPort}` } },
+        allowedRedirectHosts: new Set(['api.github.com', 'objects.githubusercontent.com']),
+        tlsCa: certPem
+      }
+    );
+    assert.equal(redirRes.ok, true);
+    const secondHop = seenOriginRequests[seenOriginRequests.length - 1];
+    assert.equal(secondHop.host, 'objects.githubusercontent.com');
+    assert.equal(secondHop.auth, '', 'Authorization header must be stripped on cross-host redirect');
+
+    // 4c. Untrusted redirect host is strictly blocked (no direct fallback)
+    await assert.rejects(
+      () =>
+        fetchWithSystemProxyFallback(
+          'https://api.github.com/redirect-evil',
+          {},
+          {
+            fetchImpl: async () => ({ ok: true }),
+            proxyOpts: { env: { HTTPS_PROXY: `http://127.0.0.1:${proxyPort}` } },
+            allowedRedirectHosts: new Set(['api.github.com', 'objects.githubusercontent.com']),
+            tlsCa: certPem
+          }
+        ),
+      (err) => err?.code === 'UNTRUSTED_REDIRECT_HOST'
+    );
+
+    // 4d. Oversized payload triggers DOWNLOAD_TOO_LARGE immediately without direct fallback
+    await assert.rejects(
+      () =>
+        fetchWithSystemProxyFallback(
+          'https://api.github.com/oversized',
+          {},
+          {
+            maxBytes: 1024,
+            fetchImpl: async () => ({ ok: true }),
+            proxyOpts: { env: { HTTPS_PROXY: `http://127.0.0.1:${proxyPort}` } },
+            tlsCa: certPem
+          }
+        ),
+      (err) => err?.code === 'DOWNLOAD_TOO_LARGE'
+    );
+
+    // 4d-2. Untrusted/MITM self-signed TLS certificate throws directly without silently falling back to direct fetchImpl
+    let mitmFallbackCalled = 0;
+    await assert.rejects(
+      () =>
+        fetchWithSystemProxyFallback(
+          'https://api.github.com/mitm-check',
+          {},
+          {
+            fetchImpl: async () => {
+              mitmFallbackCalled += 1;
+              return { ok: true, status: 200 };
+            },
+            proxyOpts: { env: { HTTPS_PROXY: `http://127.0.0.1:${proxyPort}` } }
+            // Omit tlsCa so ephemeral self-signed cert triggers SELF_SIGNED_CERT_IN_CHAIN / DEPTH_ZERO_SELF_SIGNED_CERT
+          }
+        ),
+      (err) => /SELF_SIGNED_CERT|UNABLE_TO_VERIFY|CERT_/i.test(String(err?.code || ''))
+    );
+    assert.equal(mitmFallbackCalled, 0, 'TLS certificate verification failure must not silently fall back to direct fetch');
+
+    // 4e. Dead local proxy (ECONNREFUSED) seamlessly falls back to direct fetchImpl
+    const closedProbeSrv = netMod.createServer();
+    await new Promise((r) => closedProbeSrv.listen(0, '127.0.0.1', r));
+    const deadPort = closedProbeSrv.address().port;
+    await new Promise((r) => closedProbeSrv.close(r));
+
+    let directFallbackCalled = 0;
+    const fbRes = await fetchWithSystemProxyFallback(
+      'https://api.github.com/direct-ok',
+      {},
+      {
+        fetchImpl: async () => {
+          directFallbackCalled += 1;
+          return { ok: true, status: 200 };
+        },
+        proxyOpts: { env: { HTTPS_PROXY: `http://127.0.0.1:${deadPort}` } }
+      }
+    );
+    assert.equal(fbRes.ok, true);
+    assert.equal(directFallbackCalled, 1);
+  } finally {
+    connectProxy.closeAllConnections?.();
+    originSrv.closeAllConnections?.();
+    await new Promise((r) => connectProxy.close(r));
+    await new Promise((r) => originSrv.close(r));
+    resetUpstreamRadarRuntimeCachesForTest();
   }
 });

@@ -11,8 +11,12 @@
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import tls from 'node:tls';
 import zlib from 'node:zlib';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -35,6 +39,10 @@ const SAFE_GH_TOKEN_RE = /^[A-Za-z0-9_.-]{16,256}$/;
 let ghCliProbeCompleted = false;
 let cachedGhCliToken = '';
 let ghCliProbePromise = null;
+const WIN_PROXY_CACHE_TTL_MS = 30 * 1000;
+let cachedWinProxySnapshot = null;
+let winProxyProbePromise = null;
+const deadProxyCooldownByUrl = new Map();
 const memoryEtagCache = new Map();
 const diskEtagStateByFile = new Map();
 
@@ -42,6 +50,9 @@ export function resetUpstreamRadarRuntimeCachesForTest() {
   ghCliProbeCompleted = false;
   cachedGhCliToken = '';
   ghCliProbePromise = null;
+  cachedWinProxySnapshot = null;
+  winProxyProbePromise = null;
+  deadProxyCooldownByUrl.clear();
   memoryEtagCache.clear();
   diskEtagStateByFile.clear();
 }
@@ -350,6 +361,608 @@ const ALLOWED_DOWNLOAD_HOSTS = new Set([
   'codeload.github.com'
 ]);
 
+export function parseWindowsSystemProxyRegistry(regStdout = '') {
+  const text = String(regStdout || '');
+  let enabled = false;
+  let proxyServer = '';
+  let proxyOverride = '';
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const mEnable = line.match(/^ProxyEnable\s+REG_DWORD\s+(0x[0-9a-fA-F]+|\d+)\b/i);
+    if (mEnable) {
+      const parsed = mEnable[1].toLowerCase().startsWith('0x')
+        ? parseInt(mEnable[1], 16)
+        : parseInt(mEnable[1], 10);
+      enabled = Number.isFinite(parsed) && parsed !== 0;
+      continue;
+    }
+    const mServer = line.match(/^ProxyServer\s+REG_[A-Z0-9_]+\s+(.+)$/i);
+    if (mServer) {
+      proxyServer = mServer[1].trim();
+      continue;
+    }
+    const mOverride = line.match(/^ProxyOverride\s+REG_[A-Z0-9_]+\s+(.+)$/i);
+    if (mOverride) {
+      proxyOverride = mOverride[1].trim();
+    }
+  }
+  return { enabled, proxyServer, proxyOverride };
+}
+
+export function normalizeHttpProxyCandidate(raw, defaultScheme = 'http:') {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || /[\s\x00-\x1f\x7f]/.test(trimmed)) return '';
+  if (/^(?:socks[45a]?h?|pac(?:\+[a-z0-9]+)?):\/\//i.test(trimmed) || /^socks=/i.test(trimmed)) {
+    return '';
+  }
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
+  const withScheme = hasScheme ? trimmed : `${defaultScheme}//${trimmed}`;
+  let u;
+  try {
+    u = new URL(withScheme);
+  } catch {
+    return '';
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+  if (!u.hostname) return '';
+  const portNum = u.port ? Number(u.port) : (u.protocol === 'https:' ? 443 : 80);
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return '';
+  const auth = u.username || u.password
+    ? `${u.username}${u.password ? `:${u.password}` : ''}@`
+    : '';
+  const hostBracketed = u.hostname.includes(':') && !u.hostname.startsWith('[')
+    ? `[${u.hostname}]`
+    : u.hostname;
+  return `${u.protocol}//${auth}${hostBracketed}:${portNum}`;
+}
+
+export function parseWindowsProxyServerValue(proxyServer = '', targetProtocol = 'https:') {
+  const trimmed = String(proxyServer || '').trim();
+  if (!trimmed) return '';
+  const eqIdx = trimmed.indexOf('=');
+  const schemeIdx = trimmed.indexOf('://');
+  if (eqIdx > 0 && (schemeIdx === -1 || eqIdx < schemeIdx)) {
+    const byScheme = new Map();
+    for (const part of trimmed.split(/[;\s]+/)) {
+      const idx = part.indexOf('=');
+      if (idx <= 0) continue;
+      const k = part.slice(0, idx).trim().toLowerCase();
+      const v = part.slice(idx + 1).trim();
+      if (k && v) byScheme.set(k, v);
+    }
+    const primaryKey = targetProtocol === 'http:' ? 'http' : 'https';
+    const picked = byScheme.get(primaryKey) || '';
+    if (!picked) return '';
+    return normalizeHttpProxyCandidate(picked, 'http:');
+  }
+  return normalizeHttpProxyCandidate(trimmed, 'http:');
+}
+
+function splitProxyRuleHostPort(rawRule = '') {
+  const s = String(rawRule || '').trim().toLowerCase();
+  if (!s) return { host: '', port: 0 };
+  const bracketMatch = s.match(/^\[([^\]]+)\](?::(\d+))?$/);
+  if (bracketMatch) {
+    return { host: bracketMatch[1], port: bracketMatch[2] ? Number(bracketMatch[2]) : 0 };
+  }
+  const firstColon = s.indexOf(':');
+  const lastColon = s.lastIndexOf(':');
+  if (firstColon !== -1 && firstColon !== lastColon) {
+    // Bare IPv6 literal such as ::1 or 2001:db8::1 (must not strip trailing :1 as port)
+    return { host: s, port: 0 };
+  }
+  if (firstColon > 0) {
+    const maybePort = s.slice(firstColon + 1);
+    if (/^\d+$/.test(maybePort)) {
+      return { host: s.slice(0, firstColon), port: Number(maybePort) };
+    }
+  }
+  return { host: s, port: 0 };
+}
+
+export function isHostBypassedByProxyRules(hostname = '', { targetPort = 0, noProxy = '', proxyOverride = '' } = {}) {
+  const host = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return true;
+  const effPort = Number(targetPort) || 0;
+
+  for (const rawRule of String(noProxy || '').split(/[,\s]+/)) {
+    const rule = rawRule.trim().toLowerCase();
+    if (!rule) continue;
+    if (rule === '*') return true;
+    const { host: ruleHost, port: rulePort } = splitProxyRuleHostPort(rule);
+    if (!ruleHost) continue;
+    if (rulePort > 0 && effPort > 0 && rulePort !== effPort) continue;
+    if (ruleHost.startsWith('.')) {
+      if (host === ruleHost.slice(1) || host.endsWith(ruleHost)) return true;
+    } else if (host === ruleHost || host.endsWith(`.${ruleHost}`)) {
+      return true;
+    }
+  }
+
+  for (const rawPat of String(proxyOverride || '').split(/[;\s]+/)) {
+    const pat = rawPat.trim().toLowerCase();
+    if (!pat) continue;
+    if (pat === '<local>') {
+      if (!host.includes('.')) return true;
+      continue;
+    }
+    const withoutScheme = pat.replace(/^[a-z]+:\/\//, '');
+    const { host: patHost, port: patPort } = splitProxyRuleHostPort(withoutScheme);
+    if (!patHost) continue;
+    if (patPort > 0 && effPort > 0 && patPort !== effPort) continue;
+    const reSrc = `^${patHost.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`;
+    try {
+      if (new RegExp(reSrc, 'i').test(host)) return true;
+    } catch {}
+  }
+  return false;
+}
+
+function resolveWindowsRegExe({ platform = process.platform, isWsl = false, existsSync = fs.existsSync } = {}) {
+  if (platform === 'win32') {
+    const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+    const full = path.join(sysRoot, 'System32', 'reg.exe');
+    return existsSync(full) ? full : 'reg.exe';
+  }
+  if (isWsl) {
+    const wslReg = '/mnt/c/Windows/System32/reg.exe';
+    return existsSync(wslReg) ? wslReg : '';
+  }
+  return '';
+}
+
+async function probeWindowsSystemProxy({
+  platform = process.platform,
+  isWsl,
+  regExecFn = null,
+  force = false
+} = {}) {
+  const wsl = isWsl !== undefined ? Boolean(isWsl) : detectIsWslHost(platform);
+  const useDefaultRunner = typeof regExecFn !== 'function';
+  if (platform !== 'win32' && !wsl && useDefaultRunner) {
+    return { enabled: false, proxyServer: '', proxyOverride: '' };
+  }
+  const now = Date.now();
+  if (!force && useDefaultRunner && cachedWinProxySnapshot && now < cachedWinProxySnapshot.expiresAt) {
+    return cachedWinProxySnapshot.settings;
+  }
+  if (!force && useDefaultRunner && winProxyProbePromise) {
+    return winProxyProbePromise;
+  }
+
+  const runProbe = async () => {
+    const regExe = useDefaultRunner ? resolveWindowsRegExe({ platform, isWsl: wsl }) : 'reg.exe';
+    if (!regExe) {
+      const empty = { enabled: false, proxyServer: '', proxyOverride: '' };
+      if (useDefaultRunner) cachedWinProxySnapshot = { expiresAt: Date.now() + 15000, settings: empty };
+      return empty;
+    }
+    try {
+      const runner = useDefaultRunner ? execFileAsync : regExecFn;
+      const out = await runner(
+        regExe,
+        ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'],
+        {
+          timeout: 1800,
+          windowsHide: true,
+          cwd: resolveSafeExecCwd({ isWsl: wsl, platform, homeDir: os.homedir() }),
+          env: resolveWslInteropEnv(process.env, wsl)
+        }
+      );
+      const stdout = typeof out === 'string' ? out : String(out?.stdout || '');
+      const settings = parseWindowsSystemProxyRegistry(stdout);
+      if (useDefaultRunner) {
+        cachedWinProxySnapshot = { expiresAt: Date.now() + WIN_PROXY_CACHE_TTL_MS, settings };
+      }
+      return settings;
+    } catch {
+      const empty = { enabled: false, proxyServer: '', proxyOverride: '' };
+      if (useDefaultRunner) cachedWinProxySnapshot = { expiresAt: Date.now() + 15000, settings: empty };
+      return empty;
+    }
+  };
+
+  if (!useDefaultRunner || force) {
+    return runProbe();
+  }
+  winProxyProbePromise = runProbe().finally(() => {
+    winProxyProbePromise = null;
+  });
+  return winProxyProbePromise;
+}
+
+export async function resolveEffectiveProxyForUrl(
+  targetUrl,
+  {
+    env = process.env,
+    platform = process.platform,
+    isWsl,
+    regExecFn = null,
+    force = false
+  } = {}
+) {
+  let u;
+  try {
+    u = new URL(targetUrl);
+  } catch {
+    return '';
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+  const targetPort = u.port ? Number(u.port) : (u.protocol === 'https:' ? 443 : 80);
+  const noProxy = String(env?.NO_PROXY || env?.no_proxy || '');
+  if (isHostBypassedByProxyRules(u.hostname, { targetPort, noProxy })) return '';
+
+  const rawEnvProxy = u.protocol === 'http:'
+    ? (env?.HTTP_PROXY || env?.http_proxy || env?.ALL_PROXY || env?.all_proxy || '')
+    : (env?.HTTPS_PROXY || env?.https_proxy || env?.ALL_PROXY || env?.all_proxy || env?.HTTP_PROXY || env?.http_proxy || '');
+  const envProxy = normalizeHttpProxyCandidate(rawEnvProxy, 'http:');
+  if (envProxy) return envProxy;
+
+  const winSnap = await probeWindowsSystemProxy({ platform, isWsl, regExecFn, force });
+  if (!winSnap.enabled || !winSnap.proxyServer) return '';
+  if (isHostBypassedByProxyRules(u.hostname, { targetPort, noProxy, proxyOverride: winSnap.proxyOverride })) return '';
+  return parseWindowsProxyServerValue(winSnap.proxyServer, u.protocol);
+}
+
+function doSingleHttpsViaConnectHop(
+  targetUrlStr,
+  {
+    proxyUrl,
+    headers = {},
+    timeoutMs = 10000,
+    signal = null,
+    maxBytes = MAX_DOWNLOAD_BYTES,
+    tlsCa = null
+  }
+) {
+  return new Promise((resolve, reject) => {
+    let target;
+    let proxy;
+    try {
+      target = new URL(targetUrlStr);
+      proxy = new URL(proxyUrl);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    if (target.protocol !== 'https:') {
+      reject(Object.assign(new Error(`拒绝非 HTTPS 代理目标: ${target.protocol}`), { code: 'UNTRUSTED_REDIRECT_HOST' }));
+      return;
+    }
+    if (signal?.aborted) {
+      reject(signal.reason || Object.assign(new Error('Request aborted'), { name: 'AbortError' }));
+      return;
+    }
+
+    let settled = false;
+    let connectReq = null;
+    let rawSocket = null;
+    let tlsSocket = null;
+    let httpsReq = null;
+    let timer = null;
+
+    const cleanup = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (signal) {
+        try { signal.removeEventListener('abort', onAbort); } catch {}
+      }
+    };
+
+    const destroySockets = () => {
+      try { httpsReq?.destroy(); } catch {}
+      try { tlsSocket?.destroy(); } catch {}
+      try { rawSocket?.destroy(); } catch {}
+      try { connectReq?.destroy(); } catch {}
+    };
+
+    const finishReject = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      destroySockets();
+      reject(err);
+    };
+
+    const finishResolve = (val) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(val);
+    };
+
+    const onAbort = () => {
+      finishReject(signal?.reason || Object.assign(new Error('Request aborted'), { name: 'AbortError' }));
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    const effectiveTimeout = Math.max(500, Number(timeoutMs) || 10000);
+    timer = setTimeout(() => {
+      finishReject(Object.assign(new Error(`Proxy request timed out after ${effectiveTimeout}ms`), { code: 'ETIMEDOUT', name: 'TimeoutError' }));
+    }, effectiveTimeout);
+
+    const proxyHost = proxy.hostname.replace(/^\[|\]$/g, '');
+    const proxyPort = Number(proxy.port) || (proxy.protocol === 'https:' ? 443 : 80);
+    const isLoopbackProxy = proxyHost === '127.0.0.1' || proxyHost === 'localhost' || proxyHost === '::1';
+    const connectTimeoutMs = Math.min(isLoopbackProxy ? 2000 : 4500, effectiveTimeout);
+    const targetPort = Number(target.port) || 443;
+    const authority = `${target.hostname}:${targetPort}`;
+    const connectHeaders = { Host: authority };
+    if (proxy.username || proxy.password) {
+      const rawCred = `${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`;
+      connectHeaders['Proxy-Authorization'] = `Basic ${Buffer.from(rawCred, 'utf8').toString('base64')}`;
+    }
+
+    const proxyTransport = proxy.protocol === 'https:' ? https : http;
+    connectReq = proxyTransport.request({
+      host: proxyHost,
+      port: proxyPort,
+      method: 'CONNECT',
+      path: authority,
+      headers: connectHeaders,
+      agent: false,
+      timeout: connectTimeoutMs
+    });
+
+    connectReq.on('timeout', () => {
+      finishReject(Object.assign(new Error('Proxy CONNECT timeout'), { code: 'PROXY_CONNECT_FAILED', proxyTransportError: true }));
+    });
+    connectReq.on('error', (err) => {
+      finishReject(Object.assign(err, { proxyTransportError: true }));
+    });
+
+    connectReq.on('connect', (connectRes, socket, head) => {
+      rawSocket = socket;
+      if (connectRes.statusCode !== 200) {
+        try { connectRes.resume?.(); } catch {}
+        finishReject(
+          Object.assign(new Error(`Proxy CONNECT HTTP ${connectRes.statusCode}`), {
+            code: 'PROXY_CONNECT_REJECTED',
+            proxyStatus: connectRes.statusCode
+          })
+        );
+        return;
+      }
+      if (head && head.length > 0) {
+        socket.unshift(head);
+      }
+      const cleanTargetHost = target.hostname.replace(/^\[|\]$/g, '');
+      const servername = net.isIP(cleanTargetHost) ? undefined : cleanTargetHost;
+      class OneShotHttpsTunnelAgent extends https.Agent {
+        createConnection() {
+          tlsSocket = tls.connect({
+            socket,
+            ...(servername ? { servername } : {}),
+            ...(tlsCa ? { ca: tlsCa } : {}),
+            rejectUnauthorized: true,
+            ALPNProtocols: ['http/1.1']
+          });
+          tlsSocket.on('error', (err) => finishReject(err));
+          return tlsSocket;
+        }
+      }
+      httpsReq = https.request(
+        {
+          protocol: 'https:',
+          hostname: cleanTargetHost,
+          port: targetPort,
+          method: 'GET',
+          path: `${target.pathname}${target.search}`,
+          headers: {
+            ...headers,
+            Host: target.host,
+            Connection: 'close'
+          },
+          agent: new OneShotHttpsTunnelAgent({ keepAlive: false, maxSockets: 1 })
+        },
+        (res) => {
+          const declaredLen = Number(res.headers['content-length'] || 0);
+          if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+            finishReject(Object.assign(new Error(`下载体积超限 (${declaredLen} bytes)`), { code: 'DOWNLOAD_TOO_LARGE' }));
+            return;
+          }
+          const chunks = [];
+          let total = 0;
+          res.on('data', (chunk) => {
+            total += chunk.length;
+            if (total > maxBytes) {
+              finishReject(Object.assign(new Error(`下载体积超限 (> ${maxBytes} bytes)`), { code: 'DOWNLOAD_TOO_LARGE' }));
+              return;
+            }
+            chunks.push(chunk);
+          });
+          res.on('error', (err) => finishReject(err));
+          res.on('end', () => {
+            if (!res.complete) {
+              finishReject(Object.assign(new Error('连接提前中断，响应不完整'), { code: 'ECONNRESET' }));
+              return;
+            }
+            let buf = Buffer.concat(chunks, total);
+            const enc = String(res.headers['content-encoding'] || '').trim().toLowerCase();
+            try {
+              if (enc === 'gzip' || enc === 'x-gzip') {
+                buf = zlib.gunzipSync(buf, { maxOutputLength: maxBytes });
+              } else if (enc === 'deflate') {
+                buf = zlib.inflateSync(buf, { maxOutputLength: maxBytes });
+              }
+            } catch (zErr) {
+              finishReject(zErr);
+              return;
+            }
+            const webHeaders = new Headers();
+            for (const [k, v] of Object.entries(res.headers)) {
+              if (v === undefined) continue;
+              if (Array.isArray(v)) {
+                for (const item of v) webHeaders.append(k, String(item));
+              } else {
+                webHeaders.set(k, String(v));
+              }
+            }
+            const statusCode = Number(res.statusCode) || 0;
+            finishResolve({
+              ok: statusCode >= 200 && statusCode < 300,
+              status: statusCode,
+              headers: webHeaders,
+              body: null,
+              async arrayBuffer() {
+                return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+              },
+              async text() {
+                return buf.toString('utf8');
+              },
+              async json() {
+                return JSON.parse(buf.toString('utf8'));
+              }
+            });
+          });
+        }
+      );
+      httpsReq.on('error', (err) => finishReject(err));
+      httpsReq.end();
+    });
+
+    connectReq.end();
+  });
+}
+
+export async function fetchViaHttpConnectProxy(
+  urlStr,
+  {
+    proxyUrl,
+    headers = {},
+    redirect = 'follow',
+    timeoutMs = 10000,
+    signal = null,
+    maxBytes = MAX_DOWNLOAD_BYTES,
+    allowedRedirectHosts = null,
+    tlsCa = null
+  } = {}
+) {
+  let curUrl = String(urlStr || '');
+  let curHeaders = { ...headers };
+  const startedAt = Date.now();
+  for (let hop = 0; hop < 5; hop++) {
+    const elapsed = Date.now() - startedAt;
+    const remainingMs = Math.max(500, timeoutMs - elapsed);
+    const res = await doSingleHttpsViaConnectHop(curUrl, {
+      proxyUrl,
+      headers: curHeaders,
+      timeoutMs: remainingMs,
+      signal,
+      maxBytes,
+      tlsCa
+    });
+    if (redirect === 'manual' || res.status < 300 || res.status >= 400) {
+      return res;
+    }
+    const loc = res.headers.get('location') || '';
+    if (!loc) return res;
+    const nextUrlObj = new URL(loc, curUrl);
+    if (nextUrlObj.protocol !== 'https:') {
+      throw Object.assign(new Error(`拒绝非 HTTPS 重定向: ${nextUrlObj.protocol}`), { code: 'UNTRUSTED_REDIRECT_HOST' });
+    }
+    const nextHost = nextUrlObj.hostname.toLowerCase();
+    if (allowedRedirectHosts && !allowedRedirectHosts.has(nextHost)) {
+      throw Object.assign(new Error(`拒绝不受信任的重定向域名: ${nextHost}`), { code: 'UNTRUSTED_REDIRECT_HOST' });
+    }
+    if (nextUrlObj.origin !== new URL(curUrl).origin) {
+      delete curHeaders.Authorization;
+      delete curHeaders.authorization;
+    }
+    curUrl = nextUrlObj.toString();
+  }
+  throw new Error('重定向次数超限');
+}
+
+export async function fetchWithSystemProxyFallback(
+  url,
+  init = {},
+  {
+    fetchImpl = globalThis.fetch,
+    timeoutMs = 9000,
+    maxBytes = MAX_DOWNLOAD_BYTES,
+    allowedRedirectHosts = null,
+    proxyOpts = null,
+    tlsCa = null
+  } = {}
+) {
+  const callerSignal = init.signal || null;
+  const buildAttemptInit = () => ({
+    ...init,
+    signal: callerSignal || AbortSignal.timeout(timeoutMs)
+  });
+  const isDefaultFetch = fetchImpl === globalThis.fetch;
+  if (!isDefaultFetch && !proxyOpts) {
+    return fetchImpl(url, buildAttemptInit());
+  }
+
+  const isDeadProxy = (pUrl) => {
+    const exp = deadProxyCooldownByUrl.get(pUrl);
+    if (!exp) return false;
+    if (Date.now() >= exp) {
+      deadProxyCooldownByUrl.delete(pUrl);
+      return false;
+    }
+    return true;
+  };
+
+  const proxyUrl = await resolveEffectiveProxyForUrl(url, proxyOpts || {});
+  if (proxyUrl && !isDeadProxy(proxyUrl)) {
+    try {
+      return await fetchViaHttpConnectProxy(url, {
+        proxyUrl,
+        headers: init.headers || {},
+        redirect: init.redirect || 'follow',
+        timeoutMs,
+        signal: callerSignal,
+        maxBytes,
+        allowedRedirectHosts,
+        tlsCa
+      });
+    } catch (proxyErr) {
+      const errCode = String(proxyErr?.code || '');
+      const isTlsCertViolation = /^(?:ERR_TLS_CERT_|CERT_|UNABLE_TO_VERIFY_LEAF_SIGNATURE|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN)/i.test(errCode);
+      if (
+        errCode === 'DOWNLOAD_TOO_LARGE' ||
+        errCode === 'UNTRUSTED_REDIRECT_HOST' ||
+        isTlsCertViolation ||
+        callerSignal?.aborted
+      ) {
+        throw proxyErr;
+      }
+      if (proxyErr?.proxyTransportError && !proxyOpts) {
+        deadProxyCooldownByUrl.set(proxyUrl, Date.now() + WIN_PROXY_CACHE_TTL_MS);
+      }
+      return fetchImpl(url, buildAttemptInit());
+    }
+  }
+
+  try {
+    return await fetchImpl(url, buildAttemptInit());
+  } catch (directErr) {
+    if (callerSignal?.aborted) throw directErr;
+    const freshProxy = await resolveEffectiveProxyForUrl(url, { ...(proxyOpts || {}), force: true });
+    if (!freshProxy) throw directErr;
+    deadProxyCooldownByUrl.delete(freshProxy);
+    return fetchViaHttpConnectProxy(url, {
+      proxyUrl: freshProxy,
+      headers: init.headers || {},
+      redirect: init.redirect || 'follow',
+      timeoutMs,
+      signal: callerSignal,
+      maxBytes,
+      allowedRedirectHosts,
+      tlsCa
+    });
+  }
+}
+
 const UPSTREAM_ZH_META = {
   antiClaude: {
     displayNameZh: 'Anti-Claude（主界面核心）',
@@ -619,10 +1232,16 @@ async function translateBatchToZh(texts, { fetchImpl = globalThis.fetch } = {}) 
   const joined = batch.map((line, i) => `[${i + 1}] ${preRewriteTermsForMt(line)}`).join('\n');
   try {
     const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=${encodeURIComponent(joined)}`;
-    const res = await fetchImpl(url, {
-      headers: { 'User-Agent': 'anti-claude-prism-suite' },
-      signal: AbortSignal.timeout(3500)
-    });
+    const res = await fetchWithSystemProxyFallback(
+      url,
+      { headers: { 'User-Agent': 'anti-claude-prism-suite' } },
+      {
+        fetchImpl,
+        timeoutMs: 3500,
+        maxBytes: 1024 * 1024,
+        allowedRedirectHosts: new Set(['translate.googleapis.com'])
+      }
+    );
     if (!res || !res.ok) return map;
     const data = await res.json();
     if (!Array.isArray(data) || !Array.isArray(data[0])) return map;
@@ -903,14 +1522,23 @@ async function defaultFetchJson(
     return h;
   };
 
-  let res = await fetchImpl(url, { headers: buildHeaders(activeToken, cachedEntry), signal: AbortSignal.timeout(9000) });
+  const ghAllowedRedirects = new Set(['api.github.com', ...ALLOWED_DOWNLOAD_HOSTS]);
+  let res = await fetchWithSystemProxyFallback(
+    url,
+    { headers: buildHeaders(activeToken, cachedEntry) },
+    { fetchImpl, timeoutMs: 9000, maxBytes: 8 * 1024 * 1024, allowedRedirectHosts: ghAllowedRedirects }
+  );
   if (Number(res?.status) === 401 && isGitHubApi && authResolved.source === 'gh_cli') {
     // Stale/revoked local `gh` token: invalidate RAM cache and silently fall back to anonymous scope
     invalidateCachedGhCliToken();
     activeToken = '';
     activeCacheKey = buildEtagScopeKey(url, '');
     cachedEntry = lookupCachedEntry(activeCacheKey);
-    res = await fetchImpl(url, { headers: buildHeaders('', cachedEntry), signal: AbortSignal.timeout(9000) });
+    res = await fetchWithSystemProxyFallback(
+      url,
+      { headers: buildHeaders('', cachedEntry) },
+      { fetchImpl, timeoutMs: 9000, maxBytes: 8 * 1024 * 1024, allowedRedirectHosts: ghAllowedRedirects }
+    );
   }
   if (Number(res?.status) === 304 && cachedEntry && cachedEntry.data !== undefined) {
     const resp304Etag = String(res.headers?.get?.('etag') || res.headers?.get?.('ETag') || '').trim();
@@ -1314,7 +1942,11 @@ async function fetchBinaryBounded(url, { fetchImpl = globalThis.fetch, token = '
     if (token && new URL(curUrl).hostname === 'github.com') {
       headers.Authorization = `Bearer ${token}`;
     }
-    res = await fetchImpl(curUrl, { headers, redirect: 'manual', signal: AbortSignal.timeout(30000) });
+    res = await fetchWithSystemProxyFallback(
+      curUrl,
+      { headers, redirect: 'manual' },
+      { fetchImpl, timeoutMs: 30000, maxBytes, allowedRedirectHosts: ALLOWED_DOWNLOAD_HOSTS }
+    );
     if (res && res.status >= 300 && res.status < 400) {
       const loc = res.headers?.get?.('location') || '';
       if (!loc) throw new Error(`重定向缺少目标地址 (HTTP ${res.status})`);
