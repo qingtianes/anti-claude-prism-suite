@@ -17,12 +17,130 @@ import vm from 'node:vm';
 import { execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import { startCuaBroker, stopCuaBroker, stopCuaBrokerSync } from './cua-broker.mjs';
 import {
   readWindowsShortcutInfo,
   resolveWindowsShortcutRoots,
   writeWindowsShortcutArguments
 } from './ms-lnk.mjs';
+import { createTelemetryEngine } from './telemetry-engine.mjs';
+
+const prismTelemetryEngine = createTelemetryEngine({
+  conversationsDirs: () => [
+    path.join(os.homedir(), '.gemini', 'antigravity', 'conversations'),
+    ...discoverWslConversationsDirs()
+  ]
+});
+
+let telemetryWorker = null;
+let telemetryWorkerSeq = 0;
+let telemetryWorkerDisabled = false;
+const telemetryWorkerPending = new Map();
+const telemetrySingleFlight = new Map();
+
+function stopTelemetryWorkerSync() {
+  if (!telemetryWorker) return;
+  const w = telemetryWorker;
+  telemetryWorker = null;
+  for (const [, pending] of telemetryWorkerPending.entries()) {
+    clearTimeout(pending.timer);
+    pending.reject(new Error('telemetry_worker_stopped'));
+  }
+  telemetryWorkerPending.clear();
+  try {
+    void w.terminate();
+  } catch {}
+}
+
+function ensureTelemetryWorker() {
+  if (telemetryWorkerDisabled || RUN_ONCE || shuttingDown) return null;
+  if (telemetryWorker) return telemetryWorker;
+  try {
+    const w = new Worker(new URL('./telemetry-engine.mjs', import.meta.url), {
+      workerData: {
+        prismTelemetryWorker: true,
+        homeDir: os.homedir(),
+        platform: process.platform
+      }
+    });
+    if (typeof w.unref === 'function') w.unref();
+    w.on('message', (msg) => {
+      if (!msg || typeof msg !== 'object') return;
+      const pending = telemetryWorkerPending.get(msg.id);
+      if (!pending) return;
+      telemetryWorkerPending.delete(msg.id);
+      clearTimeout(pending.timer);
+      if (msg.ok) pending.resolve(msg.result);
+      else pending.reject(new Error(msg.error || 'telemetry_worker_error'));
+    });
+    w.on('error', () => {
+      if (telemetryWorker === w) telemetryWorker = null;
+      telemetryWorkerDisabled = true;
+      for (const [, p] of telemetryWorkerPending.entries()) {
+        clearTimeout(p.timer);
+        p.reject(new Error('telemetry_worker_crashed'));
+      }
+      telemetryWorkerPending.clear();
+    });
+    w.on('exit', () => {
+      if (telemetryWorker === w) telemetryWorker = null;
+      for (const [, p] of telemetryWorkerPending.entries()) {
+        clearTimeout(p.timer);
+        p.reject(new Error('telemetry_worker_exited'));
+      }
+      telemetryWorkerPending.clear();
+    });
+    telemetryWorker = w;
+    return w;
+  } catch {
+    telemetryWorkerDisabled = true;
+    return null;
+  }
+}
+
+function callTelemetryAsync(method, rawPayload = {}) {
+  const convDirs = [
+    path.join(os.homedir(), '.gemini', 'antigravity', 'conversations'),
+    ...discoverWslConversationsDirs()
+  ];
+  const mergedPayload = { ...(rawPayload && typeof rawPayload === 'object' ? rawPayload : {}), convDirs };
+  const flightKey = `${method}:${JSON.stringify({ ...mergedPayload, convDirs: undefined })}`;
+  const existing = telemetrySingleFlight.get(flightKey);
+  if (existing) return existing;
+
+  const task = (async () => {
+    const w = ensureTelemetryWorker();
+    if (!w) {
+      return method === 'getTelemetryAnalytics'
+        ? prismTelemetryEngine.getTelemetryAnalytics(mergedPayload)
+        : prismTelemetryEngine.getTelemetryLive(mergedPayload);
+    }
+    try {
+      return await new Promise((resolve, reject) => {
+        const id = ++telemetryWorkerSeq;
+        const timer = setTimeout(() => {
+          telemetryWorkerPending.delete(id);
+          reject(new Error('telemetry_worker_timeout'));
+        }, 12000);
+        if (typeof timer.unref === 'function') timer.unref();
+        telemetryWorkerPending.set(id, { resolve, reject, timer });
+        w.postMessage({ id, method, payload: mergedPayload });
+      });
+    } catch {
+      return method === 'getTelemetryAnalytics'
+        ? prismTelemetryEngine.getTelemetryAnalytics(mergedPayload)
+        : prismTelemetryEngine.getTelemetryLive(mergedPayload);
+    }
+  })().finally(() => {
+    if (telemetrySingleFlight.get(flightKey) === task) {
+      telemetrySingleFlight.delete(flightKey);
+    }
+  });
+
+  telemetrySingleFlight.set(flightKey, task);
+  return task;
+}
 
 export function buildNodeExecEnv(baseEnv = process.env) {
   const env = { ...baseEnv };
@@ -144,6 +262,7 @@ if (VERIFY_ONCE && (process.env.ANTI_CLAUDE_FAKE_VERIFY_OK === '1' || process.en
       2
     )
   );
+  await new Promise((r) => setTimeout(r, 30));
   process.exit(ok ? 0 : 1);
 }
 
@@ -253,6 +372,7 @@ export function claimPidFile({
         process.on(sig, () => {
           if (shuttingDown) return;
           shuttingDown = true;
+          stopTelemetryWorkerSync();
           const finish = () => {
             removeOwnPidFile(PID_FILE);
             process.exit(0);
@@ -1465,13 +1585,19 @@ function getDescendantIds(cascadeId, conversationsDir) {
   if (!DatabaseSync || !conversationsDir) return [];
   let dirState = lineageCacheByDir.get(conversationsDir);
   if (!dirState) {
-    dirState = { dirMtimeMs: -1, nodes: new Map() };
+    dirState = { dirMtimeMs: -1, lastScanAt: 0, nodes: new Map() };
     lineageCacheByDir.set(conversationsDir, dirState);
   }
+  const uncDir = isUncPath(conversationsDir);
+  const nowScanMs = Date.now();
+  if (uncDir && dirState.dirMtimeMs > 0 && nowScanMs - (dirState.lastScanAt || 0) < 12000) {
+    // Throttle expensive 9P directory scans during rapid WAL activity
+  } else {
   const st = fs.statSync(conversationsDir, { throwIfNoEntry: false });
   if (!st || !st.isDirectory()) return [];
 
   if (st.mtimeMs !== dirState.dirMtimeMs) {
+    dirState.lastScanAt = nowScanMs;
     let entries = [];
     try {
       entries = fs.readdirSync(conversationsDir);
@@ -1521,6 +1647,7 @@ function getDescendantIds(cascadeId, conversationsDir) {
       if (!seen.has(id)) dirState.nodes.delete(id);
     }
     if (opens < maxBatchOpens) dirState.dirMtimeMs = st.mtimeMs;
+  }
   }
 
   const byParent = new Map();
@@ -1641,6 +1768,15 @@ export function parseConversationMetrics(cascadeId, conversationsDirOrList) {
 
   const cached = metricsPayloadCache.get(dbPath);
   if (cached && cached.sig === compositeSig) return cached.payload;
+  const nowMetricsMs = Date.now();
+  if (
+    cached &&
+    cached.payload?.hasData &&
+    isUncPath(dbPath) &&
+    nowMetricsMs - (cached.at || 0) < 6000
+  ) {
+    return cached.payload;
+  }
 
   try {
     const dbRes = withReadOnlyDb(dbPath, 150, (db) => {
@@ -1816,7 +1952,7 @@ export function parseConversationMetrics(cascadeId, conversationsDirOrList) {
     };
 
     const payload = { cascadeId, hasData: true, sig: compositeSig, inlineHtml, tooltipHtml, stats };
-    setBounded(metricsPayloadCache, dbPath, { sig: compositeSig, payload }, 64);
+    setBounded(metricsPayloadCache, dbPath, { sig: compositeSig, at: nowMetricsMs, payload }, 64);
     return payload;
   } catch {
     return { cascadeId, transientError: true, cachedPayload: cached?.payload || null };
@@ -5552,6 +5688,12 @@ async function handleProjectRpcRequest(rawPayload, callerEntry = null) {
       const result = collectUsageSummary({ days, force: Boolean(payload?.force) });
       return { reqId, result };
     }
+    if (action === 'getTelemetryLive') {
+      return { reqId, result: await callTelemetryAsync('getTelemetryLive', payload || {}) };
+    }
+    if (action === 'getTelemetryAnalytics') {
+      return { reqId, result: await callTelemetryAsync('getTelemetryAnalytics', payload || {}) };
+    }
     if (action === 'translateText') {
       const result = await translateThoughtText(payload?.text, payload?.targetLang || 'zh-CN');
       return { reqId, result };
@@ -5903,10 +6045,16 @@ export async function attachTarget(page, endpoint, opts = {}) {
 
   entry.syncMetricsForSession = async (force = false) => {
     if (!entry.hostConfirmed || page.type === 'iframe' || !activeConfig.enabled) return;
-    if (!entry.watchedCascadeId) {
-      const r = await evalInHostContext('window.__ag_watched_cascade_id || ""', true).catch(() => null);
-      const cid = r?.result?.result?.value;
-      if (cid && UUID_RE.test(cid)) entry.watchedCascadeId = cid;
+    const r = await evalInHostContext(
+      '({ cid: window.__ag_watched_cascade_id || "", topbarOwned: Boolean(window.__agPrismTopbarTelemetryActive) })',
+      true
+    ).catch(() => null);
+    const probeVal = r?.result?.result?.value;
+    if (probeVal && typeof probeVal === 'object') {
+      if (probeVal.cid && UUID_RE.test(probeVal.cid)) entry.watchedCascadeId = probeVal.cid;
+      if (probeVal.topbarOwned && !force) {
+        return;
+      }
     }
     if (entry.watchedCascadeId) {
       await pushMetricsToTarget(entry.watchedCascadeId, force);
@@ -6441,6 +6589,7 @@ async function runVerifyOnce() {
       2
     )
   );
+  await new Promise((r) => setTimeout(r, 30));
   process.exit(ok ? 0 : 1);
 }
 

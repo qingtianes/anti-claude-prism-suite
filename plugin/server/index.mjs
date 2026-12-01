@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Prism Files MCP App Server (Clean-Room Original, MIT, Zero External Dependencies)
- * Part of Anti-Claude Prism Suite v0.9.9
+ * Part of Anti-Claude Prism Suite v1.0.0
  *
  * Implements MCP stdio JSON-RPC 2.0 + SEP-1865 MCP Apps UI resources:
  *   - Model-visible tools (strictly 8):
@@ -37,6 +37,7 @@ import { createPrismProfileManager } from './prism-profile.mjs';
 import { createModelHub } from './model-hub.mjs';
 import { checkUpstreams, renderMarkdownReport, syncUpstreamBaseline, checkPrismSelfUpdate, applyPrismSelfUpdate } from './upstream-radar.mjs';
 import { ensureCompanionCoreDaemon, createThrottledCompanionChecker } from './companion-daemon.mjs';
+import { createTelemetryEngine } from './telemetry-analytics.mjs';
 import {
   redactSensitiveText,
   isSensitiveFilePath,
@@ -55,7 +56,7 @@ export const APP_URI = 'ui://prism-files/app.html';
 export const INLINE_URI = 'ui://prism-files/inline.html';
 export const APP_MIME_TYPE = 'text/html;profile=mcp-app';
 export const CUA_EXTENSION_ID = 'lbmibnghmlnidfiihkegicaejaacmkca';
-const SERVER_INFO = { name: 'prism-files', version: '0.9.9' };
+const SERVER_INFO = { name: 'prism-files', version: '1.0.0' };
 const MAX_TEXT_PREVIEW_BYTES = 256 * 1024;
 const MAX_IMAGE_PREVIEW_BYTES = 4 * 1024 * 1024;
 const MAX_SAVE_BYTES = 512 * 1024;
@@ -1440,6 +1441,7 @@ export function createPrismFilesServer({
   searchLookupFn = null,
   cuaBrokerPath = '',
   cuaFetch = null,
+  conversationsDirs = null,
   onCompanionPing = null
 } = {}) {
   const triggerCompanionPing = () => {
@@ -1508,6 +1510,12 @@ export function createPrismFilesServer({
     isWsl,
     homeDir: home
   });
+  const telemetryEngine = createTelemetryEngine({
+    homeDir: home,
+    stateDir: resolvedAccountStateDir,
+    ...(Array.isArray(conversationsDirs) ? { conversationsDirs } : {}),
+    isWsl
+  });
   const resolvedUpstreamConfigPath = upstreamConfigPath
     ? path.resolve(upstreamConfigPath)
     : (fs.existsSync(path.join(PLUGIN_ROOT, 'upstream.json'))
@@ -1552,8 +1560,29 @@ export function createPrismFilesServer({
     };
   }
 
-  const VALID_TABS = new Set(['browse', 'artifacts', 'pins', 'search', 'models', 'accounts', 'cua']);
-  const RESTORABLE_TABS = new Set(['browse', 'artifacts', 'pins', 'search', 'models', 'cua']);
+  const DEFAULT_TAB_ORDER = ['browse', 'artifacts', 'pins', 'search', 'models', 'accounts', 'cua', 'telemetry'];
+  const VALID_TABS = new Set(DEFAULT_TAB_ORDER);
+  const RESTORABLE_TABS = new Set(['browse', 'artifacts', 'pins', 'search', 'models', 'cua', 'telemetry']);
+
+  function normalizeTabOrder(raw) {
+    const out = [];
+    const seen = new Set();
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        if (typeof item === 'string' && VALID_TABS.has(item) && !seen.has(item)) {
+          seen.add(item);
+          out.push(item);
+        }
+      }
+    }
+    for (const def of DEFAULT_TAB_ORDER) {
+      if (!seen.has(def)) {
+        seen.add(def);
+        out.push(def);
+      }
+    }
+    return out;
+  }
 
   function normalizeMcpExposure(raw) {
     const r = raw && typeof raw === 'object' ? raw : {};
@@ -1569,6 +1598,7 @@ export function createPrismFilesServer({
       pinnedPaths: [],
       lastPath: path.resolve(defaultRoot || home),
       lastTab: 'browse',
+      tabOrder: [...DEFAULT_TAB_ORDER],
       showHidden: false,
       doubleClickAction: 'reveal', // 'reveal' | 'open_tab'
       allowLanSmb: false, // explicit opt-in for LAN SMB/UNC paths
@@ -1583,6 +1613,7 @@ export function createPrismFilesServer({
           pinnedPaths: Array.isArray(parsed.pinnedPaths) ? parsed.pinnedPaths.filter((p) => typeof p === 'string').slice(0, 30) : [],
           lastPath: typeof parsed.lastPath === 'string' && parsed.lastPath ? parsed.lastPath : defaults.lastPath,
           lastTab: RESTORABLE_TABS.has(parsed.lastTab) ? parsed.lastTab : 'browse',
+          tabOrder: normalizeTabOrder(parsed.tabOrder),
           showHidden: Boolean(parsed.showHidden),
           doubleClickAction: parsed.doubleClickAction === 'open_tab' ? 'open_tab' : 'reveal',
           allowLanSmb: Boolean(parsed.allowLanSmb),
@@ -1605,6 +1636,7 @@ export function createPrismFilesServer({
       pinnedPaths: Array.isArray(patch?.pinnedPaths) ? patch.pinnedPaths.filter((p) => typeof p === 'string').slice(0, 30) : cur.pinnedPaths,
       lastPath: typeof patch?.lastPath === 'string' && patch.lastPath ? patch.lastPath : cur.lastPath,
       lastTab: RESTORABLE_TABS.has(patch?.lastTab) ? patch.lastTab : cur.lastTab,
+      tabOrder: Array.isArray(patch?.tabOrder) ? normalizeTabOrder(patch.tabOrder) : cur.tabOrder,
       showHidden: typeof patch?.showHidden === 'boolean' ? patch.showHidden : cur.showHidden,
       doubleClickAction: patch?.doubleClickAction === 'open_tab' || patch?.doubleClickAction === 'reveal' ? patch.doubleClickAction : cur.doubleClickAction,
       allowLanSmb: typeof patch?.allowLanSmb === 'boolean' ? patch.allowLanSmb : cur.allowLanSmb,
@@ -2954,7 +2986,7 @@ export function createPrismFilesServer({
         type: 'object',
         properties: {
           dir: { type: 'string', description: 'Optional initial directory path' },
-          tab: { type: 'string', enum: ['browse', 'artifacts', 'pins', 'search', 'models', 'accounts', 'cua'], description: 'Optional initial tab' },
+          tab: { type: 'string', enum: ['browse', 'artifacts', 'pins', 'search', 'models', 'accounts', 'cua', 'telemetry'], description: 'Optional initial tab' },
           selectFile: { type: 'string', description: 'Optional file path to preview immediately' }
         }
       },
@@ -3039,7 +3071,11 @@ export function createPrismFilesServer({
         properties: {
           pinnedPaths: { type: 'array', items: { type: 'string' } },
           lastPath: { type: 'string' },
-          lastTab: { type: 'string', enum: ['browse', 'artifacts', 'pins', 'search', 'models', 'accounts', 'cua'] },
+          lastTab: { type: 'string', enum: ['browse', 'artifacts', 'pins', 'search', 'models', 'accounts', 'cua', 'telemetry'] },
+          tabOrder: {
+            type: 'array',
+            items: { type: 'string', enum: ['browse', 'artifacts', 'pins', 'search', 'models', 'accounts', 'cua', 'telemetry'] }
+          },
           showHidden: { type: 'boolean' },
           doubleClickAction: { type: 'string', enum: ['reveal', 'open_tab'] },
           allowLanSmb: { type: 'boolean' },
@@ -3610,6 +3646,31 @@ export function createPrismFilesServer({
           modelHubTools: { type: 'boolean' },
           fileCardRule: { type: 'boolean' },
           bundledSkills: { type: 'boolean' }
+        }
+      },
+      _meta: { ui: { visibility: ['app'] } }
+    },
+    {
+      name: 'telemetry_live',
+      description: 'App-only: query pure decode median TPS, 6-channel context composition, subagent tree, and step-by-step call metrics for active or selected conversation',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          cascadeId: { type: 'string' },
+          targetAgentId: { type: 'string' },
+          limitSteps: { type: 'number' }
+        }
+      },
+      _meta: { ui: { visibility: ['app'] } }
+    },
+    {
+      name: 'telemetry_analytics',
+      description: 'App-only: query multi-window token/cost analytics (today, 24h, 7d, 14d, 30d, 26-week all) and Model / Workspace / Session leaderboards from shared incremental ledger',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          window: { type: 'string', enum: ['today', '24h', '7d', '14d', '30d', 'all'] },
+          force: { type: 'boolean' }
         }
       },
       _meta: { ui: { visibility: ['app'] } }
@@ -4804,6 +4865,29 @@ export function createPrismFilesServer({
         message: '已保存上下文暴露设置；在插件管理重载一次 prism-files 或重启客户端即可对新对话生效'
       };
       return { content: [{ type: 'text', text: snap.message }], structuredContent: snap };
+    }
+
+    if (name === 'telemetry_live') {
+      const snap = telemetryEngine.getTelemetryLive({
+        cascadeId: typeof args?.cascadeId === 'string' ? args.cascadeId.trim() : '',
+        targetAgentId: typeof args?.targetAgentId === 'string' ? args.targetAgentId.trim() : '',
+        limitSteps: Number(args?.limitSteps) || 36
+      });
+      return {
+        content: [{ type: 'text', text: snap.ok ? `Telemetry live: ${snap.title || 'idle'}` : (snap.error || 'unavailable') }],
+        structuredContent: snap
+      };
+    }
+
+    if (name === 'telemetry_analytics') {
+      const snap = telemetryEngine.getTelemetryAnalytics({
+        window: typeof args?.window === 'string' ? args.window : 'today',
+        force: Boolean(args?.force)
+      });
+      return {
+        content: [{ type: 'text', text: snap.ok ? `Telemetry analytics (${snap.window}): ${snap.totals?.totalTokens ?? 0} tokens` : (snap.error || 'unavailable') }],
+        structuredContent: snap
+      };
     }
 
     throw Object.assign(new Error(`Unknown tool: ${name}`), { code: -32601 });

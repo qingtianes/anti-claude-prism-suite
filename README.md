@@ -1,17 +1,17 @@
 # Anti-Claude Prism Suite
 
 <p align="left">
-  <img src="https://img.shields.io/badge/version-v0.9.9-2563eb?style=flat-square" alt="Version v0.9.9" />
+  <img src="https://img.shields.io/badge/version-v1.0.0-2563eb?style=flat-square" alt="Version v1.0.0" />
   <img src="https://img.shields.io/badge/edition-All--in--One%20Standalone-059669?style=flat-square" alt="Standalone Edition" />
-  <img src="https://img.shields.io/badge/kernel-Anti--Claude%20v3.1.13%20Bundled-7c3aed?style=flat-square" alt="Bundled Anti-Claude v3.1.13" />
+  <img src="https://img.shields.io/badge/kernel-Anti--Claude%20v3.1.14%20Bundled-7c3aed?style=flat-square" alt="Bundled Anti-Claude v3.1.14" />
   <img src="https://img.shields.io/badge/dependencies-0%20npm%20packages-d97706?style=flat-square" alt="Zero Runtime Dependencies" />
   <img src="https://img.shields.io/badge/license-MIT-0f172a?style=flat-square" alt="MIT License" />
 </p>
 
 **面向 Google Antigravity Desktop（Windows / WSL2 / macOS / Linux）的一体化独立完整版体验增强、跨厂商模型会诊、受控电脑操控（CUA）与多账号工程工作台套件。**
 
-自 **v0.6.0+** 起，本项目已**原生内嵌继承增强版 [Anti-Claude](https://github.com/hongqi7/Anti-Claude) `v3.1.13` 运行时内核（`vendor/anti-claude/`）**，并在 **v0.9.3** 全面升级为涵盖 **「全界面 8 套主题同源联动 + 一键体验预设与四分类控制中心 + 120Hz/240Hz 纯 GPU 合成器流光与三态余晖 + 智能左栏导航去重 + 思考防误翻与 Tab 续写建议 + 免预装 Node.js 一键安装器 + 七合一响应式工作台 + 默认关闭零开销电脑/网页协作助手」** 的全栈自包含套件：
-- **真正零前置依赖（免装系统 Node.js 亦可运行）**：Windows 用户双击运行单个安装包，即使电脑未安装 Node.js 也会自动复用本机 `Antigravity.exe` 内置 Electron 运行时（`ELECTRON_RUN_AS_NODE=1`）一次性完成「底层 CDP 守护内核 + 棱镜视觉交互扩展 + Prism 七合一工作台 + 默认关闭的 `prism-cua` + Chrome/Edge 浏览器受控桥 + 内置规则与技能」全栈部署；
+自 **v0.6.0+** 起，本项目已**原生内嵌继承增强版 [Anti-Claude](https://github.com/hongqi7/Anti-Claude) `v3.1.14` 运行时内核（`vendor/anti-claude/`）**，并在 **v1.0.0** 里程碑版全面升级为涵盖 **「全界面 8 套主题同源联动 + 一键体验预设与四分类控制中心 + 120Hz/240Hz 纯 GPU 合成器流光与三态余晖 + 顶栏实时遥测胶囊与多维用量账本 + 智能左栏导航去重 + 思考防误翻与 Tab 续写建议 + 免预装 Node.js 一键安装器 + 八合一可排序响应式工作台 + 默认关闭零开销电脑/网页协作助手」** 的全栈自包含套件：
+- **真正零前置依赖（免装系统 Node.js 亦可运行）**：Windows 用户双击运行单个安装包，即使电脑未安装 Node.js 也会自动复用本机 `Antigravity.exe` 内置 Electron 运行时（`ELECTRON_RUN_AS_NODE=1`）一次性完成「底层 CDP 守护内核 + 棱镜视觉交互扩展 + Prism 八合一工作台 + 默认关闭的 `prism-cua` + Chrome/Edge 浏览器受控桥 + 内置规则与技能」全栈部署；
 - **默认关闭零上下文损耗 · 可视化虚拟指针防抢鼠 · 全局 `Esc` 急刹**：受控电脑与浏览器操控工具独立封装在同级插件 `prism-cua` 中并默认关闭，日常写代码聊天时 `0` 额外工具 Token 开销；操控期间渲染独立鼠标穿透 **AI 虚拟指针**，对已授权网页与标准桌面 UIA / Win32 控件实现 **`0px` 物理鼠标位移、零焦点抢占**，全链路硬拦截密码/验证码/支付框（含 `Ctrl+V` 剪贴板粘贴防护），并在系统任意窗口按下物理 **`Esc`** 键毫秒级中断急刹；
 - **老用户无感平滑升级 · 全链路杀软零误报卫生**：完整保留本地 `ui-prefs.json` 与已隐藏说明偏好，支持运行中进程免停机 `.old` 原子热替换，采用纯二进制 `[MS-SHLLINK]` `.lnk` 编解码与标准 `[ComImport] IShellLinkW` 彻底告别 `WScript.Shell` 误报特征；
 - **零外部运行时依赖 · 扩展层零全局 Body 观察器 · 三档性能与光学质感**：全栈基于原生 ESM、`.NET Framework 4.8` 系统自带编译器与浏览器原生 API 实现（棱镜扩展层 `extensions/*` 严守零全局 `document.body` 观察器）；支持 `省电 / 均衡 / 满血` 三档性能模式、对话/代码独立自定义字体、长代码块吸顶折叠防跳飞、思考块 `#L` 源码直跳及 `0fps` 语义边缘余晖与紧凑双池额度胶囊。
@@ -23,9 +23,9 @@
 - [实机演示画廊](#-实机演示画廊)
 - [三层一体化架构](#-三层一体化架构)
 - [核心功能详解](#-核心功能详解)
-  - [一、内置增强版 Anti-Claude v3.1.13 内核与 Windows 原生适配](#一内置增强版-anti-claude-v3113-内核与-windows-原生适配)
+  - [一、内置增强版 Anti-Claude v3.1.14 内核与 Windows 原生适配](#一内置增强版-anti-claude-v3114-内核与-windows-原生适配)
   - [二、顶栏「✦ 棱镜」视觉、像素伙伴与高效工作流套件](#二顶栏-棱镜视觉像素伙伴与高效工作流套件)
-  - [三、Prism 七合一工作台（窄栏 & 全局宽屏自适应 MCP App）](#三prism-七合一工作台窄栏--全局宽屏自适应-mcp-app)
+  - [三、Prism 八合一工作台（窄栏 & 全局宽屏自适应 MCP App）](#三prism-八合一工作台窄栏--全局宽屏自适应-mcp-app)
   - [四、受控电脑与浏览器操控桥（Default-Off `prism-cua` · `Esc` 急刹 · Chrome MV3 桥）](#四受控电脑与浏览器操控桥default-off-prism-cua--esc-急刹--chrome-mv3-桥)
   - [五、内置 MCP 工具矩阵与双轨配置说明](#五内置-mcp-工具矩阵与双轨配置说明)
   - [六、随包内置的 3 项工程协作 Skill](#六随包内置的-3-项工程协作-skill)
@@ -51,7 +51,7 @@
 
 <p align="center">
   <img src="./assets/screenshots/installer-all-in-one.png" alt="Anti-Claude Prism Suite 一键安装器" width="84%" /><br />
-  <sub>双击即用：自动释放内置 <code>Anti-Claude v3.1.13</code> 增强内核、补齐桌面快捷方式 <code>--remote-debugging-port=0</code>、拉起后台无窗守护进程，并同步原地部署 Windows 与 WSL2 插件（保留目录句柄）</sub>
+  <sub>双击即用：自动释放内置 <code>Anti-Claude v3.1.14</code> 增强内核、补齐桌面快捷方式 <code>--remote-debugging-port=0</code>、拉起后台无窗守护进程，并同步原地部署 Windows 与 WSL2 插件（保留目录句柄）</sub>
 </p>
 
 ### 3. Prism 工作台核心视图（目录行号预览 · 多账号分层接力 · 官方自更新与上游雷达）
@@ -68,7 +68,7 @@
     </td>
     <td align="center" width="33%" valign="top">
       <img src="./assets/screenshots/workbench-upstream-radar.png" alt="官方一键自更新与精准中文上游生态雷达" width="100%" /><br />
-      <sub><b>官方一键更新 &amp; 7 源上游雷达</b><br />SHA-256 校验一键原地自更新；勾选候选变更后一键合并复制 Clean-room 评估融合指令</sub>
+      <sub><b>官方一键更新 &amp; 8 源上游雷达</b><br />SHA-256 校验一键原地自更新；勾选候选变更后一键合并复制 Clean-room 评估融合指令</sub>
     </td>
   </tr>
 </table>
@@ -115,10 +115,10 @@
 
 ```mermaid
 flowchart TB
-  subgraph PKG["Anti-Claude Prism Suite v0.9.9（单包独立完整版 · 零外部 npm 依赖）"]
-    K["第 1 层 · 内置增强内核与本地 CUA Broker<br/>vendor/anti-claude/ + native/win-cua/ (v3.1.13 + 四级防抢鼠执行器 + 全局 Esc 急刹)"]
+  subgraph PKG["Anti-Claude Prism Suite v1.0.0（单包独立完整版 · 零外部 npm 依赖）"]
+    K["第 1 层 · 内置增强内核与本地 CUA Broker<br/>vendor/anti-claude/ + native/win-cua/ (v3.1.14 + 四级防抢鼠执行器 + 全局 Esc 急刹)"]
     E["第 2 层 · 棱镜前端扩展 & Chrome/Edge MV3 扩展桥<br/>extensions/prism-suite*.{css,js} + extensions/chrome-cua-bridge/"]
-    P["第 3 层 · Prism 七合一工作台 & 双插件 MCP/Skills<br/>plugin/ (8 常驻工具) + plugin-cua/ (默认关闭 3 操控工具)"]
+    P["第 3 层 · Prism 八合一工作台 & 双插件 MCP/Skills<br/>plugin/ (8 常驻工具) + plugin-cua/ (默认关闭 3 操控工具)"]
   end
 
   K -->|"CDP 热注入 & 本地受控 Broker (/v1/cua)<br/>扩展热加载 / 用量统计 / UIA 窗口操控 / Native Messaging"| E
@@ -127,9 +127,9 @@ flowchart TB
 
 | 仓库目录 | 部署目标路径 | 职责说明 |
 | --- | --- | --- |
-| `vendor/anti-claude/` & `native/win-cua/` | `~/.gemini/antigravity/anti-claude/runtime/` | 内置 `Anti-Claude v3.1.13` MIT 内核 + 现场编译的 `bin/prism-win-cua.exe`（含 `.sha256`）、本地 CUA Broker、全局 `Esc` 急刹监听、无窗 `git` 状态缓存与 WSL↔Win 桥接 |
+| `vendor/anti-claude/` & `native/win-cua/` | `~/.gemini/antigravity/anti-claude/runtime/` | 内置 `Anti-Claude v3.1.14` MIT 内核 + 现场编译的 `bin/prism-win-cua.exe`（含 `.sha256`）、本地 CUA Broker、全局 `Esc` 急刹监听、无窗 `git` 状态缓存与 WSL↔Win 桥接 |
 | `extensions/` | `~/.gemini/antigravity/anti-claude/user/extensions/` & `.../prism-suite/chrome-bridge/` | 6 个桌面增强扩展文件 + 跨端口偏好种子 `prism-suite-00-prefs.js` + Chrome/Edge MV3 受控浏览器桥（固定 ID `lbmibnghmlnidfiihkegicaejaacmkca`） |
-| `plugin/` | `~/.gemini/config/plugins/prism-files/` | 原生 MCP App 七合一工作台（含「电脑操控」总控看板）、严格 8 个常驻模型可见工具、自动文件卡片规则与 3 个内置 `skills/` |
+| `plugin/` | `~/.gemini/config/plugins/prism-files/` | 原生 MCP App 八合一工作台（含「电脑操控」总控看板与「监控统计」全维账本）、严格 8 个常驻模型可见工具、自动文件卡片规则与 3 个内置 `skills/` |
 | `plugin-cua/` | `~/.gemini/config/plugins/prism-cua/` | **默认关闭（Default-Off）**的受控电脑与浏览器操控 MCP 插件（仅含 `cua_status` / `cua_observe` / `cua_act` 三个工具，平时零 Token 开销，按需启用） |
 | `installer/win/` | 编译产出 `dist/Anti-Claude-Prism-Suite-Setup.exe` | 纯 `.NET Framework 4.8` 原生单文件安装器（现场编译内嵌 `prism-win-cua.exe`，自动同步 Windows 与 WSL2 双插件环境） |
 
@@ -137,9 +137,9 @@ flowchart TB
 
 ## 核心功能详解
 
-### 一、内置增强版 `Anti-Claude v3.1.13` 内核与 Windows 原生适配
+### 一、内置增强版 `Anti-Claude v3.1.14` 内核与 Windows 原生适配
 
-1. **完整继承上游 `v3.1.13` 全部桌面能力**：
+1. **完整继承上游 `v3.1.14` 全部桌面能力**：
    - 右侧原生风格 **「概览（Overview）」面板**（工作区 Git 状态、上下文缓存命中率、一键 `/compact` 压缩、实时分池配额条、Sidechats 与连接器概览）；
    - 输入框底部 **上下文占用圆环**、**`tok/s · TTFT` 实时生成速率**、工具步骤展开计时器、长代码块折叠吸顶及 **Project 输入框拖拽/粘贴本地文件与目录**。
 2. **Windows / WSL2 深度原生化校准**：
@@ -169,9 +169,9 @@ flowchart TB
    - 提供 `<kbd>` 微立体键帽与文件变更/Artifact 卡片顶边 `1px` 光学高光、分屏拖拽条 `1px` 隐形极细微光线、输入框三态 `0fps` 语义边缘余晖（待确认琥珀金 / 异常珊瑚红 / 完工翡翠绿，聚焦即消退）及底栏紧凑 `5h · 7d` 双池额度胶囊；
    - 未折叠长代码块顶栏 Sticky 吸顶 + 收起时视口 `scrollTop` 防跳飞补偿，思考块中译文源码路径 `#L` 行号一键定位跳转；保留 WSL「在文件资源管理器中显示」路径修正、图片右键菜单、回复净拷与任意轮次 Session Fork。
 
-### 三、Prism 七合一工作台（窄栏 & 全局宽屏自适应 MCP App）
+### 三、Prism 八合一工作台（窄栏 & 全局宽屏自适应 MCP App）
 
-可通过左侧边栏 **`扩展插件 → Prism 工作台`**（全局宽屏视图）或顶栏右侧 **`工作台`**（右侧分屏视图）打开，支持 `Alt+1..7` 快捷切页，**再次点击同一入口（或点击全局页右上角 `↩ 返回对话`）即可立即关闭工作台并回到原对话**；所有页面的操作说明与提醒卡片**均支持点击 `× 不再显示` 持久隐藏，也可随时点击顶栏 `? 说明` 一键展开或恢复**：
+可通过左侧边栏 **`扩展插件 → Prism 工作台`**（全局宽屏视图）或顶栏右侧 **`工作台`** 直接无菜单打开，顶栏 8 个模块页签支持 **长按（220ms）拖动自由排序** 并自动联动 `Alt+1..8` 快捷切页，**再次点击同一入口（或点击全局页右上角 `↩ 返回对话`）即可立即关闭工作台并回到原对话**；所有页面的操作说明与提醒卡片**均支持点击 `× 不再显示` 持久隐藏，也可随时点击顶栏 `? 说明` 一键展开或恢复**：
 
 1. **Tab 1–3：`目录浏览` / `最近产物` / `收藏夹`（窄栏上下抽屉 · 宽屏 `>=820px` 左右主从分栏）**
    - 窄侧边栏下采用紧凑文件列表 + 底部可折叠预览抽屉；全局宽屏下自动切换为**桌面级左右主从双栏（左目录树列表 + 右实时预览/当前目录统计速览面板）**，支持键盘 `↑/↓` 上下移动即时防抖预览；
@@ -186,6 +186,9 @@ flowchart TB
 5. **Tab 7：`电脑操控`（CUA 受控总控看板 + 工具一键休眠开关 + 虚拟鼠标双档策略 + 扩展三步配置）**
    - **左栏（操控总控与扩展桥配置）**：实时显示本地 CUA Broker 在线状态、宿主 `prism-cua` 插件状态与四态流转（`未授权锁定 / 只读观察 / 键鼠操控中 / 等待人工接管`）及剩余租约倒计时，内置 **`🤖 AI 电脑操控工具按需开关`**（一键休眠/唤醒 `cua_*` 工具，日常编码零 Token 损耗）、**`✨ 智能无感礼让 / 🔒 严格后台零触鼠`** 虚拟鼠标双档切换开关、醒目的红色 **`🛑 立即收回全部操控权限`** 急停按钮，以及 **Chrome / Edge 136+ 受控扩展桥三步配置向导**；
    - **右栏（实时受控范围监控）**：同屏列出当前浏览器中用户显式点击授权（`ARMED`）的标签页清单及本机可观测桌面顶层窗口列表（标注前台、最小化防黑屏状态与窗口尺寸）。
+6. **Tab 8：`监控统计`（实时会话遥测 + 6 周期多维账本 + 三榜排行与导出 · 顶栏 8 页签长按拖拽排序）**
+   - **双子视图（`实时监控` / `用量统计`）**：支持与顶栏混合健康度遥测胶囊双向深层直达；实时视图呈现当前活跃会话的中位吞吐速度（`tok/s`）、首字延迟（`TTFT`）、缓存命中率、上下文构成进度条、等效 API 价值估算及单步趋势明细；用量统计支持 `24h / 7d / 30d / 90d / 365d / 全部` 6 档时间窗口、活动热力图、`模型 · 工作区 · 会话` 三榜切换及一键复制 Markdown / 导出 CSV；
+   - **后台 Worker 零卡顿架构与页签自定义排序**：底层 SQLite 扫描与增量账本聚合下沉至后台 `.unref()` `worker_threads` 执行（内置跨 WSL 9P 双重签名防撕裂校验），主线程 `0ms` 阻塞；工作台顶栏全部 8 个页签支持长按 `220ms` 横向拖拽排序并跨会话自动持久化（`Alt+1..8` 随新顺序动态映射）。
 
 ### 四、受控电脑与浏览器操控桥（Default-Off `prism-cua` · 可视化虚拟指针 · `Esc` 急刹 · Chrome MV3 桥）
 
@@ -215,7 +218,7 @@ flowchart TB
 | 工具名称 | 是否免配置 | 功能职责与安全边界 |
 | --- | --- | --- |
 | `show_files_inline` | **免配置开箱即用** | 在对话消息流内直接渲染交互式文件卡片（一键原生打开、复制路径、在资源管理器/访达高亮定位） |
-| `open_prism_files` | **免配置开箱即用** | 打开七合一 Prism 工作台，支持定位到指定目录、高亮文件或直达指定功能页签（含 `cua` 电脑操控页） |
+| `open_prism_files` | **免配置开箱即用** | 打开八合一 Prism 工作台，支持定位到指定目录、高亮文件或直达指定功能页签（含 `cua` 电脑操控页与 `telemetry` 监控统计页） |
 | `prism_memory_store` | **免配置开箱即用** | 写入本地双模记忆库（原生 `node:sqlite` WAL + FTS5 中英双语索引；若检测到底层为 WSL `/mnt/*` 9P/网络挂载盘自动重定向至原生 ext4 目录防坏库），自动脱敏凭据并维护 `catalog:master` |
 | `prism_memory_list` | **免配置开箱即用** | 按槽位标签（如 `handoff:<project>:<slot>` 或 `catalog:master`）严格按时间倒序读取最新交接记录 |
 | `prism_memory_search` | **免配置开箱即用** | 对本地历史交接记录与项目里程碑执行 FTS5 双语全文检索 |
@@ -248,7 +251,7 @@ flowchart TB
 
 1. 前往 [**GitHub Releases**](https://github.com/wushuai0802/anti-claude-prism-suite/releases/latest) 下载 **`Anti-Claude-Prism-Suite-Setup.exe`**（同时提供 `.sha256` 校验文件）；
 2. 双击运行，保持默认勾选：
-   - `内置 Anti-Claude v3.1.13 内核 + 棱镜扩展套件`（含 Chrome/Edge `chrome-bridge` 扩展目录与 `prism-win-cua.exe`）
+   - `内置 Anti-Claude v3.1.14 内核 + 棱镜扩展套件`（含 Chrome/Edge `chrome-bridge` 扩展目录与 `prism-win-cua.exe`）
    - `安装 Prism 工作台与受控电脑操控插件（prism-files + 默认关闭的 prism-cua）`
    - `同步安装至检测到的 WSL Antigravity 环境`（若本机装有 WSL2 会自动检出并勾选）
 3. 点击 **「一键安装 / 更新」**，完成后重启一次 Antigravity 即可全面启用。
@@ -266,7 +269,7 @@ flowchart TB
 git clone https://github.com/wushuai0802/anti-claude-prism-suite.git
 cd anti-claude-prism-suite
 
-# 一站式全量安装（内置 Anti-Claude v3.1.13 增强内核 + 棱镜扩展 + chrome-bridge + prism-files/prism-cua 双插件与内置 Skills）
+# 一站式全量安装（内置 Anti-Claude v3.1.14 增强内核 + 棱镜扩展 + chrome-bridge + prism-files/prism-cua 双插件与内置 Skills）
 node install.mjs
 ```
 
@@ -304,7 +307,7 @@ node install.mjs
 | 出站目标 | 触发功能 | 默认开关 | 发送内容范围 | 出站前脱敏保护 |
 | --- | --- | --- | --- | --- |
 | `translate.googleapis.com` / `clients5.google.com` | 思考过程双语中译、工作台上游雷达 Commit 摘要中译 | 思考中译默认开启（可随时关闭并自动清缓存）；雷达仅手动点开时触发 | 展开可见的英文思考段落（代码块、路径与标识符已替换为 `⟪P…⟫` 占位符）或公开仓库 Commit 标题 | **已启用**（自动脱敏密码、Token、API Key、OAuth 凭据与私钥） |
-| `api.github.com` / `github.com` | 工作台版本更新检查、7 源上游生态雷达 | 仅在工作台主动打开或点击检查时触发 | 公开 Release / Commit 查询请求（若本机已登录 `gh` CLI 则复用认证配额防 403） | 只读元数据请求，不含本地对话内容 |
+| `api.github.com` / `github.com` | 工作台版本更新检查、8 源上游生态雷达 | 仅在工作台主动打开或点击检查时触发 | 公开 Release / Commit 查询请求（若本机已登录 `gh` CLI 则复用认证配额防 403） | 只读元数据请求，不含本地对话内容 |
 | 用户自配的模型中枢网关 | `prism_ask_model` 跨模型会诊、`Tab` 下一步提问建议（配置网关后） | 会诊需手动配置；`Tab` 建议默认关闭 | 模型提交的会诊上下文，或最近一轮问答摘要（未配网关时 `Tab` 建议纯本地启发式运行） | **已启用**（统一敏感凭据脱敏 + IMDS/重定向拦截） |
 | 公网搜索引擎 / 远程记忆 MCP | 模型中枢可选代搜、可选外部记忆桥同步 | 均默认关闭 | 搜索查询词或已脱敏的槽位交接摘要 | **已启用**（凭据脱敏 + DNS 公网 IP 锁定 + 污点标记） |
 
@@ -326,17 +329,18 @@ node install.mjs
 
 ## 上游生态雷达与开源许可
 
-本仓库通过 [upstream.json](./upstream.json) 与 [plugin/server/upstream-radar.mjs](./plugin/server/upstream-radar.mjs) 持续追踪 7 个关联生态源演进，坚持 **「择优评估 · 用户拍板 · Clean-Room 实现 · 绝不照搬照抄」**：
+本仓库通过 [upstream.json](./upstream.json) 与 [plugin/server/upstream-radar.mjs](./plugin/server/upstream-radar.mjs) 持续追踪 8 个关联生态源演进，坚持 **「择优评估 · 用户拍板 · Clean-Room 实现 · 绝不照搬照抄」**：
 
 | 关联仓库 | 开源协议 | 关系定位与隔离边界 |
 | --- | --- | --- |
-| [`hongqi7/Anti-Claude`](https://github.com/hongqi7/Anti-Claude) | MIT | `host-runtime`：内嵌 `v3.1.13` 运行时底座并合入无窗子进程、Windows 快捷键校准、扩展热加载与双端桥接补丁，保留原作者 MIT 版权声明 |
+| [`hongqi7/Anti-Claude`](https://github.com/hongqi7/Anti-Claude) | MIT | `host-runtime`：内嵌 `v3.1.14` 运行时底座并合入无窗子进程、Windows 快捷键校准、扩展热加载与双端桥接补丁，保留原作者 MIT 版权声明 |
 | [`WhiteBr1ck/agy-powertools`](https://github.com/WhiteBr1ck/agy-powertools) | MIT | `feature-reference`：参考界面增量词条覆盖范围与防误报启动器思路 |
 | [`RMvdesi/obsidian-prism`](https://github.com/RMvdesi/obsidian-prism) | GPL-3.0 | `inspiration-only`：**严守 GPL Clean-Room 隔离红线**，仅从公开更新说明参考排版与动效构思，零源码接触或转写 |
 | [`anglee0323/agy-switch`](https://github.com/anglee0323/agy-switch) | MIT | `ecosystem-watch`：观察认证凭据目标名与格式变动信号 |
 | [`CursorTouch/Windows-MCP`](https://github.com/CursorTouch/Windows-MCP) | MIT | `cua-reference`：Clean-Room 参考无障碍树压缩与显式授权思路，严禁引入外部二进制或开启遥测 |
 | [`microsoft/playwright-mcp`](https://github.com/microsoft/playwright-mcp) | Apache-2.0 | `browser-cua-reference`：关注浏览器扩展桥协议与快照压缩策略（若复用代码片段须同步登记 `THIRD_PARTY_NOTICES.md`） |
 | [`Cassius-stack/antigravity-codex-computer-control`](https://github.com/Cassius-stack/antigravity-codex-computer-control) | MIT | `feature-reference`：Clean-Room 参考安全策略拦截与动作前后增量 diff 思路，排除任何预编译二进制 |
+| [`infinitex233/AGY-Monitor`](https://github.com/infinitex233/AGY-Monitor) | GPL-3.0 | `inspiration-only`：**严守 GPL Clean-Room 隔离红线**，仅从公开文档参考遥测指标维度与看板交互构思，零源码接触或转写 |
 
 - **本项目开源许可**：[MIT License](./LICENSE)（Copyright (c) 2026 wushuai0802）。
 - **第三方开源组件声明**：详见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。本项目为社区独立开源工具，不隶属于 Google LLC 或 Anthropic PBC。

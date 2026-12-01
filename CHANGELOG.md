@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.0 - 2026-12-01
+
+- **Clean-Room 实时会话遥测引擎、多周期用量账本与三层无感监控看板（[telemetry-engine.mjs](vendor/anti-claude/core/telemetry-engine.mjs) / [telemetry-analytics.mjs](plugin/server/telemetry-analytics.mjs) / [daemon.mjs](vendor/anti-claude/core/daemon.mjs) / [prism-suite-fx.js](extensions/prism-suite-fx.js) / [prism-suite-fx.css](extensions/prism-suite-fx.css) / [app.html](plugin/ui/app.html)）**：
+  - **顶栏紧凑遥测胶囊 + Bento 悬停速览卡 + 点击明细浮窗**：在不占对话空间的顶栏一行内实时呈现运行中任务数、纯吐字中位速度（`tok/s`，剔除推理思考阶段稀释）、首字延迟 `TTFT`、缓存命中率与上下文占用环；悬停展开 6 通道上下文窗口构成（系统指令 / 工具调用 / 模型回复 / 压缩摘要 / 用户输入 / 思考内容）与会话等效 API 费用，点击查看主会话及子代理单步明细（支持列表、2×2 SVG 点阵与趋势曲线一键切换）；
+  - **工作台新增第 8 大模块「监控统计」（窄栏 & 全屏宽屏自适应）**：内置 `⚡ 实时监控` 与 `📊 用量统计` 双视图，覆盖今天 / 24h / 7天 / 14天 / 30天 / 26周六档时间窗口、分时面积图与周活跃热力图、「模型排行 / 项目工作区 / 会话排行」三榜切换，以及一键复制 Markdown 报表与导出 CSV。
+- **后台 `worker_threads` 离主线程架构与全界面流式丝滑零卡顿加固（[telemetry-engine.mjs](vendor/anti-claude/core/telemetry-engine.mjs) / [daemon.mjs](vendor/anti-claude/core/daemon.mjs) / [prism-suite.js](extensions/prism-suite.js) / [prism-suite-fx.js](extensions/prism-suite-fx.js) / [prism-suite-fx.css](extensions/prism-suite-fx.css)）**：
+  - **SQLite 遥测全量移入 `.unref()` 后台 Worker 线程 + 世代锚点增量游标**：主事件循环零同步 SQLite 阻塞；引入跨 WSL 9P 双重文件签名防撕裂校验与首步世代指纹锚点（`/compact` 截断重写后自动无损重算），40MB+ 大库首刷由 `1,722ms` 降至 **`71.5ms`**、窗口切换 `8.3ms`、热路径 **`2.2ms`**，并在顶栏胶囊激活后自动停刷底栏重复 9P 轮询；
+  - **关闭态浮层零合成器开销与流式输入/滚动避让**：未展开的浮层强制设置 `visibility: hidden` 与 `backdrop-filter: none` 彻底释放毛玻璃离屏纹理；打字、IME 组合输入与滚动期间推迟非紧急 DOM 巡检并锁定 30fps 帧预算，大幅提升操作跟手度。
+- **工作台零菜单直开、右侧分屏防白屏自愈、深层模块定位与顶栏页签长按拖拽排序（[prism-suite.js](extensions/prism-suite.js) / [prism-suite-fx.js](extensions/prism-suite-fx.js) / [app.html](plugin/ui/app.html) / [index.mjs](plugin/server/index.mjs)）**：
+  - **一键零菜单直开工作台 & 右侧分屏白屏根治**：排除 `v2.37.0` 概览 `overview-panel-customize-trigger` 与 `titlebar-more-actions` 菜单误触，精确对接 `[data-testid="toggle-aux-sidebar"]` 与 `[data-side-panel-strip]` 实现无闪烁开关；针对宿主 `mcp-app-frame-slot` 定位器补充展开/收起几何同步脉冲与 `healMcpFrameSlotIfBlank()` 自愈守卫，彻底解决分屏切页白屏；
+  - **跨状态深层子模块定位与多实例可见性桥接**：点击 `工作台宽屏 ↗` 与 `项目/会话三榜与导出 ↗` 直接打开宽屏工作台并精准落位对应子视图与时间窗；升级多帧可见性感知桥接，防止后台 `0×0` 隐藏会话帧抢先消费 `ack` 或拦截 `telemetry-request`；
+  - **顶栏 8 页签长按拖动排序与 `Alt+1..8` 动态联动**：轻点 `< 220ms` 保持 `0ms` 切页响应，按住满 `220ms` 进入平滑 FLIP 拖拽排序（支持边缘自动滚屏与 `Esc` 取消），顺序通过 `localStorage` 与服务端 `update_state({ tabOrder })` 双层持久化，并实时更新 `Alt+1..8` 快捷键映射。
+- **内置内核升级 `Anti-Claude v3.1.14`（全面适配 `Antigravity v2.37.0`）与 8 源雷达同步（[runtime.js](vendor/anti-claude/core/runtime.js) / [i18n.json](vendor/anti-claude/core/i18n.json) / [custom.css](vendor/anti-claude/user/custom.css) / [custom.js](vendor/anti-claude/user/custom.js) / [upstream.json](upstream.json)）**：
+  - **完整兼容 `Antigravity v2.37.0`**：适配新版概览面板 `cards` 卡片容器与 `overview-panel-host-header` 顶栏，支持宿主原生/插件自定义主题自动让位（`data-ag-native-theme="1"`），在开启原生 `contextUsageIndicatorEnabled` 上下文指示器时自动退让防重（紧凑配额胶囊同步无缝回退锚点），补齐 `Feeds / Sidecars / Custom Theme / Artifact Width` 等 8 条新汉化词条，并新增 `AGY-Monitor` Clean-Room 灵感源追踪（共 8 源基线同步）。
+
 ## 0.9.9 - 2026-12-01
 
 - **伴随启动零句柄泄漏、快捷方式运行期无闪烁自愈与免 Node 切号守护保护（[companion-daemon.mjs](plugin/server/companion-daemon.mjs) / [vendor/anti-claude/install.mjs](vendor/anti-claude/install.mjs) / [daemon.mjs](vendor/anti-claude/core/daemon.mjs) / [ms-lnk.mjs](vendor/anti-claude/core/ms-lnk.mjs) / [relaunch-client.mjs](plugin/server/relaunch-client.mjs) / [PrismSuiteInstaller.cs](installer/win/PrismSuiteInstaller.cs)）**：

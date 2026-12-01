@@ -1810,5 +1810,13 @@
   "2. Screen Recording": "2. 屏幕录制",
   "Relaunch Antigravity to finish Screen Recording setup": "重启 Antigravity 以完成屏幕录制权限配置",
   "Legacy Light": "经典浅色",
-  "Legacy Dark": "经典深色"
+  "Legacy Dark": "经典深色",
+  "Feeds": "信息流",
+  "Sidecars": "后台服务",
+  "End Voice mode": "结束语音模式",
+  "Start Live Chat": "开启实时语音",
+  "End Live chat": "结束实时语音",
+  "Custom Theme": "自定义主题",
+  "Customize Theme": "自定义主题",
+  "Artifact Width": "成品显示宽度"
 }

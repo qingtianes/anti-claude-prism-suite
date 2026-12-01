@@ -9,8 +9,8 @@
       "license": "MIT",
       "absorptionPolicy": "compat-first-selective",
       "adoptionBoundary": "仅追踪 user/extensions 加载钩子、getUsageSummary/translateText 等扩展契约变化，不打包反编译核心逻辑。",
-      "baselineTag": "v3.1.13",
-      "baselineCommit": "43815d6",
+      "baselineTag": "v3.1.14",
+      "baselineCommit": "0eb3a56",
       "watchedPaths": [
         "core/daemon.mjs",
         "core/runtime.js",
@@ -147,6 +147,25 @@
         "native/",
         "install.sh",
         "uninstall.sh"
+      ]
+    },
+    "agyMonitor": {
+      "repo": "infinitex233/AGY-Monitor",
+      "role": "inspiration-only",
+      "license": "GPL-3.0",
+      "absorptionPolicy": "inspiration-only-no-code",
+      "adoptionBoundary": "Clean-Room 红线：仅参考公开遥测指标维度与图表交互创意供用户选择，严禁读取、复制或移植任何 GPL-3.0 源码。",
+      "baselineTag": "v1.2.6",
+      "baselineCommit": "c75ea5b",
+      "watchedPaths": [
+        "README.md",
+        "README.zh-CN.md",
+        "CHANGELOG.md"
+      ],
+      "excludedPaths": [
+        "sidecars/",
+        "pricing-catalog.json",
+        "assets/"
       ]
     }
   }

@@ -1,5 +1,5 @@
 /* ============================================================================
- * Anti-Claude Prism Suite v0.9.9 (Clean-Room Original, MIT)
+ * Anti-Claude Prism Suite v1.0.0 (Clean-Room Original, MIT)
  * Performance-first architecture:
  *   - Zero document.body MutationObserver (0.0ms typing latency in composer)
  *   - Stream ink observer attaches ONLY to [data-testid="autoscroll-viewport"]
@@ -12,7 +12,7 @@
     try { window.__agPrismSuiteDispose(); } catch {}
   }
 
-  const SUITE_VERSION = '0.9.9';
+  const SUITE_VERSION = '1.0.0';
   const REPO_RELEASES_API = 'https://api.github.com/repos/wushuai0802/anti-claude-prism-suite/releases/latest';
   const REPO_RELEASES_URL = 'https://github.com/wushuai0802/anti-claude-prism-suite/releases/latest';
   const STORAGE_KEY = 'ag_prism_suite_prefs_v1';
@@ -116,7 +116,8 @@
     longPasteToTxt: boolValidator,
     longPasteThreshold: (v) => (Number.isFinite(Number(v)) ? clampRangeInt(v, 500, 100000, 2000) : undefined),
     wslExplorerRevealFix: boolValidator,
-    fastWindowRestore: boolValidator
+    fastWindowRestore: boolValidator,
+    telemetryCapsuleMode: enumValidator(['topbar', 'both', 'composer', 'off'])
   });
 
   const MIN_USER_TS = 1_700_000_000_000;
@@ -710,6 +711,11 @@
     }
   }
 
+  let cachedActiveBoxEl = null;
+  let cachedActiveBoxAt = 0;
+  let cachedActiveVpEl = null;
+  let cachedActiveVpAt = 0;
+
   function getActiveInputBox(anchorEl = null) {
     if (anchorEl && anchorEl.closest) {
       const own = anchorEl.closest('[id="antigravity.agentSidePanelInputBox"]');
@@ -720,44 +726,89 @@
         if (inView && isElementRendered(inView)) return inView;
       }
     }
+    const now = Date.now();
+    if (
+      cachedActiveBoxEl &&
+      cachedActiveBoxEl.isConnected &&
+      !cachedActiveBoxEl.hidden &&
+      now - cachedActiveBoxAt < 750
+    ) {
+      return cachedActiveBoxEl;
+    }
     const allBoxes = Array.from(document.querySelectorAll('[id="antigravity.agentSidePanelInputBox"]'));
-    if (!allBoxes.length) return null;
+    if (!allBoxes.length) {
+      cachedActiveBoxEl = null;
+      return null;
+    }
     const pool = allBoxes.filter(isElementRendered);
-    if (!pool.length) return null;
-    if (pool.length === 1) return pool[0];
-
-    const ae = document.activeElement;
-    if (ae && ae.closest) {
-      const aeOwn = ae.closest('[id="antigravity.agentSidePanelInputBox"]');
-      if (aeOwn && pool.includes(aeOwn)) return aeOwn;
-      const aeView = ae.closest('[data-testid="conversation-view"]');
-      if (aeView) {
-        const aeBox = aeView.querySelector('[id="antigravity.agentSidePanelInputBox"]');
-        if (aeBox && pool.includes(aeBox)) return aeBox;
-      }
+    if (!pool.length) {
+      cachedActiveBoxEl = null;
+      return null;
     }
-    const cid = getActiveCascadeId();
-    if (cid) {
-      for (const b of pool) {
-        const v = b.closest('[data-testid="conversation-view"]');
-        if (v && v.getAttribute('data-cascade-id') === cid) return b;
+    let resolved = pool[pool.length - 1];
+    if (pool.length === 1) {
+      resolved = pool[0];
+    } else {
+      const ae = document.activeElement;
+      let picked = null;
+      if (ae && ae.closest) {
+        const aeOwn = ae.closest('[id="antigravity.agentSidePanelInputBox"]');
+        if (aeOwn && pool.includes(aeOwn)) picked = aeOwn;
+        else {
+          const aeView = ae.closest('[data-testid="conversation-view"]');
+          if (aeView) {
+            const aeBox = aeView.querySelector('[id="antigravity.agentSidePanelInputBox"]');
+            if (aeBox && pool.includes(aeBox)) picked = aeBox;
+          }
+        }
       }
+      if (!picked) {
+        const cid = getActiveCascadeId();
+        if (cid) {
+          for (const b of pool) {
+            const v = b.closest('[data-testid="conversation-view"]');
+            if (v && v.getAttribute('data-cascade-id') === cid) {
+              picked = b;
+              break;
+            }
+          }
+        }
+      }
+      if (picked) resolved = picked;
     }
-    return pool[pool.length - 1];
+    cachedActiveBoxEl = resolved;
+    cachedActiveBoxAt = now;
+    return resolved;
   }
 
   function getActiveViewportEl() {
+    const now = Date.now();
+    if (
+      cachedActiveVpEl &&
+      cachedActiveVpEl.isConnected &&
+      !cachedActiveVpEl.hidden &&
+      now - cachedActiveVpAt < 750
+    ) {
+      return cachedActiveVpEl;
+    }
     const box = getActiveInputBox();
     if (box && box.closest) {
       const view = box.closest('[data-testid="conversation-view"]');
       if (view) {
         const vp = view.querySelector('[data-testid="autoscroll-viewport"]');
-        if (vp && isElementRendered(vp)) return vp;
+        if (vp && isElementRendered(vp)) {
+          cachedActiveVpEl = vp;
+          cachedActiveVpAt = now;
+          return vp;
+        }
       }
     }
     const vps = Array.from(document.querySelectorAll('[data-testid="autoscroll-viewport"]'));
     const vis = vps.filter(isElementRendered);
-    return vis[vis.length - 1] || null;
+    const chosen = vis[vis.length - 1] || null;
+    cachedActiveVpEl = chosen;
+    cachedActiveVpAt = now;
+    return chosen;
   }
 
   function getUserTurnElements() {
@@ -4306,17 +4357,103 @@
   }
 
   /* ---- Sanitized Workbench Bridge (Main Window <-> Prism Files MCP App iframe) ---- */
-  const ALLOWED_BRIDGE_TABS = new Set(['browse', 'artifacts', 'pins', 'search', 'accounts']);
+  const ALLOWED_BRIDGE_TABS = new Set(['browse', 'artifacts', 'pins', 'search', 'models', 'accounts', 'cua', 'telemetry']);
+  const ALLOWED_BRIDGE_SUBVIEWS = new Set(['live', 'analytics']);
+  const ALLOWED_BRIDGE_RANK_TABS = new Set(['models', 'workspaces', 'sessions']);
   const bridgeSessionId = `ps-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   let bridgeTargetWin = null;
   let bridgeTargetOrigin = '*';
   let bridgeLastSeenAt = 0;
   let pendingWorkbenchTab = '';
   let pendingWorkbenchTabAt = 0;
+  let pendingWorkbenchNav = null;
   let pendingIntentId = '';
   let bridgeRetryTimers = [];
   let lastPushedQuotaSig = '';
   let lastPushedQuotaAt = 0;
+  const BRIDGE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const ALLOWED_BRIDGE_ANA_WINDOWS = new Set(['today', '24h', '7d', '14d', '30d', 'all']);
+  let cachedBridgeTelemetry = { activeCascadeId: '', liveData: null, gen: 0, observedAt: 0 };
+  const bridgeTelemetryInflight = new Map();
+
+  function sanitizeBridgeUuid(raw) {
+    const s = String(raw || '').trim();
+    return BRIDGE_UUID_RE.test(s) ? s.toLowerCase() : '';
+  }
+
+  function sanitizeBridgeNavOpts(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    return {
+      subView: ALLOWED_BRIDGE_SUBVIEWS.has(r.subView) ? r.subView : '',
+      anaWindow: ALLOWED_BRIDGE_ANA_WINDOWS.has(r.anaWindow) ? r.anaWindow : '',
+      rankTab: ALLOWED_BRIDGE_RANK_TABS.has(r.rankTab) ? r.rankTab : '',
+      preferFullPage: Boolean(r.preferFullPage)
+    };
+  }
+
+  function isHostIframeRendered(f, minWidth = 80) {
+    if (!f || !f.isConnected) return false;
+    const slot = f.closest && f.closest('[data-testid="mcp-app-frame-slot"]');
+    if (slot && slot.getAttribute('data-visible') === 'false') return false;
+    try {
+      const cs = window.getComputedStyle(f);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) return false;
+    } catch {}
+    const r = f.getBoundingClientRect();
+    const docW = document.documentElement ? document.documentElement.clientWidth : 0;
+    if (r.width === 0 && r.height === 0 && docW === 0) {
+      return true;
+    }
+    return r.width >= minWidth && r.height >= 60;
+  }
+
+  function isOwnedWindowVisible(win, minWidth = 80) {
+    const f = findOwningHostIframe(win);
+    return isHostIframeRendered(f, minWidth);
+  }
+
+  function broadcastToOwnedBridgeTargets(payload) {
+    const sent = new Set();
+    if (bridgeTargetWin) {
+      if (isOwnedIframeWindow(bridgeTargetWin) && isTrustedBridgeOrigin(bridgeTargetOrigin)) {
+        postBridgeMessage(bridgeTargetWin, payload, bridgeTargetOrigin);
+        sent.add(bridgeTargetWin);
+      } else {
+        bridgeTargetWin = null;
+      }
+    }
+    for (const [fw, orig] of bridgeFrameTargets) {
+      if (!fw || !isOwnedIframeWindow(fw)) {
+        bridgeFrameTargets.delete(fw);
+        continue;
+      }
+      if (sent.has(fw)) continue;
+      if (isTrustedBridgeOrigin(orig)) {
+        postBridgeMessage(fw, payload, orig);
+        sent.add(fw);
+      }
+    }
+  }
+
+  function pushTelemetryToBridge(payload = {}) {
+    if (!payload || typeof payload !== 'object') return;
+    const nextCid = sanitizeBridgeUuid(payload.activeCascadeId);
+    const hasLive = Boolean(payload.liveData && typeof payload.liveData === 'object' && payload.liveData.ok);
+    const prevCid = cachedBridgeTelemetry.activeCascadeId;
+    const nextLive = hasLive
+      ? payload.liveData
+      : (nextCid && nextCid !== prevCid ? null : cachedBridgeTelemetry.liveData);
+    cachedBridgeTelemetry = {
+      activeCascadeId: nextCid || (hasLive ? sanitizeBridgeUuid(payload.liveData.cascadeId) : prevCid),
+      liveData: nextLive,
+      gen: cachedBridgeTelemetry.gen + 1,
+      observedAt: Date.now()
+    };
+    broadcastToOwnedBridgeTargets({
+      type: 'telemetry-sync',
+      telemetry: cachedBridgeTelemetry
+    });
+  }
 
   let cachedLiveQuota = (() => {
     try {
@@ -4492,46 +4629,95 @@
     pendingIntentId = '';
     pendingWorkbenchTab = '';
     pendingWorkbenchTabAt = 0;
+    pendingWorkbenchNav = null;
   }
 
-  function dispatchSwitchTabWithRetry(targetTab) {
+  function collectVisibleCandidateFrameWindows(minWidth = 80) {
+    const wins = [];
+    const seen = new Set();
+    const pushIfVisible = (w) => {
+      if (!w || w === window || seen.has(w)) return;
+      try { if (w.closed) return; } catch { return; }
+      const f = findOwningHostIframe(w);
+      if (!isHostIframeRendered(f, minWidth)) return;
+      seen.add(w);
+      wins.push(w);
+    };
+    if (bridgeTargetWin) pushIfVisible(bridgeTargetWin);
+    for (const [fw] of bridgeFrameTargets) {
+      pushIfVisible(fw);
+    }
+    try {
+      const frames = document.querySelectorAll('iframe');
+      for (let i = 0; i < frames.length; i++) {
+        const f = frames[i];
+        if (!isHostIframeRendered(f, minWidth)) continue;
+        const cw = f.contentWindow;
+        if (cw && !seen.has(cw)) {
+          seen.add(cw);
+          wins.push(cw);
+        }
+        try {
+          const innerCount = cw && cw.frames ? cw.frames.length : 0;
+          for (let j = 0; j < Math.min(innerCount, 6); j++) {
+            const iw = cw.frames[j];
+            if (iw && !seen.has(iw)) {
+              seen.add(iw);
+              wins.push(iw);
+            }
+          }
+        } catch {}
+      }
+    } catch {}
+    return wins;
+  }
+
+  function dispatchSwitchTabWithRetry(targetTab, rawOpts = {}) {
     if (!targetTab || !ALLOWED_BRIDGE_TABS.has(targetTab)) return;
     clearBridgeRetryTimers();
-    const intentId = `nav-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const opts = sanitizeBridgeNavOpts(rawOpts);
+    const intentId = (pendingWorkbenchNav && pendingWorkbenchNav.tab === targetTab && Date.now() - pendingWorkbenchNav.createdAt < 4000 && pendingIntentId)
+      ? pendingIntentId
+      : `nav-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     pendingWorkbenchTab = targetTab;
     pendingWorkbenchTabAt = Date.now();
     pendingIntentId = intentId;
+    pendingWorkbenchNav = {
+      tab: targetTab,
+      subView: opts.subView,
+      anaWindow: opts.anaWindow,
+      rankTab: opts.rankTab,
+      preferFullPage: opts.preferFullPage,
+      intentId,
+      createdAt: pendingWorkbenchTabAt
+    };
 
     const sendAttempt = (attempt) => {
       if (disposed || pendingIntentId !== intentId) return;
       const reqId = `${intentId}-r${attempt}`;
-      if (bridgeTargetWin) {
-        postBridgeMessage(bridgeTargetWin, {
-          type: 'switch-tab',
-          intentId,
-          requestId: reqId,
-          tab: targetTab,
-          focus: true
-        }, bridgeTargetOrigin);
-      }
-      // Also broadcast discovery ping + switch-tab to candidate frames on early/retry attempts so hot-reloaded or nested frames pick it up
-      if (!bridgeTargetWin || attempt === 1 || attempt === 3) {
-        const wins = collectCandidateFrameWindows();
-        for (let i = 0; i < wins.length; i++) {
-          if (wins[i] === bridgeTargetWin) continue;
-          postBridgeMessage(wins[i], { type: 'bridge-ping', requestId: `p-${reqId}` }, '*');
-          postBridgeMessage(wins[i], {
-            type: 'switch-tab',
-            intentId,
-            requestId: reqId,
-            tab: targetTab,
-            focus: true
-          }, '*');
+      const minW = opts.preferFullPage ? Math.max(360, Math.round((window.innerWidth || 1000) * 0.42)) : 80;
+      const msgPayload = {
+        type: 'switch-tab',
+        intentId,
+        requestId: reqId,
+        tab: targetTab,
+        subView: opts.subView,
+        anaWindow: opts.anaWindow,
+        rankTab: opts.rankTab,
+        focus: true
+      };
+      const visWins = collectVisibleCandidateFrameWindows(minW);
+      for (let i = 0; i < visWins.length; i++) {
+        const w = visWins[i];
+        const orig = bridgeFrameTargets.get(w) || (w === bridgeTargetWin ? bridgeTargetOrigin : '*');
+        if (!orig || orig === '*') {
+          postBridgeMessage(w, { type: 'bridge-ping', requestId: `p-${reqId}` }, '*');
         }
+        postBridgeMessage(w, msgPayload, orig || '*');
       }
     };
 
-    const delays = [0, 100, 260, 600, 1100, 1800];
+    const delays = [0, 90, 220, 480, 900, 1600, 2600, 4000];
     for (let i = 0; i < delays.length; i++) {
       const idx = i;
       if (delays[i] === 0) {
@@ -4636,11 +4822,7 @@
     if (!force && sig === lastPushedQuotaSig && now - lastPushedQuotaAt < 60000) return;
     lastPushedQuotaSig = sig;
     lastPushedQuotaAt = now;
-    if (bridgeTargetWin) {
-      if (!isOwnedIframeWindow(bridgeTargetWin) || !postBridgeMessage(bridgeTargetWin, { type: 'quota-sync', quota: stripQuotaEmailForBridge(live) }, bridgeTargetOrigin)) {
-        bridgeTargetWin = null;
-      }
-    }
+    broadcastToOwnedBridgeTargets({ type: 'quota-sync', quota: stripQuotaEmailForBridge(live) });
   }
 
   function onWorkbenchBridgeMessage(event) {
@@ -4656,37 +4838,136 @@
     if (data.type === 'ready' || data.type === 'bridge-pong') {
       if (!isOwnedIframeWindow(src)) return;
       bridgeFrameTargets.set(src, replyOrigin);
-      if (data.role !== 'inline-card') {
+      const srcVisible = isOwnedWindowVisible(src, 80);
+      if (data.role !== 'inline-card' && (srcVisible || !bridgeTargetWin || !isOwnedWindowVisible(bridgeTargetWin, 80))) {
         bridgeTargetWin = src;
         bridgeTargetOrigin = replyOrigin;
         bridgeLastSeenAt = Date.now();
       }
       const liveNow = sanitizeQuotaPayload(getQuotaState()) || (cachedLiveQuota && (cachedLiveQuota.pct5h !== null || cachedLiveQuota.pct7d !== null) ? cachedLiveQuota : null);
+      const minNavW = pendingWorkbenchNav?.preferFullPage ? Math.max(360, Math.round((window.innerWidth || 1000) * 0.42)) : 80;
+      const canConsumeNav = data.role !== 'inline-card' && isOwnedWindowVisible(src, minNavW);
       const wantTab =
-        data.role !== 'inline-card' && pendingWorkbenchTab && Date.now() - pendingWorkbenchTabAt < 8000 && ALLOWED_BRIDGE_TABS.has(pendingWorkbenchTab)
+        canConsumeNav && pendingWorkbenchTab && Date.now() - pendingWorkbenchTabAt < 15000 && ALLOWED_BRIDGE_TABS.has(pendingWorkbenchTab)
           ? pendingWorkbenchTab
           : '';
       postBridgeMessage(src, {
         type: 'init-sync',
         switchTab: wantTab,
+        subView: wantTab && pendingWorkbenchNav ? pendingWorkbenchNav.subView : '',
+        anaWindow: wantTab && pendingWorkbenchNav ? pendingWorkbenchNav.anaWindow : '',
+        rankTab: wantTab && pendingWorkbenchNav ? pendingWorkbenchNav.rankTab : '',
         intentId: wantTab ? (pendingIntentId || `init-${Date.now().toString(36)}`) : '',
         focus: Boolean(wantTab),
         quota: stripQuotaEmailForBridge(liveNow),
-        theme: getCurrentThemeBridgePayload()
+        theme: getCurrentThemeBridgePayload(),
+        telemetry: (cachedBridgeTelemetry.activeCascadeId || cachedBridgeTelemetry.liveData) ? cachedBridgeTelemetry : null
       }, replyOrigin);
+      return;
+    }
+
+    if (data.type === 'telemetry-request') {
+      if (data.role === 'inline-card' || !isOwnedIframeWindow(src)) return;
+      if (!isTrustedBridgeOrigin(replyOrigin)) return;
+      bridgeFrameTargets.set(src, replyOrigin);
+      if (isOwnedWindowVisible(src, 80)) {
+        bridgeTargetWin = src;
+        bridgeTargetOrigin = replyOrigin;
+        bridgeLastSeenAt = Date.now();
+      }
+      const requestId = String(data.requestId || '').slice(0, 64);
+      const seq = Number.isSafeInteger(data.seq) ? data.seq : 0;
+      const subView = data.subView === 'analytics' ? 'analytics' : 'live';
+      if (!requestId || typeof window.__agProjectCall !== 'function') {
+        postBridgeMessage(src, {
+          type: 'telemetry-response',
+          requestId,
+          seq,
+          subView,
+          ok: false,
+          error: 'daemon_rpc_unavailable'
+        }, replyOrigin);
+        return;
+      }
+      const rpcAction = subView === 'analytics' ? 'getTelemetryAnalytics' : 'getTelemetryLive';
+      const rpcArgs = subView === 'analytics'
+        ? {
+            window: ALLOWED_BRIDGE_ANA_WINDOWS.has(data.anaWindow) ? data.anaWindow : 'today',
+            force: Boolean(data.force)
+          }
+        : {
+            cascadeId: sanitizeBridgeUuid(data.cascadeId) || cachedBridgeTelemetry.activeCascadeId || '',
+            targetAgentId: data.targetAgentId === 'main' ? 'main' : (sanitizeBridgeUuid(data.targetAgentId) || 'main'),
+            limitSteps: Math.max(12, Math.min(60, Number(data.limitSteps) || 48))
+          };
+      const flightKey = `${rpcAction}:${JSON.stringify(rpcArgs)}`;
+      let flight = bridgeTelemetryInflight.get(flightKey);
+      if (!flight) {
+        flight = Promise.resolve(window.__agProjectCall(rpcAction, rpcArgs, 12000))
+          .finally(() => {
+            if (bridgeTelemetryInflight.get(flightKey) === flight) {
+              bridgeTelemetryInflight.delete(flightKey);
+            }
+          });
+        bridgeTelemetryInflight.set(flightKey, flight);
+      }
+      flight
+        .then((res) => {
+          if (disposed || !isOwnedIframeWindow(src)) return;
+          postBridgeMessage(src, {
+            type: 'telemetry-response',
+            requestId,
+            seq,
+            subView,
+            ok: Boolean(res && res.ok),
+            result: res || null,
+            error: String(res?.error || '')
+          }, replyOrigin);
+        })
+        .catch((err) => {
+          if (disposed || !isOwnedIframeWindow(src)) return;
+          postBridgeMessage(src, {
+            type: 'telemetry-response',
+            requestId,
+            seq,
+            subView,
+            ok: false,
+            result: null,
+            error: String(err?.message || err || 'bridge_rpc_failed')
+          }, replyOrigin);
+        });
       return;
     }
 
     if (data.type === 'ack') {
       if (!isOwnedIframeWindow(src)) return;
-      bridgeTargetWin = src;
-      bridgeTargetOrigin = replyOrigin;
-      bridgeLastSeenAt = Date.now();
-      if (data.ok && pendingIntentId && data.intentId === pendingIntentId) {
-        pendingIntentId = '';
-        pendingWorkbenchTab = '';
-        pendingWorkbenchTabAt = 0;
-        clearBridgeRetryTimers();
+      bridgeFrameTargets.set(src, replyOrigin);
+      const minAckW = pendingWorkbenchNav?.preferFullPage ? Math.max(360, Math.round((window.innerWidth || 1000) * 0.42)) : 80;
+      const ackFromVisibleTarget = isOwnedWindowVisible(src, minAckW);
+      if (ackFromVisibleTarget) {
+        bridgeTargetWin = src;
+        bridgeTargetOrigin = replyOrigin;
+        bridgeLastSeenAt = Date.now();
+      }
+      if (data.ok && pendingIntentId && data.intentId === pendingIntentId && ackFromVisibleTarget) {
+        clearPendingWorkbenchNav();
+      } else if (
+        !data.ok &&
+        data.error === 'invalid-tab' &&
+        pendingIntentId &&
+        data.intentId === pendingIntentId &&
+        pendingWorkbenchTab &&
+        ALLOWED_BRIDGE_TABS.has(pendingWorkbenchTab) &&
+        isOwnedWindowVisible(src, 80) &&
+        !isFullPageWorkbenchActive()
+      ) {
+        // Self-heal stale side-panel cached workbench (e.g. old 7-tab app.html lacking 'telemetry'): promote to fresh full-page workbench!
+        const savedTab = pendingWorkbenchTab;
+        const savedOpts = pendingWorkbenchNav ? Object.assign({}, pendingWorkbenchNav, { preferFullPage: true }) : { preferFullPage: true };
+        const rightTab = findWorkbenchEntry(document, { skipSidebar: true });
+        if (rightTab) closeAuxWorkbenchTab(rightTab);
+        openFullPageWorkbenchDirect();
+        dispatchSwitchTabWithRetry(savedTab, savedOpts);
       }
       return;
     }
@@ -5058,17 +5339,42 @@
     const rel = e.relatedTarget;
     if (!rel || !tipTarget.contains(rel)) hideCustomTooltip();
   }
-  document.addEventListener('mouseover', onTipOver, true);
-  document.addEventListener('mouseout', onTipOut, true);
-  document.addEventListener('focusin', onTipOver, true);
-  document.addEventListener('focusout', hideCustomTooltip, true);
-  document.addEventListener('scroll', hideCustomTooltip, true);
+  let lastUserScrollAt = 0;
+  let scrollAttrClearTimer = 0;
+
+  function isUserActivelyScrolling() {
+    return Date.now() - lastUserScrollAt < 280;
+  }
+
+  function onPassiveDocScroll() {
+    lastUserScrollAt = Date.now();
+    if (tipTarget) hideCustomTooltip();
+    const html = document.documentElement;
+    if (html && html.getAttribute('data-ag-ps-scrolling') !== '1') {
+      html.setAttribute('data-ag-ps-scrolling', '1');
+    }
+    if (scrollAttrClearTimer) clearTimeout(scrollAttrClearTimer);
+    scrollAttrClearTimer = setTimeout(() => {
+      scrollAttrClearTimer = 0;
+      if (document.documentElement) {
+        document.documentElement.removeAttribute('data-ag-ps-scrolling');
+      }
+    }, 240);
+  }
+
+  document.addEventListener('mouseover', onTipOver, { capture: true, passive: true });
+  document.addEventListener('mouseout', onTipOut, { capture: true, passive: true });
+  document.addEventListener('focusin', onTipOver, { capture: true, passive: true });
+  document.addEventListener('focusout', hideCustomTooltip, { capture: true, passive: true });
+  document.addEventListener('scroll', onPassiveDocScroll, { capture: true, passive: true });
   onCleanup(() => {
+    if (scrollAttrClearTimer) clearTimeout(scrollAttrClearTimer);
+    if (document.documentElement) document.documentElement.removeAttribute('data-ag-ps-scrolling');
     document.removeEventListener('mouseover', onTipOver, true);
     document.removeEventListener('mouseout', onTipOut, true);
     document.removeEventListener('focusin', onTipOver, true);
     document.removeEventListener('focusout', hideCustomTooltip, true);
-    document.removeEventListener('scroll', hideCustomTooltip, true);
+    document.removeEventListener('scroll', onPassiveDocScroll, true);
     if (tipEl) tipEl.remove();
     tipEl = null;
   });
@@ -5629,16 +5935,83 @@
     ? window.location.pathname
     : '';
 
+  function rememberActiveConversationPath() {
+    const p = window.location.pathname || '';
+    if (/^\/c\/[A-Za-z0-9_-]{6,}/.test(p)) {
+      lastChatConvPath = p;
+      try {
+        sessionStorage.setItem('ag_prism_last_conv_v1', JSON.stringify({ path: p, ts: Date.now() }));
+      } catch {}
+    }
+  }
+
+  let slotSyncTimers = [];
+  let lastSlotHealAt = 0;
+
+  function clearSlotSyncTimers() {
+    while (slotSyncTimers.length) {
+      clearTimeout(slotSyncTimers.pop());
+    }
+  }
+
+  function pulseHostResizeForSlotSync() {
+    if (disposed) return;
+    try {
+      window.dispatchEvent(new Event('resize'));
+    } catch {}
+  }
+
+  function scheduleRouteToolbarSync() {
+    for (const ms of [65, 240]) {
+      slotSyncTimers.push(setTimeout(() => {
+        if (!disposed) syncToolbarButtons();
+      }, ms));
+    }
+  }
+
+  function syncMcpFrameSlotGeometry() {
+    clearSlotSyncTimers();
+    pulseHostResizeForSlotSync();
+    for (const ms of [65, 190, 440]) {
+      slotSyncTimers.push(setTimeout(pulseHostResizeForSlotSync, ms));
+    }
+  }
+
+  function healMcpFrameSlotIfBlank() {
+    if (disposed) return;
+    const now = Date.now();
+    if (now - lastSlotHealAt < 1200) return;
+    const spOpen = document.querySelector('[data-side-panel-open="true"], [data-aux-pane-open="true"]');
+    if (!spOpen) return;
+    const mcpSlot = spOpen.querySelector('[data-side-panel-body] [data-testid="mcp-app-slot"]');
+    if (!mcpSlot || !mcpSlot.isConnected) return;
+    const sr = mcpSlot.getBoundingClientRect();
+    if (sr.width < 80 || sr.height < 80) return;
+    const visibleFrameSlots = document.querySelectorAll('[data-testid="mcp-app-frame-slot"][data-visible="true"]');
+    let hasAlignedSlot = false;
+    for (let i = 0; i < visibleFrameSlots.length; i++) {
+      const fr = visibleFrameSlots[i].getBoundingClientRect();
+      if (fr.width >= 80 && fr.height >= 80 && Math.abs(fr.left - sr.left) < 24) {
+        hasAlignedSlot = true;
+        break;
+      }
+    }
+    if (!hasAlignedSlot) {
+      lastSlotHealAt = now;
+      syncMcpFrameSlotGeometry();
+    }
+  }
+  onCleanup(clearSlotSyncTimers);
+
   function isOwnedWorkbenchFrameVisible(minWidthRatio = 0.08) {
     try {
       const frames = document.querySelectorAll('iframe');
       const minW = Math.max(80, (window.innerWidth || 1000) * minWidthRatio);
       for (let i = 0; i < frames.length; i++) {
         const f = frames[i];
-        if (!f.isConnected) continue;
-        const r = f.getBoundingClientRect();
-        if (r.width < minW || r.height < 80) continue;
+        if (!isHostIframeRendered(f, minW)) continue;
         if (bridgeTargetWin && f.contentWindow === bridgeTargetWin) return true;
+        if (bridgeFrameTargets.has(f.contentWindow)) return true;
         const meta = `${f.title || ''} ${f.getAttribute('aria-label') || ''} ${f.name || ''} ${f.src || ''}`;
         if (/prism[-_\s]*(?:files|工作台|workbench)/i.test(meta)) return true;
       }
@@ -5648,6 +6021,14 @@
 
   function isAuxWorkbenchTabActive(tabEl) {
     if (!tabEl || !tabEl.isConnected) return false;
+    const strip = tabEl.closest && tabEl.closest('[data-side-panel-strip]');
+    if (strip) {
+      const activeId = strip.getAttribute('data-active-tab-id') || '';
+      const tabId = tabEl.getAttribute('data-tab-id') || '';
+      if (activeId && tabId) {
+        return activeId === tabId;
+      }
+    }
     const check = (el) =>
       Boolean(
         el &&
@@ -5712,14 +6093,24 @@
   }
 
   function findSidePanelToggleButton(toolbar) {
+    const exactBtn = document.querySelector('button[data-testid="toggle-aux-sidebar"], [role="button"][data-testid="toggle-aux-sidebar"]');
+    if (exactBtn && exactBtn.isConnected) {
+      const r = exactBtn.getBoundingClientRect();
+      const docW = document.documentElement ? document.documentElement.clientWidth : 0;
+      if ((r.width > 0 && r.height > 0) || docW === 0) return exactBtn;
+    }
     const scope = toolbar || document.querySelector('[data-testid="pane-titlebar-toolbar"]');
     if (!scope) return null;
     const buttons = Array.from(scope.querySelectorAll('button')).filter(
-      (b) => b.isConnected && !b.classList.contains('ag-ps-tb-btn') && b.getAttribute('data-testid') !== 'toggle-overview-panel'
+      (b) =>
+        b.isConnected &&
+        !b.classList.contains('ag-ps-tb-btn') &&
+        b.getAttribute('data-testid') !== 'toggle-overview-panel' &&
+        b.getAttribute('data-testid') !== 'titlebar-more-actions'
     );
     const matched = buttons.find((b) => {
       const lbl = `${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''} ${b.getAttribute('data-testid') || ''}`;
-      return /Side\s*Panel|Auxiliary\s*Pane|侧边面板|辅助看板|右侧边栏|aux[-_]?pane/i.test(lbl);
+      return /Side\s*Panel|Auxiliary\s*Pane|侧边面板|辅助看板|右侧边栏|aux[-_]?pane|aux[-_]?sidebar/i.test(lbl);
     });
     if (matched) return matched;
     // If there is a single non-menu native icon button at the right end of pane-titlebar-toolbar, it is Toggle Side Panel
@@ -5867,21 +6258,21 @@
         ? targetRow
         : (targetRow.querySelector('a[href^="/c/"], a, button, [role="button"]') || targetRow);
       safeClickElement(clickable);
-      setTimeout(syncToolbarActiveStates, 90);
+      scheduleRouteToolbarSync();
       return true;
     }
     if (savedConvPath && /^\/c\/[A-Za-z0-9_-]{6,}/.test(savedConvPath)) {
       try {
         window.history.pushState({}, '', savedConvPath);
         window.dispatchEvent(new PopStateEvent('popstate'));
-        setTimeout(syncToolbarActiveStates, 90);
+        scheduleRouteToolbarSync();
         return true;
       } catch {}
     }
     try {
       if (window.history.length > 1) {
         window.history.back();
-        setTimeout(syncToolbarActiveStates, 90);
+        scheduleRouteToolbarSync();
         return true;
       }
     } catch {}
@@ -5893,18 +6284,40 @@
     return false;
   }
 
+  function isSidePanelExpanded() {
+    if (document.querySelector('[data-side-panel-open="true"], [data-aux-pane-open="true"]')) {
+      return true;
+    }
+    const exactToggle = document.querySelector('[data-testid="toggle-aux-sidebar"]');
+    if (exactToggle && exactToggle.getAttribute('aria-expanded') === 'false') {
+      return false;
+    }
+    return !exactToggle;
+  }
+
   function toggleOrClosePrismWorkbench() {
     if (isFullPageWorkbenchActive()) {
       return returnFromFullPageWorkbench();
     }
     const rightTab = findWorkbenchEntry(document, { skipSidebar: true });
     if (rightTab && isAuxWorkbenchTabActive(rightTab)) {
-      if (closeAuxWorkbenchTab(rightTab)) return true;
-    }
-    if (isOwnedWorkbenchFrameVisible(0.12)) {
       const toggleSideBtn = findSidePanelToggleButton();
       if (toggleSideBtn) {
         safeClickElement(toggleSideBtn);
+        syncMcpFrameSlotGeometry();
+        setTimeout(syncToolbarActiveStates, 90);
+        return true;
+      }
+      if (closeAuxWorkbenchTab(rightTab)) {
+        syncMcpFrameSlotGeometry();
+        return true;
+      }
+    }
+    if (isSidePanelExpanded() && isOwnedWorkbenchFrameVisible(0.12)) {
+      const toggleSideBtn = findSidePanelToggleButton();
+      if (toggleSideBtn) {
+        safeClickElement(toggleSideBtn);
+        syncMcpFrameSlotGeometry();
         setTimeout(syncToolbarActiveStates, 90);
         return true;
       }
@@ -5925,6 +6338,8 @@
       e.stopPropagation();
       if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
       returnFromFullPageWorkbench();
+    } else {
+      rememberActiveConversationPath();
     }
   }
   document.addEventListener('click', onSidebarWorkbenchToggleCapture, true);
@@ -5932,46 +6347,49 @@
 
   function findWorkbenchEntry(root = document, { skipSidebar = false } = {}) {
     if (!root || !root.querySelectorAll) return null;
+    if (skipSidebar && root === document && !isSidePanelExpanded()) {
+      return null;
+    }
+    const docW = document.documentElement ? document.documentElement.clientWidth : 0;
+    if (skipSidebar && root === document) {
+      const exactStripTab = document.querySelector('[data-side-panel-strip] [data-tab-id*="prism-files"]');
+      if (exactStripTab && exactStripTab.isConnected) {
+        const sr = exactStripTab.getBoundingClientRect();
+        if ((sr.width > 0 && sr.height > 0) || docW === 0) return exactStripTab;
+      }
+    }
     const candidates = root.querySelectorAll('button, a, [role="tab"], [role="button"], [role="menuitem"], [role="option"]');
     for (const el of candidates) {
-      if (!el.isConnected || el.closest('#ag-ps-popover, #ag-ps-outline, [data-testid="autoscroll-viewport"]')) continue;
+      if (!el.isConnected || el.closest('#ag-ps-popover, #ag-ps-outline, [data-testid="autoscroll-viewport"], [data-testid="overview-panel"]')) continue;
       if (el.id === 'ag-ps-btn-workbench' || el.id === 'ag-ps-btn-suite' || el.id === 'ag-ps-btn-outline') continue;
       const r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) continue;
-      if (skipSidebar && !el.closest('[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]') && (el.closest('aside, nav, .bg-sidebar, [data-testid*="sidebar" i]') || r.left < 280)) {
+      if ((r.width <= 0 || r.height <= 0) && docW > 0) continue;
+      if (skipSidebar && !el.closest('[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]') && (el.closest('aside, nav, .bg-sidebar, [data-testid*="sidebar" i]') || (docW > 0 && r.left < 280))) {
         continue;
       }
       const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
       const aria = String(el.getAttribute('aria-label') || el.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
-      if ((txt.length <= 28 && /Prism\s*(?:工作台|文件)/i.test(txt)) || /Prism\s*(?:工作台|文件)/i.test(aria)) {
+      const tabId = String(el.getAttribute('data-tab-id') || '');
+      if (
+        (txt.length <= 28 && /Prism\s*(?:工作台|文件)/i.test(txt)) ||
+        /Prism\s*(?:工作台|文件)/i.test(aria) ||
+        /prism-files/i.test(tabId)
+      ) {
         return el;
       }
     }
     return null;
   }
 
-  function hoverAndClickMenuItem(el) {
-    if (!el) return;
-    for (const type of ['pointerenter', 'pointermove', 'mouseover', 'mouseenter']) {
-      try {
-        const Evt = type.startsWith('pointer') && typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
-        el.dispatchEvent(new Evt(type, { bubbles: true, cancelable: true }));
-      } catch {}
+  function hasConversationAuxWorkbenchSlot() {
+    const cid = sanitizeBridgeUuid(getActiveCascadeId());
+    const slots = document.querySelectorAll('[data-testid="mcp-app-frame-slot"][data-frame-key*="prism-files"]');
+    for (let i = 0; i < slots.length; i++) {
+      const fk = String(slots[i].getAttribute('data-frame-key') || '');
+      if (fk.startsWith('global:')) continue;
+      if (!cid || fk.toLowerCase().includes(cid)) return true;
     }
-    safeClickElement(el);
-  }
-
-  function findMoreToolbarButton(toolbar) {
-    if (!toolbar) return null;
-    const menuBtn = toolbar.querySelector('button[aria-haspopup="menu"]:not(.ag-ps-tb-btn)');
-    if (menuBtn) return menuBtn;
-    const buttons = Array.from(toolbar.querySelectorAll('button')).filter(
-      (b) => b.isConnected && !b.classList.contains('ag-ps-tb-btn') && b.getAttribute('data-testid') !== 'toggle-overview-panel'
-    );
-    return buttons.find((b) => {
-      const lbl = `${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''}`;
-      return /more|更多|menu|菜单|action|选项/i.test(lbl);
-    }) || null;
+    return false;
   }
 
   function findRightPaneExtensionPickerButton() {
@@ -5979,175 +6397,195 @@
     const candidates = document.querySelectorAll('button, [role="button"]');
     for (const b of candidates) {
       if (!b.isConnected || b.classList.contains('ag-ps-tb-btn')) continue;
-      if (b.closest('#ag-ps-popover, #ag-ps-outline, aside, nav, .bg-sidebar, [data-testid="autoscroll-viewport"]')) continue;
+      if (
+        b.closest(
+          '#ag-ps-popover, #ag-ps-outline, aside, nav, .bg-sidebar, [data-testid="autoscroll-viewport"], [data-testid="overview-panel"], [data-testid="pane-titlebar-toolbar"]'
+        )
+      ) {
+        continue;
+      }
+      const tid = String(b.getAttribute('data-testid') || '');
+      if (tid === 'overview-panel-customize-trigger' || tid === 'titlebar-more-actions' || tid === 'side-panel-new-tab-button' || tid === 'toggle-aux-sidebar' || tid === 'toggle-maximize-pane') {
+        continue;
+      }
       const r = b.getBoundingClientRect();
       if (r.width <= 0 || r.height <= 0 || r.left < minLeft || r.top > 110) continue;
       const lbl = `${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''} ${b.textContent || ''}`.replace(/\s+/g, ' ').trim();
-      if (/UI\s*Extensions|Show\s*or\s*Hide\s*Extensions|界面扩展|显示或隐藏扩展|扩展插件|Plugins|Add\s*Tab|New\s*Tab|添加|更多|\+/i.test(lbl) || b.getAttribute('aria-haspopup') === 'menu') {
-        if (!b.closest('[data-testid="pane-titlebar-toolbar"]')) {
-          return b;
-        }
+      if (/UI\s*Extensions|Show\s*or\s*Hide\s*Extensions|界面扩展|显示或隐藏扩展|扩展插件/i.test(lbl)) {
+        return b;
       }
     }
     return null;
   }
 
-  function trySidebarFallback() {
-    const fallback = findSidebarWorkbenchEntry();
-    if (!fallback) return false;
+  function openFullPageWorkbenchDirect() {
+    rememberActiveConversationPath();
     if (isFullPageWorkbenchActive()) {
+      syncMcpFrameSlotGeometry();
+      scheduleRouteToolbarSync();
+      return true;
+    }
+    const sbEntry = findSidebarWorkbenchEntry() || document.querySelector('[data-testid="plugin-sidebar-mcp-app-item"], a[href*="/view/mcp-app/"][href*="prism-files"]');
+    if (sbEntry && sbEntry.isConnected) {
+      safeClickElement(sbEntry);
+      syncMcpFrameSlotGeometry();
+      scheduleRouteToolbarSync();
+      return true;
+    }
+    try {
+      window.history.pushState({}, '', '/view/mcp-app/prism-files_files/open_prism_files');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      syncMcpFrameSlotGeometry();
+      scheduleRouteToolbarSync();
+      return true;
+    } catch {}
+    return false;
+  }
+
+  function trySidebarFallback({ forceFullPage = false } = {}) {
+    rememberActiveConversationPath();
+    const fallback = findSidebarWorkbenchEntry() || document.querySelector('[data-testid="plugin-sidebar-mcp-app-item"], a[href*="/view/mcp-app/"][href*="prism-files"]');
+    if (!fallback) return false;
+    if (!forceFullPage && isFullPageWorkbenchActive()) {
       return returnFromFullPageWorkbench();
     }
-    // Check if row exposes an inline "Open in Side Panel" button first
-    const row = fallback.closest('.agy-sidebar-row, li, div') || fallback.parentElement;
-    if (row) {
-      for (const b of row.querySelectorAll('button, [role="button"]')) {
-        const lbl = `${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''}`;
-        if (/Side\s*Panel|side\s*pane|侧边面板|侧边栏中打开|分屏/i.test(lbl)) {
-          safeClickElement(b);
-          return true;
+    if (!forceFullPage) {
+      // Check if row exposes an inline "Open in Side Panel" button first
+      const row = fallback.closest('.agy-sidebar-row, li, div') || fallback.parentElement;
+      if (row) {
+        for (const b of row.querySelectorAll('button, [role="button"]')) {
+          const lbl = `${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''}`;
+          if (/Side\s*Panel|side\s*pane|侧边面板|侧边栏中打开|分屏/i.test(lbl)) {
+            safeClickElement(b);
+            syncMcpFrameSlotGeometry();
+            scheduleRouteToolbarSync();
+            return true;
+          }
         }
       }
     }
     // Strictly use safeClickElement (el.click() only, NEVER pointerdown!) so @dnd-kit never drags the sidebar item!
     safeClickElement(fallback);
+    syncMcpFrameSlotGeometry();
+    scheduleRouteToolbarSync();
     return true;
   }
 
-  function openPrismWorkbenchQuick(targetTab = '') {
+  function openPrismWorkbenchQuick(targetTab = '', navOpts = {}) {
     const wantTab = targetTab && ALLOWED_BRIDGE_TABS.has(targetTab) ? targetTab : '';
-    if (!wantTab) {
+    const opts = sanitizeBridgeNavOpts(navOpts);
+
+    if (!wantTab && !opts.preferFullPage) {
       if (toggleOrClosePrismWorkbench()) {
         clearPendingWorkbenchNav();
         return true;
       }
       clearPendingWorkbenchNav();
-    } else {
-      dispatchSwitchTabWithRetry(wantTab);
     }
 
-    // 1. Prioritize already-open right-side aux pane tab (strictly skipping left global sidebar)
-    const rightTab = findWorkbenchEntry(document, { skipSidebar: true });
-    if (rightTab) {
-      safeClickElement(rightTab);
+    rememberActiveConversationPath();
+
+    // Explicit widescreen jump (e.g. "工作台宽屏 ↗"): go straight to Full-Page Widescreen Workbench with zero menus!
+    if (opts.preferFullPage) {
+      if (wantTab) {
+        dispatchSwitchTabWithRetry(wantTab, opts);
+      }
+      const opened = openFullPageWorkbenchDirect();
       if (wantTab) {
         bridgeRetryTimers.push(setTimeout(() => {
-          if (!disposed && pendingIntentId) broadcastBridgePing();
-        }, 160));
+          if (!disposed && pendingIntentId) dispatchSwitchTabWithRetry(wantTab, opts);
+        }, 120));
+      }
+      if (!opened) {
+        const rightTab = findWorkbenchEntry(document, { skipSidebar: true });
+        if (rightTab) {
+          safeClickElement(rightTab);
+          syncMcpFrameSlotGeometry();
+          return true;
+        }
+      }
+      return opened;
+    }
+
+    if (wantTab) {
+      dispatchSwitchTabWithRetry(wantTab, opts);
+    }
+
+    // 1. If Full-Page Workbench is already active and we want a specific tab, keep it active and switch tabs in-place
+    if (wantTab && isFullPageWorkbenchActive()) {
+      syncMcpFrameSlotGeometry();
+      setTimeout(syncToolbarActiveStates, 80);
+      return true;
+    }
+
+    // 2. Prioritize already-open right-side aux pane tab (strictly skipping left global sidebar & overview panel)
+    const rightTab = findWorkbenchEntry(document, { skipSidebar: true });
+    if (rightTab) {
+      if (!isAuxWorkbenchTabActive(rightTab)) {
+        safeClickElement(rightTab);
+      }
+      syncMcpFrameSlotGeometry();
+      if (wantTab) {
+        bridgeRetryTimers.push(setTimeout(() => {
+          if (!disposed && pendingIntentId) dispatchSwitchTabWithRetry(wantTab, opts);
+        }, 140));
       }
       setTimeout(syncToolbarActiveStates, 80);
       return true;
     }
 
-    if (workbenchOpening) return false;
+    // 3. If Side Panel is currently collapsed AND this conversation already has a cached Prism Workbench aux slot,
+    //    re-expand Side Panel directly (0 menus!) and activate the tab + sync slot geometry.
+    const sidePanelOpen = Boolean(document.querySelector('[data-side-panel-open="true"], [data-aux-pane-open="true"]'));
     const toolbar = document.querySelector('[data-testid="pane-titlebar-toolbar"]');
     const sideToggleBtn = findSidePanelToggleButton(toolbar);
-    const moreBtn = findMoreToolbarButton(toolbar);
-
-    workbenchOpening = true;
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    (async () => {
-      try {
-        const searchOpenMenusAndClick = async (loops = 6) => {
-          let subTrigger = null;
-          for (let i = 0; i < loops; i++) {
-            await sleep(55);
-            if (disposed) return true;
-            const poppers = document.querySelectorAll('[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]');
-            for (const m of poppers) {
-              const directItem = findWorkbenchEntry(m, { skipSidebar: false });
-              if (directItem) {
-                safeClickElement(directItem);
-                setTimeout(syncToolbarActiveStates, 90);
-                return true;
-              }
-              const items = m.querySelectorAll('[role="menuitem"], [role="option"], button');
-              for (const it of items) {
-                const t = String(it.textContent || '').replace(/\s+/g, ' ').trim();
-                if (/扩展插件|界面扩展|UI\s*Extensions|Show\s*or\s*Hide\s*Extensions|Plugins|Extensions/i.test(t)) {
-                  subTrigger = it;
-                  break;
-                }
-              }
-              if (subTrigger) break;
-            }
-            if (subTrigger) break;
-          }
-          if (subTrigger) {
-            hoverAndClickMenuItem(subTrigger);
-            for (let j = 0; j < 6; j++) {
-              await sleep(60);
-              if (disposed) return true;
-              const poppers = document.querySelectorAll('[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]');
-              for (const m of poppers) {
-                const target = findWorkbenchEntry(m, { skipSidebar: false });
-                if (target) {
-                  safeClickElement(target);
-                  setTimeout(syncToolbarActiveStates, 90);
-                  return true;
-                }
-              }
-            }
-          }
-          return false;
-        };
-
-        // 2a. Expand right Side Panel first if collapsed, then check its tab strip & extension picker
-        let sidePanelOpenedByUs = false;
-        if (sideToggleBtn && !isFullPageWorkbenchActive() && !findRightPaneExtensionPickerButton()) {
+    if (!sidePanelOpen && sideToggleBtn && hasConversationAuxWorkbenchSlot()) {
+      if (workbenchOpening) return false;
+      workbenchOpening = true;
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      (async () => {
+        try {
           safeClickElement(sideToggleBtn);
-          sidePanelOpenedByUs = true;
-          for (let k = 0; k < 5; k++) {
+          syncMcpFrameSlotGeometry();
+          for (let k = 0; k < 6; k++) {
             await sleep(55);
             if (disposed) return;
-            if (isOwnedWorkbenchFrameVisible(0.12)) {
-              setTimeout(syncToolbarActiveStates, 60);
-              return;
-            }
-            const newlyMountedRightTab = findWorkbenchEntry(document, { skipSidebar: true });
-            if (newlyMountedRightTab) {
-              safeClickElement(newlyMountedRightTab);
+            const mountedRightTab = findWorkbenchEntry(document, { skipSidebar: true });
+            if (mountedRightTab) {
+              if (!isAuxWorkbenchTabActive(mountedRightTab)) {
+                safeClickElement(mountedRightTab);
+              }
+              syncMcpFrameSlotGeometry();
+              if (wantTab) dispatchSwitchTabWithRetry(wantTab, opts);
               setTimeout(syncToolbarActiveStates, 80);
               return;
             }
           }
-        }
-
-        const rightPickerBtn = findRightPaneExtensionPickerButton();
-        if (rightPickerBtn) {
-          triggerRadixMenuOpen(rightPickerBtn);
-          if (await searchOpenMenusAndClick(6)) return;
-          try {
-            (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-          } catch {}
-        }
-
-        // 2b. Try toolbar ⋮ overflow menu if present
-        if (moreBtn) {
-          triggerRadixMenuOpen(moreBtn);
-          if (await searchOpenMenusAndClick(6)) return;
-          try {
-            (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-          } catch {}
-        }
-
-        // Re-collapse empty Side Panel if we opened it and Prism wasn't inside it
-        if (sidePanelOpenedByUs && sideToggleBtn && !isOwnedWorkbenchFrameVisible(0.12)) {
-          safeClickElement(sideToggleBtn);
-          await sleep(40);
-        }
-
-        if (!disposed) {
-          // 3. Clean fallback to global Workbench entry (using safeClickElement -> zero drag sensor activation!)
-          if (!trySidebarFallback()) {
-            showJumpToast('未检测到已启用的 Prism 工作台插件，请先在插件管理中启用 prism-files');
+          if (!isOwnedWorkbenchFrameVisible(0.12) && !disposed) {
+            trySidebarFallback({ forceFullPage: Boolean(wantTab) });
+            if (wantTab) dispatchSwitchTabWithRetry(wantTab, opts);
           }
+        } finally {
+          workbenchOpening = false;
         }
-      } finally {
-        workbenchOpening = false;
+      })();
+      return true;
+    }
+
+    // 4. Direct zero-menu open via Prism Workbench plugin entry (never opens Overview customize menu or More Actions menu!)
+    const openedFallback = trySidebarFallback({ forceFullPage: Boolean(wantTab) });
+    if (openedFallback) {
+      if (wantTab) {
+        bridgeRetryTimers.push(setTimeout(() => {
+          if (!disposed && pendingIntentId) dispatchSwitchTabWithRetry(wantTab, opts);
+        }, 140));
       }
-    })();
-    return true;
+      setTimeout(syncToolbarActiveStates, 90);
+      return true;
+    }
+
+    showJumpToast('未检测到已启用的 Prism 工作台插件，请先在插件管理中启用 prism-files');
+    return false;
   }
 
   function syncToolbarButtons() {
@@ -6281,33 +6719,44 @@
     document.removeEventListener('compositionend', onImeEnd, true);
   });
 
+  let deferredInteractTimer = 0;
+
   function onNavClickHint(e) {
     if (disposed) return;
     const t = e.target;
     if (!t || !t.closest) return;
     if (t.closest('[data-testid="conversation-row-sidebar"], .ag-recent-row, .bg-sidebar, [role="navigation"], aside, nav, [role="tab"], .agy-aux-tab')) {
+      cachedActiveBoxEl = null;
+      cachedActiveVpEl = null;
       if (navSwitchTimer) clearTimeout(navSwitchTimer);
+      // Let React complete route/tab paint first so click feels instant
       navSwitchTimer = setTimeout(() => {
         navSwitchTimer = 0;
         if (!disposed) tickAll();
-      }, 65);
+      }, 170);
     }
   }
   document.addEventListener('click', onNavClickHint, { capture: true, passive: true });
   onCleanup(() => {
     if (navSwitchTimer) clearTimeout(navSwitchTimer);
+    if (deferredInteractTimer) clearTimeout(deferredInteractTimer);
     document.removeEventListener('click', onNavClickHint, true);
   });
 
   function tickAll() {
     if (disposed || document.hidden) return;
+    const curSearch = window.location.search || '';
+    const pathChanged = window.location.pathname !== lastPath || curSearch !== lastSearch;
+    if (pathChanged) {
+      cachedActiveBoxEl = null;
+      cachedActiveVpEl = null;
+    }
     const curBox = getActiveInputBox();
     // Detect SPA conversation switch (URL pathname/search change OR cached multi-view inputBox switch)
     if (/^\/c\/[A-Za-z0-9_-]{6,}/.test(window.location.pathname || '')) {
       lastChatConvPath = window.location.pathname;
     }
-    const curSearch = window.location.search || '';
-    if (window.location.pathname !== lastPath || curSearch !== lastSearch || (curBox && curBox !== lastActiveBox)) {
+    if (pathChanged || (curBox && curBox !== lastActiveBox)) {
       lastPath = window.location.pathname;
       lastSearch = curSearch;
       lastActiveBox = curBox;
@@ -6325,10 +6774,19 @@
     }
     const busy = isAgentGenerating();
     syncStreamObserver(busy);
-    // Defer non-urgent DOM scans while user is actively typing or using Windows/CJK IME composition
-    if (isImeComposing || (isUserActivelyTyping() && !busy)) return;
+    // Defer non-urgent DOM/layout scans whenever user is typing, composing IME, or scrolling — INCLUDING during active streaming (busy=true)!
+    if (isImeComposing || isUserActivelyTyping() || isUserActivelyScrolling()) {
+      if (!deferredInteractTimer) {
+        deferredInteractTimer = setTimeout(() => {
+          deferredInteractTimer = 0;
+          if (!disposed && !document.hidden) tickAll();
+        }, 460);
+      }
+      return;
+    }
     syncToolbarButtons();
     syncWorkbenchTooltip();
+    healMcpFrameSlotIfBlank();
     syncMascotDock(busy);
     ensureOverviewObserver();
     syncUsageExtraMount();
@@ -6479,12 +6937,14 @@
     isBusy: isAgentGenerating,
     isDark: isCurrentlyDark,
     isTyping: isUserActivelyTyping,
+    isScrolling: isUserActivelyScrolling,
     getInputBoxEl: getActiveInputBox,
     getComposerEl,
     getViewportEl: getActiveViewportEl,
     getThemeAccent,
     getQuotaState,
     getConversationNav: getConversationNavSnapshot,
+    pushTelemetryBridge: pushTelemetryToBridge,
     openWorkbench: openPrismWorkbenchQuick,
     showToast: showJumpToast,
     refreshPopover: () => {

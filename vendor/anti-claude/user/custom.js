@@ -831,6 +831,140 @@
 
   let lastSyncTs = 0;
   let pendingSyncHasNonChatMut = true;
+  /* ---- v2.37+ Native Custom Theme / Plugin Theme Auto-Yield ----
+   * Antigravity v2.37+ exposes `customThemeSeedsProvider` (`light` / `dark` CustomThemeSeeds)
+   * on `SettingsSyncedStateProvider`. When the active mode has a non-empty preset or custom
+   * seed color (mirroring native `ZBc`), set `html[data-ag-native-theme="1"]` so Anti-Claude's
+   * hardcoded Claude palette yields automatically while typography & UX modules keep working. */
+  let cachedNativeThemeProviders = null;
+  let nativeThemeLastMissTs = 0;
+  let nativeThemeUnsubs = [];
+
+  function hasActiveCustomThemeSeed(seed) {
+    if (!seed || typeof seed !== 'object') return false;
+    if (typeof seed.preset === 'string' && seed.preset.trim() !== '') return true;
+    return Boolean(
+      seed.background ||
+      seed.foregroundOverride ||
+      seed.primary ||
+      seed.primaryForegroundOverride ||
+      seed.codeForegroundOverride
+    );
+  }
+
+  function clearNativeThemeSubs() {
+    for (const fn of nativeThemeUnsubs) {
+      try {
+        fn();
+      } catch {}
+    }
+    nativeThemeUnsubs = [];
+  }
+
+  function bindNativeThemeProviderSubs(prov) {
+    clearNativeThemeSubs();
+    const bind = (p) => {
+      if (!p || typeof p.onDidChange !== 'function') return;
+      try {
+        const sub = p.onDidChange(() => {
+          if (!disposed) syncNativeCustomThemeYield();
+        });
+        if (typeof sub === 'function') nativeThemeUnsubs.push(sub);
+        else if (sub && typeof sub.dispose === 'function') nativeThemeUnsubs.push(() => sub.dispose());
+      } catch {}
+    };
+    if (prov) {
+      bind(prov.customThemeSeedsProvider);
+      bind(prov.themeModeProvider);
+    }
+  }
+
+  function discoverNativeThemeProviders() {
+    if (
+      typeof window === 'object' &&
+      window &&
+      window.__ag_test_theme_providers &&
+      window.__ag_test_theme_providers.customThemeSeedsProvider
+    ) {
+      if (cachedNativeThemeProviders !== window.__ag_test_theme_providers) {
+        cachedNativeThemeProviders = window.__ag_test_theme_providers;
+        nativeThemeLastMissTs = 0;
+        bindNativeThemeProviderSubs(cachedNativeThemeProviders);
+      }
+      return cachedNativeThemeProviders;
+    }
+    if (
+      cachedNativeThemeProviders &&
+      cachedNativeThemeProviders.customThemeSeedsProvider &&
+      typeof cachedNativeThemeProviders.customThemeSeedsProvider.getState === 'function'
+    ) {
+      return cachedNativeThemeProviders;
+    }
+    if (!cachedNativeThemeProviders && Date.now() - nativeThemeLastMissTs < 5000) return null;
+    const root = document.getElementById('root') || (document.body && document.body.firstElementChild);
+    if (!root) return null;
+    const fk = Object.keys(root).find((k) => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
+    const start = fk ? root[fk] : null;
+    if (!start) return null;
+    const queue = [start];
+    const seen = new Set();
+    let steps = 0;
+    const isThemeCtx = (cand) =>
+      Boolean(
+        cand &&
+        typeof cand === 'object' &&
+        cand.customThemeSeedsProvider &&
+        typeof cand.customThemeSeedsProvider.getState === 'function'
+      );
+    while (queue.length && steps < 600) {
+      const f = queue.shift();
+      if (!f || seen.has(f)) continue;
+      seen.add(f);
+      steps++;
+      const mp = f.memoizedProps;
+      if (mp && isThemeCtx(mp.value)) {
+        cachedNativeThemeProviders = mp.value;
+        bindNativeThemeProviderSubs(mp.value);
+        return mp.value;
+      }
+      if (f.child) queue.push(f.child);
+      if (f.sibling) queue.push(f.sibling);
+    }
+    nativeThemeLastMissTs = Date.now();
+    return null;
+  }
+
+  function syncNativeCustomThemeYield() {
+    if (disposed || !document.documentElement) return false;
+    const prov = discoverNativeThemeProviders();
+    let active = false;
+    if (prov && prov.customThemeSeedsProvider && typeof prov.customThemeSeedsProvider.getState === 'function') {
+      try {
+        const seeds = prov.customThemeSeedsProvider.getState();
+        const isDark =
+          document.documentElement.getAttribute('data-ag-theme-mode') === 'dark' ||
+          Boolean(document.body && (document.body.classList.contains('dark') || document.body.classList.contains('theme-dark')));
+        const activeSeed = seeds && typeof seeds === 'object' ? (isDark ? seeds.dark : seeds.light) : null;
+        active = hasActiveCustomThemeSeed(activeSeed);
+      } catch {
+        active = false;
+      }
+    }
+    const cur = document.documentElement.getAttribute('data-ag-native-theme') === '1';
+    if (active !== cur) {
+      if (active) document.documentElement.setAttribute('data-ag-native-theme', '1');
+      else document.documentElement.removeAttribute('data-ag-native-theme');
+    }
+    return active;
+  }
+
+  function teardownNativeThemeYield() {
+    clearNativeThemeSubs();
+    cachedNativeThemeProviders = null;
+    nativeThemeLastMissTs = 0;
+    if (document.documentElement) document.documentElement.removeAttribute('data-ag-native-theme');
+  }
+
   function syncStepStream(fromObserver = false) {
     rafPending = false;
     if (disposed) return;
@@ -887,6 +1021,7 @@
     }
     syncModelTriggerDisplay();
     if (runFullChrome) {
+      syncNativeCustomThemeYield();
       syncBrowserHoleFlags();
       syncSidebarEnhancements();
       syncProjectsWorkspace();
@@ -2622,9 +2757,37 @@
       : L('当前会话暂无上下文消耗 · 点击查看套餐限额', 'No context usage yet · Click for plan usage');
   }
 
+  function isNativeContextIndicatorActive(inputBox) {
+    try {
+      const ps = discoverPrefStore();
+      if (ps && typeof ps.getState === 'function') {
+        const st = ps.getState();
+        if (st && typeof st.getPrefValue === 'function' && st.getPrefValue('contextUsageIndicatorEnabled') === true) {
+          return true;
+        }
+      }
+    } catch {}
+    if (inputBox && typeof inputBox.querySelector === 'function') {
+      const nativeInd = inputBox.querySelector(
+        '[data-testid*="context-usage"]:not(#ag-claude-ctx-ring), [data-testid*="context-indicator"]:not(#ag-claude-ctx-ring), button[aria-label*="context window" i]:not(#ag-claude-ctx-ring), button[aria-label*="context usage" i]:not(#ag-claude-ctx-ring)'
+      );
+      if (nativeInd) return true;
+    }
+    return false;
+  }
+
   function ensureComposerContextRing() {
     const inputBox = getActiveInputBox();
     if (!inputBox) return;
+
+    /* v2.37+ native "Context and quota indicator" (`contextUsageIndicatorEnabled`):
+       step aside automatically when enabled so the composer never shows duplicate rings. */
+    if (isNativeContextIndicatorActive(inputBox)) {
+      const oldRing = document.getElementById('ag-claude-ctx-ring');
+      if (oldRing) oldRing.remove();
+      if (typeof closeQuotaPopover === 'function' && quotaPopoverOpen) closeQuotaPopover();
+      return;
+    }
 
     /* On the Home `/` screen, the composer has a top project/location row that ALSO matches
        `div.flex.min-w-0.flex-1.items-center`; anchor off `model-selector-trigger` first so the
@@ -3544,7 +3707,9 @@
     if (ps && typeof ps.onDidChange === 'function') {
       try {
         const sub = ps.onDidChange(() => {
-          if (!disposed && modelPopoverOpen) renderModelPopovers();
+          if (disposed) return;
+          if (modelPopoverOpen) renderModelPopovers();
+          if (FEAT.contextRing) ensureComposerContextRing();
         });
         if (typeof sub === 'function') prefStoreUnsub = sub;
         else if (sub && typeof sub.dispose === 'function') prefStoreUnsub = () => sub.dispose();
@@ -15465,8 +15630,14 @@
       panel.setAttribute('data-ag-ov-enhanced', '1');
     }
 
+    const panelChildren = Array.from(panel.children);
     const scrollBody =
-      Array.from(panel.children).find((ch) => ch.classList && ch.classList.contains('overflow-y-auto')) || panel.children[1];
+      panelChildren.find((ch) => ch.classList && ch.classList.contains('overflow-y-auto')) ||
+      panelChildren.find(
+        (ch) => ch.getAttribute && ch.getAttribute('data-testid') !== 'overview-panel-host-header' && ch !== panel.firstElementChild
+      ) ||
+      panelChildren[1] ||
+      panelChildren[0];
     if (!scrollBody) return;
 
     let sectionsEl = document.getElementById('ag-claude-ov-sections');
@@ -15477,16 +15648,43 @@
 
     for (const child of Array.from(scrollBody.children)) {
       if (child.id === 'ag-claude-ov-sections') continue;
-      if (child.querySelector && child.querySelector('button[data-testid^="overview-panel-row-"]')) {
+      const tid = child.getAttribute ? child.getAttribute('data-testid') : '';
+      if (tid === 'overview-panel-host-header') {
+        if (child.getAttribute('data-ag-ov-host-header') !== '1') child.setAttribute('data-ag-ov-host-header', '1');
+        child.removeAttribute('data-ag-ov-card-shell');
+        child.removeAttribute('data-ag-ov-shortcuts');
+        child.removeAttribute('data-ag-ov-native-artifact');
+        child.removeAttribute('data-ag-ov-native-tail');
+      } else if (tid === 'overview-panel-overview-card') {
+        /* v2.37+ cards layout wraps the Overview titlebar + customize button + inner shortcut rows
+           inside <section data-testid="overview-panel-overview-card">. Keep the card shell intact
+           and promote only its inner row wrapper to the 4-tile shortcut grid. */
+        if (child.getAttribute('data-ag-ov-card-shell') !== '1') child.setAttribute('data-ag-ov-card-shell', '1');
+        child.removeAttribute('data-ag-ov-host-header');
+        child.removeAttribute('data-ag-ov-shortcuts');
+        child.removeAttribute('data-ag-ov-native-artifact');
+        child.removeAttribute('data-ag-ov-native-tail');
+        const firstRow = child.querySelector('button[data-testid^="overview-panel-row-"]');
+        const rowWrap = firstRow && firstRow.parentElement && firstRow.parentElement !== child ? firstRow.parentElement : null;
+        if (rowWrap && rowWrap.getAttribute('data-ag-ov-shortcuts') !== '1') {
+          rowWrap.setAttribute('data-ag-ov-shortcuts', '1');
+        }
+      } else if (child.querySelector && child.querySelector('button[data-testid^="overview-panel-row-"]')) {
         if (child.getAttribute('data-ag-ov-shortcuts') !== '1') child.setAttribute('data-ag-ov-shortcuts', '1');
+        child.removeAttribute('data-ag-ov-host-header');
+        child.removeAttribute('data-ag-ov-card-shell');
         child.removeAttribute('data-ag-ov-native-artifact');
         child.removeAttribute('data-ag-ov-native-tail');
       } else if (isNativeArtifactOverviewBlock(child)) {
         if (child.getAttribute('data-ag-ov-native-artifact') !== '1') child.setAttribute('data-ag-ov-native-artifact', '1');
+        child.removeAttribute('data-ag-ov-host-header');
+        child.removeAttribute('data-ag-ov-card-shell');
         child.removeAttribute('data-ag-ov-shortcuts');
         child.removeAttribute('data-ag-ov-native-tail');
       } else {
         if (child.getAttribute('data-ag-ov-native-tail') !== '1') child.setAttribute('data-ag-ov-native-tail', '1');
+        child.removeAttribute('data-ag-ov-host-header');
+        child.removeAttribute('data-ag-ov-card-shell');
         child.removeAttribute('data-ag-ov-shortcuts');
         child.removeAttribute('data-ag-ov-native-artifact');
       }
@@ -15531,6 +15729,8 @@
     const sectionsEl = document.getElementById('ag-claude-ov-sections');
     if (sectionsEl) sectionsEl.remove();
     document.querySelectorAll('[data-ag-ov-enhanced]').forEach((el) => el.removeAttribute('data-ag-ov-enhanced'));
+    document.querySelectorAll('[data-ag-ov-host-header]').forEach((el) => el.removeAttribute('data-ag-ov-host-header'));
+    document.querySelectorAll('[data-ag-ov-card-shell]').forEach((el) => el.removeAttribute('data-ag-ov-card-shell'));
     document.querySelectorAll('[data-ag-ov-shortcuts]').forEach((el) => el.removeAttribute('data-ag-ov-shortcuts'));
     document.querySelectorAll('[data-ag-ov-native-artifact]').forEach((el) => el.removeAttribute('data-ag-ov-native-artifact'));
     document.querySelectorAll('[data-ag-ov-native-tail]').forEach((el) => el.removeAttribute('data-ag-ov-native-tail'));
@@ -15788,6 +15988,7 @@
     clearSidebarHideNativeProjects();
     teardownCustomizationsEnhancement();
     teardownOverviewPanel();
+    teardownNativeThemeYield();
     if (prefStoreUnsub) {
       try {
         prefStoreUnsub();

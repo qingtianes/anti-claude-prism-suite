@@ -313,12 +313,12 @@
       }
       if (lightDecls.length > 0) {
         blocks.push(
-          `html[data-ag-os]:not([data-ag-theme-mode="dark"]):not(:has(> body.dark)), html[data-ag-os]:not([data-ag-theme-mode="dark"]) body:not(.dark) { ${lightDecls.join(' ')} }`
+          `html[data-ag-os]:not([data-ag-native-theme="1"]):not([data-ag-theme-mode="dark"]):not(:has(> body.dark)), html[data-ag-os]:not([data-ag-native-theme="1"]):not([data-ag-theme-mode="dark"]) body:not(.dark) { ${lightDecls.join(' ')} }`
         );
       }
       if (darkDecls.length > 0) {
         blocks.push(
-          `html[data-ag-os][data-ag-theme-mode="dark"], html[data-ag-os][data-ag-theme-mode="dark"] body, html[data-ag-os]:has(> body.dark), html[data-ag-os] body.dark { ${darkDecls.join(' ')} }`
+          `html[data-ag-os]:not([data-ag-native-theme="1"])[data-ag-theme-mode="dark"], html[data-ag-os]:not([data-ag-native-theme="1"])[data-ag-theme-mode="dark"] body, html[data-ag-os]:not([data-ag-native-theme="1"]):has(> body.dark), html[data-ag-os]:not([data-ag-native-theme="1"]) body.dark { ${darkDecls.join(' ')} }`
         );
       }
       const nextCss = blocks.join('\n');
@@ -334,6 +334,11 @@
 
   function syncNativeWindowChrome(isDark) {
     if (IS_SWARM_PLUGIN_FRAME) return;
+    if (document.documentElement && document.documentElement.getAttribute('data-ag-native-theme') === '1') {
+      window.__ag_last_curtain_hex = '';
+      window.__ag_last_overlay_sig = '';
+      return;
+    }
     try {
       const bgHex = isDark ? '#212120' : '#FFFFFF';
       const sidebarHex = isDark ? '#191918' : '#F9F9F8';
@@ -363,7 +368,7 @@
       if (el) el.remove();
     }
     applyThemeVars({}, {});
-    for (const attr of ['data-ag-theme-mode', 'data-ag-page-type', 'data-ag-os', 'data-ag-ux-lang', 'data-ag-custom-font-size', 'data-ag-cjk-scale']) {
+    for (const attr of ['data-ag-theme-mode', 'data-ag-native-theme', 'data-ag-page-type', 'data-ag-os', 'data-ag-ux-lang', 'data-ag-custom-font-size', 'data-ag-cjk-scale']) {
       document.documentElement.removeAttribute(attr);
     }
     if (document.body) restoreAllTranslations(document.body);

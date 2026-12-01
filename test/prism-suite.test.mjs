@@ -864,6 +864,12 @@ test('v0.5.0 selective Upstream Radar keeps root/plugin upstream.json identical 
       if (url.includes('Cassius-stack/antigravity-codex-computer-control/commits')) {
         return { ok: true, json: async () => [{ sha: parsed.upstreams.macCodexCua.baselineCommit + '0000', commit: { message: 'sync', committer: { date: '2026-11-15T00:00:00Z' } } }] };
       }
+      if (url.includes('infinitex233/AGY-Monitor/releases')) {
+        return { ok: true, json: async () => [{ tag_name: parsed.upstreams.agyMonitor.baselineTag }] };
+      }
+      if (url.includes('infinitex233/AGY-Monitor/commits')) {
+        return { ok: true, json: async () => [{ sha: parsed.upstreams.agyMonitor.baselineCommit + '0000', commit: { message: 'sync', committer: { date: '2026-11-30T00:00:00Z' } } }] };
+      }
       return { ok: false, status: 404, headers: { get: () => null } };
     };
 
@@ -1528,7 +1534,7 @@ test('v0.5.0 polish: incremental quota bridge, auto-capture uncaptured account w
     const pkgJson = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
     const pluginJson = JSON.parse(fs.readFileSync(path.join(REPO, 'plugin', 'plugin.json'), 'utf8'));
 
-    assert.equal(pkgJson.version, '0.9.9');
+    assert.equal(pkgJson.version, '1.0.0');
     assert.equal(pluginJson.version, pkgJson.version);
     assert.ok(Array.isArray(pluginJson.suggested_prompts) && pluginJson.suggested_prompts.length <= 3);
     assert.equal(Object.keys(pkgJson.dependencies || {}).length, 0, 'Must maintain zero external runtime npm dependencies');
@@ -1752,7 +1758,7 @@ test('v0.6.0 bundled Anti-Claude v3.1.9 kernel, per-pool quota recommendation ve
     assert.equal(daemonCompat.found, true);
     assert.equal(daemonCompat.compatible, true, `Bundled kernel missing hooks: ${daemonCompat.missing.join(', ')}`);
     const vendorPkg = JSON.parse(fs.readFileSync(path.join(vendorKernelDir, 'package.json'), 'utf8'));
-    assert.equal(vendorPkg.version, '3.1.13');
+    assert.equal(vendorPkg.version, '3.1.14');
 
     const sandboxStateDir = path.join(tmp, 'anti-claude');
     const sandboxUserDir = path.join(sandboxStateDir, 'user');
@@ -2041,7 +2047,7 @@ test('v0.7.0 Phase 1: 7-upstream CUA radar, 3 bundled progressive skills, SQLite
     const upstreamCfg = JSON.parse(upstreamRaw);
     assert.deepEqual(
       Object.keys(upstreamCfg.upstreams).sort(),
-      ['agyPowertools', 'agySwitch', 'antiClaude', 'macCodexCua', 'obsidianPrism', 'playwrightMcp', 'windowsMcp']
+      ['agyMonitor', 'agyPowertools', 'agySwitch', 'antiClaude', 'macCodexCua', 'obsidianPrism', 'playwrightMcp', 'windowsMcp']
     );
     assert.equal(upstreamCfg.upstreams.windowsMcp.role, 'cua-reference');
     assert.equal(upstreamCfg.upstreams.playwrightMcp.role, 'browser-cua-reference');
@@ -4585,8 +4591,8 @@ test('v0.9.3 Anti-Claude v3.1.10 compat, placeholder-masked thought translation,
   const pluginUp = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(rootUp, pluginUp, 'Root upstream.json and plugin/upstream.json must stay byte-for-byte identical');
   const parsedUp = JSON.parse(rootUp);
-  assert.equal(parsedUp.upstreams.antiClaude.baselineTag, 'v3.1.13');
-  assert.equal(parsedUp.upstreams.antiClaude.baselineCommit, '43815d6');
+  assert.equal(parsedUp.upstreams.antiClaude.baselineTag, 'v3.1.14');
+  assert.equal(parsedUp.upstreams.antiClaude.baselineCommit, '0eb3a56');
   assert.match(parsedUp.upstreams.agyPowertools.baselineTag, /^v\d+\.\d+\.\d+/);
   assert.match(parsedUp.upstreams.agyPowertools.baselineCommit, /^[0-9a-f]{7,40}$/);
 
@@ -5900,7 +5906,7 @@ test('35. Anti-Claude v3.1.11 bundle, UIA failed-capture notice surfacing, TaskB
   const up2 = fs.readFileSync(path.join(repoRoot, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(up1, up2);
   const upObj = JSON.parse(up1).upstreams;
-  assert.equal(upObj.antiClaude.baselineCommit, '43815d6');
+  assert.equal(upObj.antiClaude.baselineCommit, '0eb3a56');
   assert.equal(upObj.windowsMcp.baselineCommit, '10c2564');
   assert.equal(upObj.agySwitch.baselineCommit, 'e290af1');
   assert.match(upObj.obsidianPrism.baselineCommit, /^[0-9a-f]{7,40}$/);
@@ -6886,5 +6892,596 @@ test('ConstrainedLanguage vault diagnostics, Windows system proxy HTTP CONNECT f
     await new Promise((r) => connectProxy.close(r));
     await new Promise((r) => originSrv.close(r));
     resetUpstreamRadarRuntimeCachesForTest();
+  }
+});
+
+test('Clean-Room Telemetry & Multi-Dimensional Analytics: pure decode median TPS, 6-channel context, hourly/26w ledger, 3 leaderboards & dual UI contracts', async () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const { DatabaseSync } = await import('node:sqlite');
+
+  // 1. Engine byte-for-byte parity between kernel core and plugin server
+  const coreEngBuf = fs.readFileSync(path.join(repoRoot, 'vendor', 'anti-claude', 'core', 'telemetry-engine.mjs'));
+  const plugEngBuf = fs.readFileSync(path.join(repoRoot, 'plugin', 'server', 'telemetry-analytics.mjs'));
+  assert.equal(Buffer.compare(coreEngBuf, plugEngBuf), 0, 'telemetry-engine.mjs and telemetry-analytics.mjs must stay byte-identical');
+
+  const {
+    createTelemetryEngine,
+    formatCompactModelLabel,
+    computeMedian
+  } = await import(pathToFileURL(path.join(repoRoot, 'plugin', 'server', 'telemetry-analytics.mjs')).href);
+
+  assert.equal(formatCompactModelLabel('gemini-4-neon-high'), '4-neon-high');
+  assert.equal(formatCompactModelLabel('claude-sonnet-5-5-high'), 'sonnet-5.5-high');
+  assert.equal(computeMedian([20, 100, 120, 900]), 110);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-telemetry-test-'));
+  try {
+    const agDir = path.join(tmp, '.gemini', 'antigravity');
+    const convDir = path.join(agDir, 'conversations');
+    const stateDir = path.join(agDir, 'prism-suite');
+    fs.mkdirSync(convDir, { recursive: true });
+    fs.mkdirSync(stateDir, { recursive: true });
+
+    // Minimal protobuf wire encoder for synthetic test rows
+    const encVarint = (n) => {
+      let v = BigInt(Math.max(0, Math.floor(Number(n) || 0)));
+      const bytes = [];
+      do {
+        let b = Number(v & 0x7fn);
+        v >>= 7n;
+        if (v > 0n) b |= 0x80;
+        bytes.push(b);
+      } while (v > 0n);
+      return Buffer.from(bytes);
+    };
+    const encFieldVar = (fn, v) => Buffer.concat([encVarint((fn << 3) | 0), encVarint(v)]);
+    const encFieldBytes = (fn, buf) => {
+      const b = Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf), 'utf8');
+      return Buffer.concat([encVarint((fn << 3) | 2), encVarint(b.length), b]);
+    };
+
+    const buildGenBlob = ({ inTok, outTok, cacheRead, thinkTok = 40, respTok = 160, maxCtx = 512000, startIdx = 0, ttftSec = 4, streamSec = 2, modelSlug = 'gemini-4-neon-high', display = 'Gemini 4 Neon (High)' }) => {
+      const usage = Buffer.concat([
+        encFieldVar(2, inTok),
+        encFieldVar(3, outTok),
+        encFieldVar(5, cacheRead),
+        encFieldVar(9, thinkTok),
+        encFieldVar(10, respTok)
+      ]);
+      const ctxWin = encFieldVar(4, maxCtx);
+      const chatStart = Buffer.concat([encFieldVar(1, startIdx), encFieldBytes(10, ctxWin)]);
+      const ttft = Buffer.concat([encFieldVar(1, Math.floor(ttftSec)), encFieldVar(2, Math.round((ttftSec % 1) * 1e9))]);
+      const stream = Buffer.concat([encFieldVar(1, Math.floor(streamSec)), encFieldVar(2, Math.round((streamSec % 1) * 1e9))]);
+      const chat = Buffer.concat([
+        encFieldBytes(4, usage),
+        encFieldBytes(9, chatStart),
+        encFieldBytes(11, ttft),
+        encFieldBytes(12, stream),
+        encFieldBytes(19, modelSlug.replace(/-(?:high|low)$/, '')),
+        encFieldBytes(21, display)
+      ]);
+      const cfg = encFieldBytes(28, modelSlug);
+      return Buffer.concat([encFieldBytes(1, chat), encFieldBytes(3, cfg)]);
+    };
+
+    const buildStep15Meta = (epochSec, genIdx) =>
+      Buffer.concat([
+        encFieldBytes(1, encFieldVar(1, epochSec)),
+        encFieldBytes(20, encFieldVar(3, genIdx))
+      ]);
+
+    const rootId = '11111111-2222-4333-8444-555555555555';
+    const subId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const nowEpochSec = 1_796_115_600; // Fixed deterministic timestamp
+
+    // Create conversation_summaries.db
+    const sumDb = new DatabaseSync(path.join(agDir, 'conversation_summaries.db'));
+    sumDb.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT,
+        workspace_uris TEXT,
+        status TEXT,
+        agent_name TEXT,
+        parent_conversation_id TEXT,
+        not_fully_idle INTEGER,
+        killed INTEGER,
+        last_modified_time TEXT
+      );
+    `);
+    const insSum = sumDb.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    insSum.run(rootId, 'Prism Telemetry Build', '["file:///mnt/d/AIWorkspace/projects/anti-claude-prism-suite"]', 'RUNNING', 'main', '', 1, 0, '2026-12-01T09:00:00Z');
+    insSum.run(subId, 'Subagent Auditor', '["file:///mnt/d/AIWorkspace/projects/anti-claude-prism-suite"]', 'IDLE', 'research', rootId, 0, 0, '2026-12-01T09:05:00Z');
+    sumDb.close();
+
+    // Create root trajectory DB (3 steps: 2 valid pure decode + 1 ultra-short buffered spike that median must filter!)
+    const rDb = new DatabaseSync(path.join(convDir, `${rootId}.db`));
+    rDb.exec(`
+      CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, metadata BLOB, step_payload BLOB);
+    `);
+    const insGen = rDb.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, 0)');
+    insGen.run(0, buildGenBlob({ inTok: 20000, outTok: 200, cacheRead: 10000, ttftSec: 3.0, streamSec: 2.0, modelSlug: 'gemini-4-neon-high' }));   // 100 tok/s
+    insGen.run(1, buildGenBlob({ inTok: 5000, outTok: 300, cacheRead: 95000, ttftSec: 4.0, streamSec: 2.0, modelSlug: 'gemini-4-neon-high' }));    // 150 tok/s
+    insGen.run(2, buildGenBlob({ inTok: 4000, outTok: 500, cacheRead: 116000, ttftSec: 2.0, streamSec: 0.1, modelSlug: 'claude-sonnet-5-5-high', display: 'Claude Sonnet 5.5 (High)' })); // 5000 tok/s burst -> filtered!
+
+    const insStep = rDb.prepare('INSERT INTO steps (idx, step_type, metadata, step_payload) VALUES (?, ?, ?, ?)');
+    insStep.run(1, 14, null, Buffer.alloc(1200, 0x75));  // user
+    insStep.run(2, 15, buildStep15Meta(nowEpochSec - 120, 0), Buffer.alloc(4000, 0x6d)); // model
+    insStep.run(3, 132, null, Buffer.alloc(24000, 0x74)); // tools
+    insStep.run(4, 15, buildStep15Meta(nowEpochSec - 60, 1), Buffer.alloc(5000, 0x6d));
+    insStep.run(5, 101, null, Buffer.alloc(2000, 0x73));  // subagent notice
+    insStep.run(6, 15, buildStep15Meta(nowEpochSec, 2), Buffer.alloc(3000, 0x6d));
+    rDb.close();
+
+    // Create subagent trajectory DB
+    const sDb = new DatabaseSync(path.join(convDir, `${subId}.db`));
+    sDb.exec(`
+      CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, metadata BLOB, step_payload BLOB);
+    `);
+    sDb.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, 0)').run(
+      0,
+      buildGenBlob({ inTok: 8000, outTok: 240, cacheRead: 32000, ttftSec: 1.5, streamSec: 1.2, modelSlug: 'gemini-3.8-flash-high', display: 'Gemini 3.8 Flash (High)' })
+    );
+    sDb.prepare('INSERT INTO steps (idx, step_type, metadata, step_payload) VALUES (?, ?, ?, ?)').run(
+      1,
+      15,
+      buildStep15Meta(nowEpochSec - 30, 0),
+      Buffer.alloc(2000, 0x6d)
+    );
+    sDb.close();
+
+    const engine = createTelemetryEngine({
+      homeDir: tmp,
+      stateDir,
+      conversationsDirs: [convDir]
+    });
+
+    // 2. Verify Live Monitor: Pure Decode Median TPS (100 & 150 -> median 125, ignoring 5000 burst!), 6-channel context & subagent switch
+    const liveMain = engine.getTelemetryLive({ cascadeId: rootId });
+    assert.equal(liveMain.ok, true);
+    assert.equal(liveMain.hasData, true);
+    assert.equal(liveMain.medianDecodeTps, 125, 'Pure decode median must average [100, 150] = 125 and exclude 0.1s buffered spike');
+    assert.equal(liveMain.pureSampleCount, 2);
+    assert.equal(liveMain.workspaceName, 'anti-claude-prism-suite');
+    assert.equal(liveMain.subagents.length, 1);
+    assert.equal(liveMain.context.usedTokens, 120000);
+    const channelSum = liveMain.context.channels.reduce((acc, c) => acc + c.tokens, 0);
+    assert.equal(channelSum, 120000, 'Context channels must partition usedTokens exactly with zero drift');
+
+    const liveSub = engine.getTelemetryLive({ cascadeId: rootId, targetAgentId: subId });
+    assert.equal(liveSub.ok, true);
+    assert.equal(liveSub.targetAgentId, subId);
+    assert.equal(liveSub.medianDecodeTps, 200);
+    assert.equal(liveSub.latestModelShort, '3.8-flash-high');
+
+    // 3. Verify Multi-Window Analytics & 3 Leaderboards (Models, Workspaces, Sessions rolling up subagent)
+    const anaToday = engine.getTelemetryAnalytics({ window: 'today', nowMs: nowEpochSec * 1000 });
+    assert.equal(anaToday.ok, true);
+    assert.equal(anaToday.granularity, 'hour');
+    assert.equal(anaToday.series.length, 24);
+    assert.equal(anaToday.byModel.length, 3);
+    assert.equal(anaToday.byWorkspace.length, 1);
+    assert.equal(anaToday.byWorkspace[0].workspaceName, 'anti-claude-prism-suite');
+    assert.equal(anaToday.bySession.length, 1, 'Subagent tokens must roll into parent root session in session leaderboard');
+    assert.equal(anaToday.bySession[0].calls, 4);
+
+    const anaAll = engine.getTelemetryAnalytics({ window: 'all', nowMs: nowEpochSec * 1000 });
+    assert.equal(anaAll.series.length, 182, 'All window must render 26 weeks (182 days) for full-fit heatmap');
+
+    // 4. Verify MCP Server app-only capability enforcement & strict 8 model-visible tool count preserved
+    const srv = createPrismFilesServer({
+      homeDir: tmp,
+      dataDir: path.join(tmp, 'srv-data'),
+      accountStateDir: stateDir,
+      conversationsDirs: [convDir]
+    });
+    const toolsList = await srv.handleRpc({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
+    const modelVisibleTools = toolsList.result.tools.filter(
+      (t) => !(Array.isArray(t?._meta?.ui?.visibility) && t._meta.ui.visibility.includes('app'))
+    );
+    assert.equal(modelVisibleTools.length, 8, 'Model-visible MCP tool count must remain strictly 8');
+
+    const blockedNoTok = await srv.handleRpc({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'telemetry_live', arguments: { cascadeId: rootId } }
+    });
+    assert.ok(blockedNoTok.error || blockedNoTok.result?.isError, 'telemetry_live must reject calls without _appToken');
+
+    const appHtmlRes = await srv.handleRpc({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'resources/read',
+      params: { uri: APP_URI }
+    });
+    const injectedHtml = appHtmlRes.result.contents[0].text;
+    const tokMatch = injectedHtml.match(/window\.__PRISM_APP_TOKEN__\s*=\s*"([0-9a-f]+)"/);
+    assert.ok(tokMatch, 'app.html must receive capability token');
+
+    const authedLive = await srv.handleRpc({
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: { name: 'telemetry_live', arguments: { cascadeId: rootId, _appToken: tokMatch[1] } }
+    });
+    assert.equal(authedLive.result.structuredContent.medianDecodeTps, 125);
+
+    // 5. Verify Incremental Cursor Append & Generation-Rewind (/compact / rollback) Self-Healing
+    const rootDbPath = path.join(convDir, `${rootId}.db`);
+    const rDbAppend = new DatabaseSync(rootDbPath);
+    rDbAppend.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, 0)').run(
+      3,
+      buildGenBlob({ inTok: 10000, outTok: 350, cacheRead: 130000, ttftSec: 2.2, streamSec: 2.0, modelSlug: 'gemini-4-neon-high' }) // 175 tok/s
+    );
+    rDbAppend.prepare('INSERT INTO steps (idx, step_type, metadata, step_payload) VALUES (?, ?, ?, ?)').run(
+      7,
+      132,
+      null,
+      Buffer.alloc(16000, 0x74)
+    );
+    rDbAppend.close();
+    const bumpTime1 = new Date(Date.now() + 2000);
+    fs.utimesSync(rootDbPath, bumpTime1, bumpTime1);
+
+    const liveAppended = engine.getTelemetryLive({ cascadeId: rootId, force: true });
+    assert.equal(liveAppended.totalCalls, 4, 'Incremental cursor must pick up newly appended gen_metadata rows');
+    assert.equal(liveAppended.medianDecodeTps, 150, 'Pure samples [100, 150, 175] median must update to 150');
+    assert.equal(liveAppended.context.usedTokens, 140000);
+    assert.equal(liveAppended.context.channels.reduce((acc, c) => acc + c.tokens, 0), 140000);
+
+    // Simulate /compact or DB truncation where idx rewinds to 0 with a new generation anchor
+    const rDbRewind = new DatabaseSync(rootDbPath);
+    rDbRewind.exec('DELETE FROM gen_metadata; DELETE FROM steps;');
+    rDbRewind.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, 0)').run(
+      0,
+      buildGenBlob({ inTok: 15000, outTok: 180, cacheRead: 30000, ttftSec: 1.8, streamSec: 1.0, modelSlug: 'claude-opus-5-5-high', display: 'Claude Opus 5.5 (High)' })
+    );
+    rDbRewind.prepare('INSERT INTO steps (idx, step_type, metadata, step_payload) VALUES (?, ?, ?, ?)').run(
+      1,
+      23,
+      null,
+      Buffer.alloc(8000, 0x73)
+    );
+    rDbRewind.close();
+    const bumpTime2 = new Date(Date.now() + 5000);
+    fs.utimesSync(rootDbPath, bumpTime2, bumpTime2);
+
+    const liveRewound = engine.getTelemetryLive({ cascadeId: rootId, force: true });
+    assert.equal(liveRewound.totalCalls, 1, 'Generation rewind (/compact) must invalidate stale incremental cursor and rebuild cleanly');
+    assert.equal(liveRewound.context.usedTokens, 45000);
+    assert.equal(liveRewound.medianDecodeTps, 180);
+
+    // 6. Frontend Bridge, Zero-Reflow & GPU Compositor Contracts
+    const fxSrc = fs.readFileSync(path.join(repoRoot, 'extensions', 'prism-suite-fx.js'), 'utf8');
+    const fxCss = fs.readFileSync(path.join(repoRoot, 'extensions', 'prism-suite-fx.css'), 'utf8');
+    const suiteSrc = fs.readFileSync(path.join(repoRoot, 'extensions', 'prism-suite.js'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(repoRoot, 'plugin', 'ui', 'app.html'), 'utf8');
+    assert.match(fxSrc, /telemetryCapsuleMode/);
+    assert.match(fxSrc, /ag-ps-tel-capsule/);
+    assert.match(fxSrc, /ag-ps-tel-bento/);
+    assert.match(fxSrc, /pushTelemetryBridge/);
+    assert.match(suiteSrc, /telemetry-request/);
+    assert.match(suiteSrc, /telemetry-response/);
+    assert.match(suiteSrc, /isUserActivelyScrolling/);
+    assert.match(fxCss, /#ag-ps-tel-bento,\s*#ag-ps-tel-pop[\s\S]*?visibility:\s*hidden/);
+    assert.match(appSrc, /id="panel-telemetry"/);
+    assert.match(appSrc, /telemetry_analytics/);
+    assert.match(appSrc, /requestTelemetryViaBridge/);
+    assert.match(appSrc, /userPinnedCascade/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('40. Antigravity v2.37.0 (Anti-Claude v3.1.14) compat, zero-menu workbench open, slot blank-screen self-heal, deep telemetry jump & long-press tab reorder', async () => {
+  const vm = await import('node:vm');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-v237-wb-'));
+  try {
+    // 1. Verify Anti-Claude v3.1.14 i18n, CSS auto-yield & cards overview + context ring dedup contracts
+    const i18nDict = JSON.parse(fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'core', 'i18n.json'), 'utf8'));
+    for (const key of ['Feeds', 'Sidecars', 'End Voice mode', 'Start Live Chat', 'End Live chat', 'Custom Theme', 'Customize Theme', 'Artifact Width']) {
+      assert.equal(typeof i18nDict[key], 'string');
+      assert.ok(i18nDict[key].length > 0);
+    }
+    const customCssSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.css'), 'utf8');
+    const runtimeJsSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'core', 'runtime.js'), 'utf8');
+    const customJsSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
+    assert.match(customCssSrc, /html:not\(\[data-ag-native-theme="1"\]\)\[data-ag-theme-mode="light"\]/);
+    assert.match(customCssSrc, /html\[data-ag-native-theme="1"\]\s*\[data-testid="overview-panel"\]\[data-ag-ov-enhanced="1"\]/);
+    assert.match(runtimeJsSrc, /:not\(\[data-ag-native-theme="1"\]\)/);
+    assert.match(customJsSrc, /syncNativeCustomThemeYield/);
+    assert.match(customJsSrc, /isNativeContextIndicatorActive/);
+    assert.match(customJsSrc, /overview-panel-overview-card/);
+
+    // 2. Zero-dep VM runtime verification of Zero-Menu Direct Workbench Open + Multi-Frame Visibility Guard + Deep Telemetry Jump
+    const suiteSrc = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite.js'), 'utf8');
+    const fxSrc = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite-fx.js'), 'utf8');
+    assert.match(suiteSrc, /syncMcpFrameSlotGeometry/);
+    assert.match(suiteSrc, /healMcpFrameSlotIfBlank/);
+    assert.match(suiteSrc, /toggle-aux-sidebar/);
+    assert.match(suiteSrc, /overview-panel-customize-trigger/);
+    assert.match(fxSrc, /preferFullPage:\s*true,\s*subView:\s*'analytics'/);
+    assert.match(fxSrc, /rankTab:\s*'workspaces'/);
+
+    const timers = new Set();
+    const mkEl = (tag, attrs = {}, rect = { left: 0, top: 0, width: 100, height: 32, right: 100, bottom: 32 }) => {
+      const listeners = new Map();
+      const attrMap = new Map(Object.entries(attrs));
+      const el = {
+        tagName: tag.toUpperCase(),
+        id: attrs.id || '',
+        className: attrs.class || '',
+        textContent: attrs.text || '',
+        title: attrs.title || '',
+        src: attrs.src || '',
+        isConnected: true,
+        parentElement: null,
+        children: [],
+        contentWindow: null,
+        style: { setProperty() {}, removeProperty() {}, getPropertyValue: () => '' },
+        classList: {
+          contains: (c) => String(el.className || '').split(/\s+/).includes(c),
+          add: (c) => { if (!el.classList.contains(c)) el.className = `${el.className} ${c}`.trim(); },
+          remove: (c) => { el.className = String(el.className || '').split(/\s+/).filter((x) => x && x !== c).join(' '); },
+          toggle: (c, f) => { if (f === undefined ? !el.classList.contains(c) : f) el.classList.add(c); else el.classList.remove(c); }
+        },
+        getAttribute: (k) => (attrMap.has(k) ? attrMap.get(k) : null),
+        setAttribute: (k, v) => {
+          attrMap.set(k, String(v));
+          if (k === 'id') el.id = String(v);
+        },
+        removeAttribute: (k) => attrMap.delete(k),
+        hasAttribute: (k) => attrMap.has(k),
+        getBoundingClientRect: () => rect,
+        focus() {},
+        remove() { el.isConnected = false; },
+        appendChild(ch) {
+          ch.parentElement = el;
+          el.children.push(ch);
+          allNodes.push(ch);
+          return ch;
+        },
+        insertBefore(ch, ref) {
+          ch.parentElement = el;
+          const idx = el.children.indexOf(ref);
+          if (idx >= 0) el.children.splice(idx, 0, ch);
+          else el.children.push(ch);
+          allNodes.push(ch);
+          return ch;
+        },
+        contains(target) {
+          for (let cur = target; cur; cur = cur.parentElement) {
+            if (cur === el) return true;
+          }
+          return false;
+        },
+        matches(sel) {
+          if (sel.includes('overview-panel') && attrMap.get('data-testid') === 'overview-panel') return true;
+          if (sel.includes('pane-titlebar-toolbar') && attrMap.get('data-testid') === 'pane-titlebar-toolbar') return true;
+          if (sel.includes('mcp-app-frame-slot') && attrMap.get('data-testid') === 'mcp-app-frame-slot') return true;
+          if (sel.includes('bg-sidebar') && el.classList.contains('bg-sidebar')) return true;
+          if (sel.includes('plugin-sidebar-mcp-app-item') && attrMap.get('data-testid') === 'plugin-sidebar-mcp-app-item') return true;
+          return false;
+        },
+        closest(sel) {
+          for (let cur = el; cur; cur = cur.parentElement) {
+            if (cur.matches(sel)) return cur;
+          }
+          return null;
+        },
+        querySelector: (sel) => docMock.querySelector(sel, el),
+        querySelectorAll: (sel) => docMock.querySelectorAll(sel, el),
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, []);
+          listeners.get(type).push(fn);
+        },
+        removeEventListener() {},
+        dispatchEvent(ev) {
+          for (const fn of listeners.get(ev.type) || []) fn(ev);
+          return true;
+        },
+        click() {
+          el.dispatchEvent({ type: 'click', button: 0, target: el, stopPropagation() {}, preventDefault() {} });
+        }
+      };
+      return el;
+    };
+
+    const allNodes = [];
+    const htmlEl = mkEl('html', {}, { left: 0, top: 0, width: 1600, height: 960, right: 1600, bottom: 960 });
+    htmlEl.clientWidth = 1600;
+    const headEl = mkEl('head');
+    const bodyEl = mkEl('body', {}, { left: 0, top: 0, width: 1600, height: 960, right: 1600, bottom: 960 });
+    allNodes.push(htmlEl, headEl, bodyEl);
+    htmlEl.appendChild(headEl);
+    htmlEl.appendChild(bodyEl);
+
+    const sidebar = bodyEl.appendChild(mkEl('aside', { class: 'bg-sidebar' }, { left: 0, top: 0, width: 256, height: 960, right: 256, bottom: 960 }));
+    const sbWbLink = sidebar.appendChild(mkEl('a', {
+      'data-testid': 'plugin-sidebar-mcp-app-item',
+      href: '/view/mcp-app/prism-files_files/open_prism_files',
+      text: 'Prism 工作台'
+    }, { left: 12, top: 220, width: 220, height: 32, right: 232, bottom: 252 }));
+
+    const toolbar = bodyEl.appendChild(mkEl('div', { 'data-testid': 'pane-titlebar-toolbar' }, { left: 900, top: 8, width: 320, height: 32, right: 1220, bottom: 40 }));
+    const moreBtn = toolbar.appendChild(mkEl('button', { 'data-testid': 'titlebar-more-actions', 'aria-haspopup': 'menu' }, { left: 1150, top: 10, width: 28, height: 28, right: 1178, bottom: 38 }));
+
+    const ovPanel = bodyEl.appendChild(mkEl('div', { 'data-testid': 'overview-panel' }, { left: 1240, top: 40, width: 360, height: 900, right: 1600, bottom: 940 }));
+    const ovCustBtn = ovPanel.appendChild(mkEl('button', { 'data-testid': 'overview-panel-customize-trigger', 'aria-haspopup': 'menu' }, { left: 1540, top: 52, width: 28, height: 28, right: 1568, bottom: 80 }));
+
+    const hiddenSlot = bodyEl.appendChild(mkEl('div', { 'data-testid': 'mcp-app-frame-slot', 'data-frame-key': 'cascadeId:aaaa|mcp_app__prism-files', 'data-visible': 'false' }, { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }));
+    const hiddenFrame = hiddenSlot.appendChild(mkEl('iframe', { 'data-testid': 'mcp-app-view', title: 'Prism 工作台', src: 'https://hidden-h1.scf.usercontent.goog/antigravity-mcp-app/shim.html' }, { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }));
+    hiddenFrame.contentWindow = { closed: false, frames: [], postMessage() {} };
+
+    let visRect = { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 };
+    const visSlot = bodyEl.appendChild(mkEl('div', { 'data-testid': 'mcp-app-frame-slot', 'data-frame-key': 'global:prism-files_files/open_prism_files', 'data-visible': 'false' }, visRect));
+    const visFrame = visSlot.appendChild(mkEl('iframe', { 'data-testid': 'mcp-app-view', title: 'Prism 工作台', src: 'https://visible-h1.scf.usercontent.goog/antigravity-mcp-app/shim.html' }, visRect));
+    visSlot.getBoundingClientRect = () => visRect;
+    visFrame.getBoundingClientRect = () => visRect;
+    const visMessages = [];
+    visFrame.contentWindow = { closed: false, frames: [], postMessage: (msg) => { visMessages.push(msg); } };
+
+    let customizeClicks = 0;
+    let moreClicks = 0;
+    let sidebarClicks = 0;
+    ovCustBtn.addEventListener('click', () => { customizeClicks++; });
+    moreBtn.addEventListener('click', () => { moreClicks++; });
+    sbWbLink.addEventListener('click', () => {
+      sidebarClicks++;
+      visSlot.setAttribute('data-visible', 'true');
+      visFrame.setAttribute('data-visible', 'true');
+      visRect = { left: 256, top: 40, width: 1344, height: 920, right: 1600, bottom: 960 };
+    });
+
+    const winListeners = new Map();
+    const docMock = {
+      documentElement: htmlEl,
+      head: headEl,
+      body: bodyEl,
+      hidden: false,
+      cookie: '',
+      activeElement: null,
+      createElement: (t) => mkEl(t),
+      createElementNS: (_ns, t) => mkEl(t),
+      getElementById: (id) => allNodes.find((n) => n.isConnected && n.id === id) || null,
+      querySelectorAll(sel, root = htmlEl) {
+        const sub = allNodes.filter((n) => n.isConnected && (root === htmlEl || root.contains(n)));
+        if (sel === 'iframe') return sub.filter((n) => n.tagName === 'IFRAME');
+        if (sel.includes('plugin-sidebar-mcp-app-item')) return sub.filter((n) => n.getAttribute('data-testid') === 'plugin-sidebar-mcp-app-item');
+        if (sel.includes('pane-titlebar-toolbar')) return sub.filter((n) => n.getAttribute('data-testid') === 'pane-titlebar-toolbar');
+        if (sel.includes('mcp-app-frame-slot') && sel.includes('prism-files')) return sub.filter((n) => n.getAttribute('data-testid') === 'mcp-app-frame-slot');
+        if (sel.includes('button')) return sub.filter((n) => n.tagName === 'BUTTON' || n.tagName === 'A');
+        return [];
+      },
+      querySelector(sel, root = htmlEl) {
+        return docMock.querySelectorAll(sel, root)[0] || null;
+      },
+      addEventListener() {},
+      removeEventListener() {}
+    };
+
+    const winMock = {
+      document: docMock,
+      location: { protocol: 'https:', origin: 'https://127.0.0.1:45667', pathname: '/c/0f55576c-12b6-4264-a07c-dcfcd907affe', search: '', href: 'https://127.0.0.1:45667/c/0f55576c-12b6-4264-a07c-dcfcd907affe' },
+      history: { length: 2, pushState() {}, back() {} },
+      navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+      innerWidth: 1600,
+      innerHeight: 960,
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      getComputedStyle: (el) => ({
+        display: el.getAttribute('data-visible') === 'false' ? 'none' : 'block',
+        visibility: el.getAttribute('data-visible') === 'false' ? 'hidden' : 'visible',
+        opacity: '1',
+        getPropertyValue: () => ''
+      }),
+      requestAnimationFrame: (cb) => { const id = setTimeout(() => cb(Date.now()), 10); id.unref?.(); timers.add(id); return id; },
+      cancelAnimationFrame: (id) => { timers.delete(id); clearTimeout(id); },
+      setTimeout: (fn, ms) => { const id = setTimeout(() => { timers.delete(id); fn(); }, Math.min(Number(ms) || 0, 2000)); id.unref?.(); timers.add(id); return id; },
+      clearTimeout: (id) => { timers.delete(id); clearTimeout(id); },
+      setInterval: (fn, ms) => { const id = setInterval(fn, Math.max(100, Number(ms) || 1000)); id.unref?.(); timers.add(id); return id; },
+      clearInterval: (id) => { timers.delete(id); clearInterval(id); },
+      MutationObserver: class { observe() {} disconnect() {} },
+      ResizeObserver: class { observe() {} disconnect() {} },
+      AbortController,
+      Event: class { constructor(type) { this.type = type; } },
+      CustomEvent: class { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+      PopStateEvent: class { constructor(type) { this.type = type; } },
+      performance,
+      console,
+      URL,
+      addEventListener(type, fn) {
+        if (!winListeners.has(type)) winListeners.set(type, []);
+        winListeners.get(type).push(fn);
+      },
+      removeEventListener() {},
+      dispatchEvent(ev) {
+        for (const fn of winListeners.get(ev.type) || []) fn(ev);
+        return true;
+      }
+    };
+    winMock.window = winMock;
+    winMock.globalThis = winMock;
+
+    try {
+      vm.runInContext(suiteSrc, vm.createContext(winMock), { filename: 'prism-suite.js' });
+      const topWbBtn = docMock.getElementById('ag-ps-btn-workbench');
+      assert.ok(topWbBtn, 'Topbar workbench button mounted');
+
+      // Clicking 工作台 must open directly with ZERO clicks on Overview customize menu or More Actions menu
+      topWbBtn.click();
+      assert.equal(customizeClicks, 0, 'Must NEVER click overview-panel-customize-trigger');
+      assert.equal(moreClicks, 0, 'Must NEVER open titlebar-more-actions menu');
+      assert.equal(sidebarClicks, 1, 'Directly activated Prism Workbench entry');
+
+      // Deep telemetry jump with preferFullPage + subView + anaWindow + rankTab
+      visMessages.length = 0;
+      winMock.__agPrismBus.openWorkbench('telemetry', {
+        preferFullPage: true,
+        subView: 'analytics',
+        anaWindow: '7d',
+        rankTab: 'workspaces'
+      });
+      const swMsg = visMessages.find((m) => m && m.type === 'switch-tab');
+      assert.ok(swMsg, 'Visible full-page workbench frame received switch-tab');
+      assert.equal(swMsg.tab, 'telemetry');
+      assert.equal(swMsg.subView, 'analytics');
+      assert.equal(swMsg.anaWindow, '7d');
+      assert.equal(swMsg.rankTab, 'workspaces');
+
+      // Hidden 0x0 background frame sending ack first must NOT cancel pending intent before visible frame ready!
+      winMock.dispatchEvent({
+        type: 'message',
+        origin: 'https://hidden-h1.scf.usercontent.goog',
+        source: hiddenFrame.contentWindow,
+        data: { __agPrismBridge: 'v1', source: 'prism-files', type: 'ack', ok: true, intentId: swMsg.intentId }
+      });
+
+      visMessages.length = 0;
+      winMock.dispatchEvent({
+        type: 'message',
+        origin: 'https://visible-h1.scf.usercontent.goog',
+        source: visFrame.contentWindow,
+        data: { __agPrismBridge: 'v1', source: 'prism-files', type: 'ready' }
+      });
+      const initMsg = visMessages.find((m) => m && m.type === 'init-sync');
+      assert.ok(initMsg, 'Visible frame received init-sync');
+      assert.equal(initMsg.switchTab, 'telemetry', 'Hidden frame ack must NOT steal pending intent from visible frame');
+      assert.equal(initMsg.subView, 'analytics');
+      assert.equal(initMsg.anaWindow, '7d');
+      assert.equal(initMsg.rankTab, 'workspaces');
+    } finally {
+      for (const id of timers) { clearTimeout(id); clearInterval(id); }
+    }
+
+    // 3. Verify server-side tabOrder whitelist normalization & app.html long-press tab drag-and-drop contracts
+    const srv = createPrismFilesServer({ defaultRoot: tmp, dataDir: tmp, brainDir: tmp });
+    const updRes = await srv.handleToolCall('update_state', {
+      tabOrder: ['telemetry', 'browse', 'invalid-evil', 'telemetry', 'models']
+    });
+    assert.deepEqual(
+      updRes.structuredContent.state.tabOrder,
+      ['telemetry', 'browse', 'models', 'artifacts', 'pins', 'search', 'accounts', 'cua'],
+      'tabOrder must deduplicate, reject unknown tabs, and auto-append remaining built-in tabs'
+    );
+    const getRes = await srv.handleToolCall('get_state', {});
+    assert.deepEqual(
+      getRes.structuredContent.state.tabOrder,
+      ['telemetry', 'browse', 'models', 'artifacts', 'pins', 'search', 'accounts', 'cua']
+    );
+
+    const appHtml = fs.readFileSync(path.join(REPO, 'plugin', 'ui', 'app.html'), 'utf8');
+    assert.match(appHtml, /id="tab-group"/);
+    assert.match(appHtml, /TAB_LONG_PRESS_MS\s*=\s*220/);
+    assert.match(appHtml, /ag_prism_wb_tab_order_v1/);
+    assert.match(appHtml, /finishTabReorder/);
+    assert.match(appHtml, /tabBtns\[tabIdx\]\?\.dataset\?\.tab/);
+    assert.match(appHtml, /Alt \+ 1\.\.8/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

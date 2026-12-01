@@ -988,6 +988,14 @@ const UPSTREAM_ZH_META = {
     displayNameZh: 'obsidian-prism（视觉特效参考）',
     roleZh: '粒子球与动效交互参考（GPL 仅借思路不搬代码）'
   },
+  agyMonitor: {
+    displayNameZh: 'AGY-Monitor（实时遥测与统计参考）',
+    roleZh: '遥测胶囊、上下文拆解与热力排行思路参考（GPL 仅借思路不搬代码）'
+  },
+  'agy-monitor': {
+    displayNameZh: 'AGY-Monitor（实时遥测与统计参考）',
+    roleZh: '遥测胶囊、上下文拆解与热力排行思路参考（GPL 仅借思路不搬代码）'
+  },
   agySwitch: {
     displayNameZh: 'agy-switch（切号机制参考）',
     roleZh: '多账号切换流程与安全边界参考'

@@ -409,11 +409,13 @@ div[contenteditable="true"] :is(p, span, div, li),
 
 /* ============================================================================
  * 1. Light Mode · Pure Crisp #FFFFFF + Neutral Subtle Gray
+ *    Yields automatically when native Custom Theme / Plugin Theme is active
+ *    (`html[data-ag-native-theme="1"]`) so v2.37+ native theming works cleanly.
  * ============================================================================ */
-html[data-ag-theme-mode="light"],
-html[data-ag-theme-mode="light"][data-ag-preset],
-html:not([data-ag-theme-mode="dark"]) body:not(.dark),
-html:not([data-ag-theme-mode="dark"])[data-ag-preset] body:not(.dark) {
+html:not([data-ag-native-theme="1"])[data-ag-theme-mode="light"],
+html:not([data-ag-native-theme="1"])[data-ag-theme-mode="light"][data-ag-preset],
+html:not([data-ag-native-theme="1"]):not([data-ag-theme-mode="dark"]) body:not(.dark),
+html:not([data-ag-native-theme="1"]):not([data-ag-theme-mode="dark"])[data-ag-preset] body:not(.dark) {
   --primary: #2F75C3 !important;
   --primary-foreground: #FFFFFF !important;
   --link: #2F75C3 !important;
@@ -486,14 +488,15 @@ html:not([data-ag-theme-mode="dark"])[data-ag-preset] body:not(.dark) {
 
 /* ============================================================================
  * 2. Dark Mode · Claude Neutral Warm Charcoal (#212120 / #191918)
+ *    Yields automatically when native Custom Theme / Plugin Theme is active.
  * ============================================================================ */
-html[data-ag-theme-mode="dark"],
-html[data-ag-theme-mode="dark"] body,
-body.dark,
-body.theme-dark,
-body[data-agy-theme].dark,
-html[data-ag-preset] body.dark,
-html[data-ag-preset] body[data-agy-theme].dark {
+html:not([data-ag-native-theme="1"])[data-ag-theme-mode="dark"],
+html:not([data-ag-native-theme="1"])[data-ag-theme-mode="dark"] body,
+html:not([data-ag-native-theme="1"]) body.dark,
+html:not([data-ag-native-theme="1"]) body.theme-dark,
+html:not([data-ag-native-theme="1"]) body[data-agy-theme].dark,
+html:not([data-ag-native-theme="1"])[data-ag-preset] body.dark,
+html:not([data-ag-native-theme="1"])[data-ag-preset] body[data-agy-theme].dark {
   color-scheme: dark !important;
   --primary: #2F71E3 !important;
   --primary-foreground: #FFFFFF !important;
@@ -557,8 +560,41 @@ html[data-ag-preset] body[data-agy-theme].dark {
   --ag-sidebar-muted-fg: #8E8D88;
 }
 
+/* Native Custom Theme / Plugin Theme Auto-Yield (v2.37+):
+   Derive Anti-Claude auxiliary tokens from Antigravity's native theme variables
+   so custom widgets harmonize with user-selected native or plugin themes. */
+html[data-ag-native-theme="1"],
+html[data-ag-native-theme="1"] body {
+  --ag-user-bubble: var(--secondary);
+  --ag-composer-tray-bg: var(--card, var(--background));
+  --ag-composer-card-bg: var(--card, var(--background));
+  --ag-composer-card-border: transparent;
+  --ag-composer-card-shadow: none;
+  --ag-composer-card-focus-border: transparent;
+  --ag-composer-card-focus-shadow: none;
+  --ag-seal-off-border: var(--border);
+  --ag-composer-top-fg: var(--secondary-foreground);
+  --ag-composer-top-hover-bg: var(--secondary);
+  --ag-composer-top-hover-fg: var(--foreground);
+  --ag-composer-ctrl-fg: var(--secondary-foreground);
+  --ag-send-btn-bg: var(--foreground);
+  --ag-send-btn-hover-bg: var(--foreground);
+  --ag-send-btn-border: var(--foreground);
+  --ag-send-btn-shadow: none;
+  --ag-sidebar-fg: var(--foreground);
+  --ag-sidebar-row-fg: var(--foreground);
+  --ag-sidebar-header-fg: var(--foreground);
+  --ag-sidebar-header-title-fg: var(--foreground);
+  --ag-sidebar-selected-fg: var(--foreground);
+  --ag-sidebar-muted-fg: var(--muted-foreground);
+  --ag-menu-item-fg: var(--foreground);
+  --ag-menu-header-fg: var(--muted-foreground);
+  --ag-dialog-title-fg: var(--foreground);
+  --ag-dialog-item-fg: var(--foreground);
+}
+
 /* 白天侧栏选中胶囊：清除原生 1px 内阴影描边，与「最近对话」统一为纯平 #EFEFED 胶囊 */
-html:not([data-ag-theme-mode="dark"]) body:not(.dark) :is(.agy-sidebar-row[data-selected="true"], [data-testid="conversation-row-sidebar"][data-selected="true"]) {
+html:not([data-ag-native-theme="1"]):not([data-ag-theme-mode="dark"]) body:not(.dark) :is(.agy-sidebar-row[data-selected="true"], [data-testid="conversation-row-sidebar"][data-selected="true"]) {
   background-color: #EFEFED !important;
   --row-bg: #EFEFED !important;
   box-shadow: none !important;
@@ -566,7 +602,11 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) :is(.agy-sidebar-row[data-
 }
 
 /* 夜间侧栏选中胶囊：抹除底层冷蓝立体高光，对齐 Claude 扁平暖炭灰 */
-:is(html[data-ag-theme-mode="dark"] body, body.dark, body[data-agy-theme].dark) :is(.agy-sidebar-row[data-selected="true"], [data-testid="conversation-row-sidebar"][data-selected="true"]) {
+html:not([data-ag-native-theme="1"]) :is(body.dark, body[data-agy-theme].dark),
+html:not([data-ag-native-theme="1"])[data-ag-theme-mode="dark"] body {
+  --ag-sidebar-selected-fallback: #2F2F2D;
+}
+:is(html:not([data-ag-native-theme="1"])[data-ag-theme-mode="dark"] body, html:not([data-ag-native-theme="1"]) body.dark, html:not([data-ag-native-theme="1"]) body[data-agy-theme].dark) :is(.agy-sidebar-row[data-selected="true"], [data-testid="conversation-row-sidebar"][data-selected="true"]) {
   background-color: #2F2F2D !important;
   --row-bg: #2F2F2D !important;
   box-shadow: none !important;
@@ -6757,6 +6797,19 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) [data-testid="overview-pan
   --ag-ov-cursor: #ECECE8;
 }
 
+html[data-ag-native-theme="1"] [data-testid="overview-panel"][data-ag-ov-enhanced="1"] {
+  --ag-ov-blue: var(--primary, #2F75C3);
+  --ag-ov-blue-soft: color-mix(in srgb, var(--primary, #2F75C3) 14%, transparent);
+  --ag-ov-card: var(--card, var(--background));
+  --ag-ov-subtle: var(--muted, var(--secondary));
+  --ag-ov-hover: var(--secondary);
+  --ag-ov-border: var(--border);
+  --ag-ov-track: var(--border);
+  --ag-ov-fg: var(--foreground);
+  --ag-ov-muted: var(--muted-foreground);
+  --ag-ov-cursor: var(--foreground);
+}
+
 [data-testid="overview-panel"][data-ag-ov-enhanced="1"] > div.overflow-y-auto {
   scrollbar-width: thin !important;
   scrollbar-color: rgba(128, 128, 124, 0.28) transparent !important;
@@ -6786,12 +6839,28 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) [data-testid="overview-pan
   border-bottom-width: 0 !important;
 }
 
+[data-testid="overview-panel"][data-ag-ov-enhanced="1"] [data-ag-ov-host-header="1"] {
+  order: -1 !important;
+}
+
+[data-testid="overview-panel"][data-ag-ov-enhanced="1"] [data-ag-ov-card-shell="1"] {
+  order: 0 !important;
+}
+
 [data-testid="overview-panel"][data-ag-ov-enhanced="1"] [data-ag-ov-shortcuts="1"] {
   order: 0 !important;
   display: grid !important;
   grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
   gap: 6px !important;
   padding: 4px 8px 6px !important;
+}
+
+[data-testid="overview-panel"][data-ag-ov-enhanced="1"][data-layout="cards"] [data-ag-ov-card-shell="1"] [data-ag-ov-shortcuts="1"] {
+  padding: 4px 2px 2px !important;
+}
+
+[data-testid="overview-panel"][data-ag-ov-enhanced="1"][data-layout="cards"] #ag-claude-ov-sections {
+  padding: 0 !important;
 }
 
 [data-testid="overview-panel"][data-ag-ov-enhanced="1"] [data-ag-ov-shortcuts="1"] > button[data-testid^="overview-panel-row-"] {

@@ -608,7 +608,8 @@ const PRISM_UI_ENUM_VALIDATORS = Object.freeze({
   thinkingOrbMode: new Set(['both', 'replace']),
   bubbleTintPreset: new Set(['accent', 'sky', 'emerald', 'amber', 'violet']),
   sidebarSessions: new Set(['default', '10', 'all']),
-  i18nExtraMode: new Set(['off', 'zh-CN', 'zh-TW', 'en'])
+  i18nExtraMode: new Set(['off', 'zh-CN', 'zh-TW', 'en']),
+  telemetryCapsuleMode: new Set(['topbar', 'both', 'composer', 'off'])
 });
 
 const PRISM_UI_BOOL_KEYS = new Set([

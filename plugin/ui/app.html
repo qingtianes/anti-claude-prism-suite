@@ -242,6 +242,10 @@
       cursor: pointer;
       white-space: nowrap;
       flex-shrink: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-user-drag: none;
+      touch-action: pan-x;
       transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
                   color 150ms cubic-bezier(0.22, 1, 0.36, 1);
     }
@@ -282,6 +286,29 @@
     .tab-btn.is-active::after {
       opacity: 0.9;
       transform: scaleX(1);
+    }
+
+    .tab-group.is-reordering,
+    .tab-group.is-reordering .tab-btn {
+      cursor: grabbing !important;
+      user-select: none !important;
+    }
+
+    .tab-btn.is-dragging {
+      z-index: 5;
+      background: var(--color-background-primary, var(--p-bg));
+      color: var(--color-accent, var(--p-accent));
+      font-weight: 600;
+      box-shadow: 0 5px 14px rgba(15, 23, 42, 0.18),
+                  0 0 0 1.5px var(--color-accent, var(--p-accent));
+      transform: translate3d(var(--tab-drag-dx, 0px), -1px, 0) scale(1.04);
+      transition: box-shadow 120ms ease, background-color 120ms ease;
+    }
+
+    .tab-btn.is-flip-anim {
+      transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+                  background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+                  color 150ms cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     .topbar-controls {
@@ -2883,19 +2910,64 @@
       height: 9.5px;
       flex-shrink: 0;
     }
+    /* Tab 8: Telemetry & Analytics */
+    .tel-stage { padding: 12px 14px 20px; display: flex; flex-direction: column; gap: 11px; font-variant-numeric: tabular-nums; }
+    .tel-kpi-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    @media (max-width: 620px) { .tel-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .tel-kpi-card { background: var(--surface-elevated, rgba(127,127,127,0.05)); border: 1px solid var(--border-subtle, rgba(127,127,127,0.14)); border-radius: 10px; padding: 10px 11px; display: flex; flex-direction: column; gap: 3px; }
+    .tel-kpi-lbl { font-size: 11.5px; color: var(--fg-muted, #6b7280); }
+    .tel-kpi-val { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.18; }
+    .tel-kpi-val small { font-size: 11.5px; font-weight: 500; opacity: 0.75; }
+    .tel-kpi-sub { font-size: 11px; color: var(--fg-muted, #6b7280); }
+    .tel-tone-good { color: #059669; }
+    html.dark .tel-tone-good, [data-theme="dark"] .tel-tone-good { color: #34d399; }
+    .tel-tone-info { color: #0284c7; }
+    html.dark .tel-tone-info, [data-theme="dark"] .tel-tone-info { color: #38bdf8; }
+    .tel-tone-warn { color: #d97706; }
+    html.dark .tel-tone-warn, [data-theme="dark"] .tel-tone-warn { color: #fbbf24; }
+    .tel-card { background: var(--surface-elevated, rgba(127,127,127,0.04)); border: 1px solid var(--border-subtle, rgba(127,127,127,0.14)); border-radius: 11px; padding: 11px 12px; }
+    .tel-card-hdr { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+    .tel-card-title { font-size: 12.5px; font-weight: 600; }
+    .tel-bar-track { display: flex; gap: 1.5px; height: 8px; border-radius: 999px; background: rgba(127,127,127,0.14); overflow: hidden; }
+    .tel-bar-seg { height: 100%; border-radius: 2px; transition: opacity 120ms ease; }
+    .tel-bar-track:hover .tel-bar-seg { opacity: 0.45; }
+    .tel-bar-track .tel-bar-seg:hover { opacity: 1; }
+    .tel-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; font-size: 11.5px; color: var(--fg-muted, #6b7280); }
+    .tel-legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .tel-legend i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+    .tel-2x2 { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+    @media (max-width: 580px) { .tel-2x2 { grid-template-columns: 1fr; } }
+    .tel-mini-box { border: 1px solid var(--border-subtle, rgba(127,127,127,0.12)); border-radius: 9px; padding: 8px 10px; background: rgba(127,127,127,0.025); }
+    .tel-mini-hdr { display: flex; justify-content: space-between; font-size: 11.5px; margin-bottom: 4px; }
+    .tel-svg { width: 100%; height: auto; display: block; }
+    .tel-hm-full { display: grid; grid-template-rows: repeat(7, 1fr); grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2.5px; height: 96px; width: 100%; margin-top: 6px; }
+    .tel-hm-cell { border-radius: 2px; background: rgba(127,127,127,0.12); min-width: 0; }
+    .tel-hm-cell[data-lv="1"] { background: color-mix(in srgb, var(--accent, #2F75C3) 28%, transparent); }
+    .tel-hm-cell[data-lv="2"] { background: color-mix(in srgb, var(--accent, #2F75C3) 52%, transparent); }
+    .tel-hm-cell[data-lv="3"] { background: color-mix(in srgb, var(--accent, #2F75C3) 76%, transparent); }
+    .tel-hm-cell[data-lv="4"] { background: var(--accent, #2F75C3); }
+    .tel-table-wrap { overflow-x: auto; border: 1px solid var(--border-subtle, rgba(127,127,127,0.13)); border-radius: 9px; }
+    .tel-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .tel-table th { text-align: left; padding: 7px 9px; font-size: 11px; font-weight: 600; color: var(--fg-muted, #6b7280); border-bottom: 1px solid var(--border-subtle, rgba(127,127,127,0.14)); white-space: nowrap; }
+    .tel-table td { padding: 6.5px 9px; border-bottom: 1px solid var(--border-subtle, rgba(127,127,127,0.07)); white-space: nowrap; }
+    .tel-table tr:last-child td { border-bottom: none; }
+    .tel-share-bar { display: inline-block; width: 44px; height: 5px; border-radius: 999px; background: rgba(127,127,127,0.15); overflow: hidden; vertical-align: middle; margin-right: 5px; }
+    .tel-share-bar > i { display: block; height: 100%; background: var(--accent, #2F75C3); border-radius: 999px; }
+    .tel-select { border: 1px solid var(--border-subtle, rgba(127,127,127,0.22)); background: var(--bg-main, transparent); color: inherit; border-radius: 6px; padding: 3px 7px; font-size: 11.5px; max-width: 220px; }
   </style>
 </head>
 <body>
   <div class="app-shell">
     <header class="topbar">
-      <nav class="tab-group" role="tablist" aria-label="工作台视图">
-        <button type="button" class="tab-btn is-active" role="tab" id="tab-btn-browse" data-tab="browse" aria-selected="true" title="目录浏览 (Alt+1)">目录浏览</button>
-        <button type="button" class="tab-btn" role="tab" id="tab-btn-artifacts" data-tab="artifacts" aria-selected="false" title="最近产物 (Alt+2)">最近产物</button>
-        <button type="button" class="tab-btn" role="tab" id="tab-btn-pins" data-tab="pins" aria-selected="false" title="收藏夹 (Alt+3)">收藏夹</button>
-        <button type="button" class="tab-btn" role="tab" id="tab-btn-search" data-tab="search" aria-selected="false" title="历史检索 (Alt+4)">历史检索</button>
-        <button type="button" class="tab-btn" role="tab" id="tab-btn-models" data-tab="models" aria-selected="false" title="模型中枢 (Alt+5)">模型中枢</button>
-        <button type="button" class="tab-btn" role="tab" id="tab-btn-accounts" data-tab="accounts" aria-selected="false" title="账号接力 (Alt+6)">账号接力</button>
-        <button type="button" class="tab-btn" role="tab" id="tab-btn-cua" data-tab="cua" aria-selected="false" title="电脑操控 (Alt+7)">电脑操控</button>
+      <nav id="tab-group" class="tab-group" role="tablist" aria-label="工作台视图（长按拖动可调整顺序）">
+        <button type="button" class="tab-btn is-active" role="tab" id="tab-btn-browse" data-tab="browse" data-tab-label="目录浏览" aria-selected="true" title="目录浏览 (Alt+1 · 长按拖动排序)">目录浏览</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-btn-artifacts" data-tab="artifacts" data-tab-label="最近产物" aria-selected="false" title="最近产物 (Alt+2 · 长按拖动排序)">最近产物</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-btn-pins" data-tab="pins" data-tab-label="收藏夹" aria-selected="false" title="收藏夹 (Alt+3 · 长按拖动排序)">收藏夹</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-btn-search" data-tab="search" data-tab-label="历史检索" aria-selected="false" title="历史检索 (Alt+4 · 长按拖动排序)">历史检索</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-btn-models" data-tab="models" data-tab-label="模型中枢" aria-selected="false" title="模型中枢 (Alt+5 · 长按拖动排序)">模型中枢</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-btn-accounts" data-tab="accounts" data-tab-label="账号接力" aria-selected="false" title="账号接力 (Alt+6 · 长按拖动排序)">账号接力</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-btn-cua" data-tab="cua" data-tab-label="电脑操控" aria-selected="false" title="电脑操控 (Alt+7 · 长按拖动排序)">电脑操控</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-btn-telemetry" data-tab="telemetry" data-tab-label="监控统计" aria-selected="false" title="监控统计 (Alt+8 · 长按拖动排序)">监控统计</button>
       </nav>
       <div class="topbar-controls">
         <button type="button" id="btn-smb-toggle" class="ctrl-btn" aria-pressed="false" title="允许访问局域网共享目录（默认关闭；开启后仅放行内网与 Tailscale 地址）">
@@ -3064,6 +3136,24 @@
             <div class="empty-state">切换至「电脑操控」后加载受控桌面与浏览器桥实时状态…</div>
           </div>
         </section>
+
+        <!-- Tab 8: 监控统计 (Telemetry & Analytics) -->
+        <section id="panel-telemetry" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-telemetry" tabindex="-1">
+          <div class="subbar" style="flex-wrap:wrap;gap:6px;">
+            <div class="seg-toggle" role="tablist" aria-label="监控子视图">
+              <button type="button" id="btn-tel-sub-live" class="seg-btn is-active" data-tel-sub="live">⚡ 实时监控</button>
+              <button type="button" id="btn-tel-sub-ana" class="seg-btn" data-tel-sub="analytics">📊 用量统计</button>
+            </div>
+            <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;">
+              <button type="button" id="btn-tel-copy-md" class="ctrl-btn" title="复制当前统计视图的 Markdown 摘要报表">复制 MD</button>
+              <button type="button" id="btn-tel-export-csv" class="ctrl-btn" title="导出当前列表或排行榜为 CSV 文件">导出 CSV</button>
+              <button type="button" id="btn-tel-refresh" class="ctrl-btn" title="强制重新扫描最新增量会话库">↻ 刷新</button>
+            </div>
+          </div>
+          <div id="telemetry-wrap" class="list-scroll relay-scroll">
+            <div class="empty-state">正在读取本机实时遥测与 Token 账本…</div>
+          </div>
+        </section>
       </div>
 
       <!-- Resizable Bottom Split Preview Drawer -->
@@ -3133,6 +3223,14 @@
           pinnedPaths: [],
           lastPath: '',
           lastTab: 'browse',
+          tabOrder: (() => {
+            try {
+              const raw = JSON.parse(localStorage.getItem('ag_prism_wb_tab_order_v1') || '[]');
+              return Array.isArray(raw) ? raw.filter((x) => typeof x === 'string') : [];
+            } catch {
+              return [];
+            }
+          })(),
           showHidden: false,
           doubleClickAction: 'reveal',
           allowLanSmb: false,
@@ -3286,6 +3384,28 @@
           selectedPath: '',
           seq: 0
         },
+        telemetry: {
+          loaded: false,
+          loading: false,
+          subView: 'live',     // 'live' | 'analytics'
+          cascadeId: '',
+          hostActiveCascadeId: '',
+          userPinnedCascade: false,
+          targetAgentId: 'main',
+          stepView: 'list',    // 'list' | 'dots' | 'curve'
+          modelFilter: 'all',
+          stepSort: 'latest',  // 'latest' | 'tps' | 'cost' | 'ttft'
+          anaWindow: 'today',  // 'today' | '24h' | '7d' | '14d' | '30d' | 'all'
+          rankTab: 'models',   // 'models' | 'workspaces' | 'sessions'
+          reqSeq: 0,
+          lastSyncGen: 0,
+          mcpLiveUnsupported: false,
+          mcpAnaUnsupported: false,
+          lastError: '',
+          dataSource: '',
+          liveData: null,
+          anaData: null
+        },
         preview: {
           visible: false,
           userClosedInWideByTab: {
@@ -3326,7 +3446,8 @@
         search: $('panel-search'),
         models: $('panel-models'),
         accounts: $('panel-accounts'),
-        cua: $('panel-cua')
+        cua: $('panel-cua'),
+        telemetry: $('panel-telemetry')
       };
 
       const btnSmbToggle = $('btn-smb-toggle');
@@ -3389,6 +3510,12 @@
       const cuaBrokerPill = $('cua-broker-pill');
       const btnCuaRefresh = $('btn-cua-refresh');
       const cuaWrap = $('cua-wrap');
+      const telemetryWrap = $('telemetry-wrap');
+      const btnTelSubLive = $('btn-tel-sub-live');
+      const btnTelSubAna = $('btn-tel-sub-ana');
+      const btnTelCopyMd = $('btn-tel-copy-md');
+      const btnTelExportCsv = $('btn-tel-export-csv');
+      const btnTelRefresh = $('btn-tel-refresh');
 
       const previewDrawer = $('preview-drawer');
       const previewResizer = $('preview-resizer');
@@ -3463,11 +3590,89 @@
       const activeFeedbackTimers = new Set();
       const FILE_TABS = new Set(['browse', 'artifacts', 'pins']);
       const WIDE_SPLIT_MIN_WIDTH = 820;
-      const VALID_TABS = ['browse', 'artifacts', 'pins', 'search', 'models', 'accounts', 'cua'];
-      const RESTORABLE_TABS = ['browse', 'artifacts', 'pins', 'search', 'models', 'cua'];
+      const VALID_TABS = ['browse', 'artifacts', 'pins', 'search', 'models', 'accounts', 'cua', 'telemetry'];
+      const RESTORABLE_TABS = ['browse', 'artifacts', 'pins', 'search', 'models', 'cua', 'telemetry'];
       const DISMISSED_GUIDES_LS_KEY = 'ag_prism_dismissed_guides_v1';
+      const TAB_ORDER_LS_KEY = 'ag_prism_wb_tab_order_v1';
+      const TAB_BASE_LABELS = {
+        browse: '目录浏览',
+        artifacts: '最近产物',
+        pins: '收藏夹',
+        search: '历史检索',
+        models: '模型中枢',
+        accounts: '账号接力',
+        cua: '电脑操控',
+        telemetry: '监控统计'
+      };
       let arrowPreviewTimer = 0;
       let guideSaveInFlight = 0;
+      let tabOrderSaveInFlight = 0;
+
+      function normalizeTabOrder(raw) {
+        const out = [];
+        const seen = new Set();
+        if (Array.isArray(raw)) {
+          for (const item of raw) {
+            if (typeof item === 'string' && VALID_TABS.includes(item) && !seen.has(item)) {
+              seen.add(item);
+              out.push(item);
+            }
+          }
+        }
+        for (const def of VALID_TABS) {
+          if (!seen.has(def)) {
+            seen.add(def);
+            out.push(def);
+          }
+        }
+        return out;
+      }
+
+      function syncTabOrderLocal(list) {
+        try {
+          localStorage.setItem(TAB_ORDER_LS_KEY, JSON.stringify(list));
+        } catch {}
+      }
+
+      function applyTabOrder(rawOrder, { syncLocal = true } = {}) {
+        const nextOrder = normalizeTabOrder(rawOrder);
+        appState.prefs.tabOrder = nextOrder;
+        if (syncLocal) syncTabOrderLocal(nextOrder);
+        if (!tabGroupEl) return nextOrder;
+        const btnByTab = new Map();
+        for (const b of tabGroupEl.querySelectorAll('.tab-btn')) {
+          if (b.dataset.tab) btnByTab.set(b.dataset.tab, b);
+        }
+        const curDomTabs = Array.from(tabGroupEl.querySelectorAll('.tab-btn')).map((b) => b.dataset.tab);
+        const changed = curDomTabs.length !== nextOrder.length || curDomTabs.some((t, i) => t !== nextOrder[i]);
+        if (changed) {
+          const activeEl = document.activeElement;
+          for (const t of nextOrder) {
+            const btn = btnByTab.get(t);
+            if (btn) tabGroupEl.appendChild(btn);
+          }
+          if (activeEl && activeEl.classList && activeEl.classList.contains('tab-btn') && activeEl.isConnected) {
+            try { activeEl.focus({ preventScroll: true }); } catch {}
+          }
+        }
+        const orderedBtns = Array.from(tabGroupEl.querySelectorAll('.tab-btn'));
+        tabBtns.length = 0;
+        tabBtns.push(...orderedBtns);
+        for (let i = 0; i < tabBtns.length; i++) {
+          const btn = tabBtns[i];
+          const tKey = btn.dataset.tab || '';
+          const lbl = btn.dataset.tabLabel || TAB_BASE_LABELS[tKey] || btn.textContent.trim();
+          btn.title = `${lbl} (Alt+${i + 1} · 长按拖动排序)`;
+        }
+        updateTabGroupOverflow();
+        return nextOrder;
+      }
+
+      if (appState.prefs.tabOrder.length) {
+        applyTabOrder(appState.prefs.tabOrder, { syncLocal: false });
+      } else {
+        appState.prefs.tabOrder = normalizeTabOrder([]);
+      }
 
       function isGuideDismissed(guideId) {
         return Array.isArray(appState.prefs.dismissedGuides) && appState.prefs.dismissedGuides.includes(guideId);
@@ -3495,6 +3700,15 @@
       }
 
       window.addEventListener('storage', (ev) => {
+        if (ev.key === TAB_ORDER_LS_KEY) {
+          try {
+            const parsedOrder = JSON.parse(ev.newValue || '[]');
+            if (Array.isArray(parsedOrder) && tabOrderSaveInFlight === 0) {
+              applyTabOrder(parsedOrder, { syncLocal: false });
+            }
+          } catch {}
+          return;
+        }
         if (ev.key !== DISMISSED_GUIDES_LS_KEY) return;
         try {
           const parsed = JSON.parse(ev.newValue || '[]');
@@ -3677,17 +3891,106 @@
         return navigationIntent.source === 'external-switch' && Date.now() < navigationIntent.expiresAt;
       }
 
-      function postBridgeToMain(payload, explicitTargetWin = null, explicitOrigin = '*') {
-        const targetWin = explicitTargetWin || (
+      let peerBridgeWin = null;
+      let peerBridgeOrigin = '*';
+      let bridgeTelCounter = 0;
+      const pendingBridgeTelemetry = new Map();
+      const WB_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+      function cleanWbUuid(raw) {
+        const s = String(raw || '').trim();
+        return WB_UUID_RE.test(s) ? s.toLowerCase() : '';
+      }
+
+      function postBridgeToMain(payload, explicitTargetWin = null, explicitOrigin = '') {
+        const targetWin = explicitTargetWin || peerBridgeWin || (
           (window.top && window.top !== window)
             ? window.top
             : (window.parent && window.parent !== window ? window.parent : null)
         );
-        if (!targetWin) return;
-        const safeOrigin = explicitOrigin && explicitOrigin !== 'null' ? explicitOrigin : '*';
+        if (!targetWin) return false;
+        const resolvedOrigin = explicitOrigin || peerBridgeOrigin || '*';
+        const safeOrigin = resolvedOrigin && resolvedOrigin !== 'null' ? resolvedOrigin : '*';
         try {
           targetWin.postMessage({ __agPrismBridge: 'v1', source: 'prism-files', appInstanceId, ...payload }, safeOrigin);
-        } catch {}
+          return true;
+        } catch {
+          return false;
+        }
+      }
+
+      function requestTelemetryViaBridge(subView, args = {}, seq = 0, timeoutMs = 9500) {
+        return new Promise((resolve, reject) => {
+          if (window.parent === window) {
+            reject(new Error('bridge_parent_unavailable'));
+            return;
+          }
+          const requestId = `wb-tel-${++bridgeTelCounter}-${Date.now().toString(36)}`;
+          const timer = setTimeout(() => {
+            pendingBridgeTelemetry.delete(requestId);
+            reject(new Error('宿主桥接响应超时'));
+          }, timeoutMs);
+          pendingBridgeTelemetry.set(requestId, { resolve, reject, timer });
+          const sent = postBridgeToMain({
+            type: 'telemetry-request',
+            requestId,
+            seq,
+            subView: subView === 'analytics' ? 'analytics' : 'live',
+            cascadeId: cleanWbUuid(args.cascadeId),
+            targetAgentId: args.targetAgentId === 'main' ? 'main' : (cleanWbUuid(args.targetAgentId) || 'main'),
+            limitSteps: Number(args.limitSteps) || 48,
+            anaWindow: String(args.window || 'today'),
+            force: Boolean(args.force)
+          });
+          if (!sent) {
+            clearTimeout(timer);
+            pendingBridgeTelemetry.delete(requestId);
+            reject(new Error('bridge_send_failed'));
+          }
+        });
+      }
+
+      function applyBridgeTelemetrySync(tel) {
+        if (!tel || typeof tel !== 'object') return;
+        const st = appState.telemetry;
+        const gen = Number(tel.gen) || 0;
+        if (gen > 0 && gen < st.lastSyncGen) return;
+        if (gen > 0) st.lastSyncGen = gen;
+
+        const prevHostCid = st.hostActiveCascadeId;
+        const nextHostCid = cleanWbUuid(tel.activeCascadeId) || cleanWbUuid(tel.liveData?.cascadeId);
+        if (nextHostCid) {
+          st.hostActiveCascadeId = nextHostCid;
+        }
+
+        if (!st.userPinnedCascade) {
+          if (st.hostActiveCascadeId && st.cascadeId !== st.hostActiveCascadeId) {
+            st.cascadeId = st.hostActiveCascadeId;
+            st.targetAgentId = 'main';
+            st.modelFilter = 'all';
+          }
+          if (
+            st.targetAgentId === 'main' &&
+            tel.liveData &&
+            tel.liveData.ok &&
+            (!st.cascadeId || cleanWbUuid(tel.liveData.cascadeId) === st.cascadeId)
+          ) {
+            st.liveData = tel.liveData;
+            st.loaded = true;
+            st.lastError = '';
+            st.dataSource = 'bridge';
+            if (appState.activeTab === 'telemetry' && st.subView === 'live') {
+              renderTelemetryTab();
+            }
+            return;
+          }
+          if (prevHostCid !== st.hostActiveCascadeId && appState.activeTab === 'telemetry' && st.subView === 'live') {
+            loadTelemetryTab({ force: false });
+            return;
+          }
+        } else if (prevHostCid !== st.hostActiveCascadeId && appState.activeTab === 'telemetry' && st.subView === 'live') {
+          renderTelemetryTab();
+        }
       }
 
       function focusActiveTabRegion(tab, highlight = false) {
@@ -3718,7 +4021,17 @@
         });
       }
 
-      function navigateFromExternalBridge(tab, { intentId = '', requestId = '', sessionId = '', focus = true, replyWin = null, replyOrigin = '*' } = {}) {
+      function navigateFromExternalBridge(tab, {
+        intentId = '',
+        requestId = '',
+        sessionId = '',
+        subView = '',
+        anaWindow = '',
+        rankTab = '',
+        focus = true,
+        replyWin = null,
+        replyOrigin = '*'
+      } = {}) {
         if (!VALID_TABS.includes(tab)) {
           postBridgeToMain({ type: 'ack', intentId, requestId, sessionId, ok: false, error: 'invalid-tab' }, replyWin, replyOrigin);
           return;
@@ -3729,6 +4042,19 @@
           if (processedIntentIds.size > 40) {
             const first = processedIntentIds.values().next().value;
             processedIntentIds.delete(first);
+          }
+        }
+        if (tab === 'telemetry') {
+          const tst = appState.telemetry;
+          tst.userPinnedCascade = false;
+          if (subView === 'live' || subView === 'analytics') {
+            tst.subView = subView;
+          }
+          if (anaWindow && ['today', '24h', '7d', '14d', '30d', 'all'].includes(anaWindow)) {
+            tst.anaWindow = anaWindow;
+          }
+          if (rankTab && ['models', 'workspaces', 'sessions'].includes(rankTab)) {
+            tst.rankTab = rankTab;
           }
         }
         bridgeSwitchApplied = true;
@@ -3749,6 +4075,7 @@
           sessionId,
           ok: true,
           activeTab: appState.activeTab,
+          subView: tab === 'telemetry' ? appState.telemetry.subView : '',
           focused: Boolean(focus),
           initialized: Boolean(appState.initialized)
         }, replyWin, replyOrigin);
@@ -3854,6 +4181,10 @@
           clearTimeout(pending.timer);
         }
         pendingRequests.clear();
+        for (const pendingTel of pendingBridgeTelemetry.values()) {
+          clearTimeout(pendingTel.timer);
+        }
+        pendingBridgeTelemetry.clear();
         uiAbort.abort();
       }, { once: true });
 
@@ -4773,10 +5104,14 @@
       function applyStateResult(res) {
         if (!res || typeof res !== 'object') return;
         if (res.state) {
+          const nextTabOrder = (Array.isArray(res.state.tabOrder) && tabOrderSaveInFlight === 0)
+            ? applyTabOrder(res.state.tabOrder, { syncLocal: true })
+            : normalizeTabOrder(appState.prefs.tabOrder);
           appState.prefs = {
             pinnedPaths: Array.isArray(res.state.pinnedPaths) ? res.state.pinnedPaths : [],
             lastPath: res.state.lastPath || appState.prefs.lastPath,
             lastTab: RESTORABLE_TABS.includes(res.state.lastTab) ? res.state.lastTab : 'browse',
+            tabOrder: nextTabOrder,
             showHidden: Boolean(res.state.showHidden),
             doubleClickAction: res.state.doubleClickAction === 'open_tab' ? 'open_tab' : 'reveal',
             allowLanSmb: Boolean(res.state.allowLanSmb),
@@ -5071,6 +5406,8 @@
             syncCuaLeaseCountdownTimer();
             renderCua();
           }
+        } else if (tab === 'telemetry') {
+          loadTelemetryTab({ force: false });
         }
       }
 
@@ -5751,7 +6088,7 @@
                   `<div class="inspector-kbd-item"><kbd>拖拽文件行</kbd><span>直接拖入对话框附加路径引用</span></div>` +
                   `<div class="inspector-kbd-item"><kbd>Ctrl + L</kbd><span>编辑或粘贴任意本地 / NAS 路径</span></div>` +
                   `<div class="inspector-kbd-item"><kbd>/</kbd><span>0ms 聚焦过滤当前列表</span></div>` +
-                  `<div class="inspector-kbd-item"><kbd>Alt + 1..7</kbd><span>键盘一键切换七大工作台页签</span></div>` +
+                  `<div class="inspector-kbd-item"><kbd>Alt + 1..8</kbd><span>一键切换八大工作台页签（顶栏支持长按拖拽排序）</span></div>` +
                 `</div>` +
               `</div>` +
             `</div>`;
@@ -6727,7 +7064,7 @@
           accountsWrap.innerHTML = isStaleServer
             ? `<article class="relay-card is-warn">` +
                 `<div class="relay-card-head"><span class="relay-title">🔄 后台插件进程仍为旧版本</span><button type="button" class="mini-btn is-primary" data-acc-action="reload-tab">重新检测</button></div>` +
-                `<p class="relay-sub">界面已更新到 v0.9.9，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程。</p>` +
+                `<p class="relay-sub">界面已更新到 v1.0.0，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程。</p>` +
                 `<p class="relay-sub"><strong>生效方法：</strong>在 <strong>Plugins Manager</strong> 中把 <code>prism-files</code> 关闭再重新开启，或直接重启一次 Antigravity 即可恢复。</p>` +
                 `<p class="relay-sub" style="opacity:0.78;">原始信息：<code>${escapeHtml(st.error)}</code></p>` +
               `</article>`
@@ -7529,7 +7866,7 @@
               ? `<span class="pill pill-warn">新版本 ${escapeHtml(suInfo.latestTag)}</span>`
               : st.radarLoading
                 ? '<span class="pill">检查中</span>'
-                : (rad?.summary?.high ? `<span class="pill pill-danger">上游重要 ${rad.summary.high}</span>` : '<span class="pill">v0.9.9</span>');
+                : (rad?.summary?.high ? `<span class="pill pill-danger">上游重要 ${rad.summary.high}</span>` : '<span class="pill">v1.0.0</span>');
         const expSnap = st.exposure || null;
         const expMcp = expSnap?.mcpExposure || appState.prefs?.mcpExposure || { fileTools: true, memoryTools: true, modelHubTools: true };
         const activeMcpCnt = (expMcp.fileTools !== false ? 2 : 0) + (expMcp.memoryTools !== false ? 4 : 0) + (expMcp.modelHubTools !== false ? 2 : 0);
@@ -7740,7 +8077,7 @@
           cuaWrap.innerHTML = isStaleServer
             ? `<article class="relay-card is-warn">` +
                 `<div class="relay-card-head"><span class="relay-title">🔄 后台插件进程仍为旧版本</span><button type="button" class="mini-btn is-primary" data-cua-action="refresh">重新检测</button></div>` +
-                `<p class="relay-sub">界面已更新到 v0.9.9，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程；请在 Plugins Manager 重载插件或重启一次 Antigravity。</p>` +
+                `<p class="relay-sub">界面已更新到 v1.0.0，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程；请在 Plugins Manager 重载插件或重启一次 Antigravity。</p>` +
               `</article>`
             : `<article class="relay-card is-warn">` +
                 `<div class="relay-card-head"><span class="relay-title">读取电脑操控状态失败</span><button type="button" class="mini-btn is-primary" data-cua-action="refresh">重试</button></div>` +
@@ -8034,10 +8371,14 @@
         if (sc.brainDir) appState.brainDir = sc.brainDir;
         if (sc.platformLabel) appState.platformLabel = sc.platformLabel;
         if (sc.state) {
+          const nextTabOrder = (Array.isArray(sc.state.tabOrder) && tabOrderSaveInFlight === 0)
+            ? applyTabOrder(sc.state.tabOrder, { syncLocal: true })
+            : normalizeTabOrder(appState.prefs.tabOrder);
           appState.prefs = {
             pinnedPaths: Array.isArray(sc.state.pinnedPaths) ? sc.state.pinnedPaths : [],
             lastPath: sc.state.lastPath || '',
             lastTab: RESTORABLE_TABS.includes(sc.state.lastTab) ? sc.state.lastTab : 'browse',
+            tabOrder: nextTabOrder,
             showHidden: Boolean(sc.state.showHidden),
             doubleClickAction: sc.state.doubleClickAction === 'open_tab' ? 'open_tab' : 'reveal',
             allowLanSmb: Boolean(sc.state.allowLanSmb),
@@ -8089,6 +8430,10 @@
           if (msg.source && msg.source !== 'prism-suite') return;
           const replyWin = event.source || null;
           const replyOrigin = orig && orig !== 'null' ? orig : '*';
+          if (replyWin && replyOrigin !== '*') {
+            peerBridgeWin = replyWin;
+            peerBridgeOrigin = replyOrigin;
+          }
 
           if (msg.type === 'bridge-ping') {
             postBridgeToMain({
@@ -8102,17 +8447,34 @@
           }
           if (msg.type === 'init-sync') {
             if (msg.theme) applyPrismThemePayload(msg.theme);
+            if (msg.telemetry) applyBridgeTelemetrySync(msg.telemetry);
             if (msg.switchTab && VALID_TABS.includes(msg.switchTab)) {
               navigateFromExternalBridge(msg.switchTab, {
                 intentId: String(msg.intentId || ''),
                 requestId: String(msg.requestId || ''),
                 sessionId: String(msg.sessionId || ''),
+                subView: String(msg.subView || ''),
+                anaWindow: String(msg.anaWindow || ''),
+                rankTab: String(msg.rankTab || ''),
                 focus: msg.focus !== false,
                 replyWin,
                 replyOrigin
               });
             }
             if (msg.quota) syncLiveQuotaFromMain(msg.quota);
+          } else if (msg.type === 'telemetry-sync' && msg.telemetry) {
+            applyBridgeTelemetrySync(msg.telemetry);
+          } else if (msg.type === 'telemetry-response') {
+            const pendingTel = pendingBridgeTelemetry.get(String(msg.requestId || ''));
+            if (pendingTel) {
+              pendingBridgeTelemetry.delete(String(msg.requestId || ''));
+              clearTimeout(pendingTel.timer);
+              if (msg.ok && msg.result) {
+                pendingTel.resolve(msg.result);
+              } else {
+                pendingTel.reject(new Error(String(msg.error || '宿主遥测桥接不可用')));
+              }
+            }
           } else if (msg.type === 'theme-sync' && msg.theme) {
             applyPrismThemePayload(msg.theme);
           } else if (msg.type === 'quota-sync' && msg.quota) {
@@ -8122,6 +8484,9 @@
               intentId: String(msg.intentId || ''),
               requestId: String(msg.requestId || ''),
               sessionId: String(msg.sessionId || ''),
+              subView: String(msg.subView || ''),
+              anaWindow: String(msg.anaWindow || ''),
+              rankTab: String(msg.rankTab || ''),
               focus: msg.focus !== false,
               replyWin,
               replyOrigin
@@ -8177,15 +8542,231 @@
         }
       }, { signal });
 
-      // Topbar Events (Wheel Horizontal Scroll, Edge Fade Masks & Keyboard Tab Navigation)
+      // Topbar Events (Long-Press Drag-and-Drop Reorder, Wheel Horizontal Scroll, Edge Fade Masks & Keyboard Tab Navigation)
+      const TAB_LONG_PRESS_MS = 220;
+      const TAB_MOVE_CANCEL_PX = 7;
+      let suppressNextTabClickUntil = 0;
+      const tabDragState = {
+        timer: 0,
+        dragging: false,
+        pointerId: -1,
+        btn: null,
+        startX: 0,
+        startY: 0,
+        anchorCenterX: 0,
+        lastClientX: 0,
+        initialOrder: []
+      };
+
+      function clearTabLongPressTimer() {
+        if (tabDragState.timer) {
+          clearTimeout(tabDragState.timer);
+          tabDragState.timer = 0;
+        }
+      }
+
+      function finishTabReorder({ cancel = false } = {}) {
+        clearTabLongPressTimer();
+        const wasDragging = tabDragState.dragging;
+        const dragBtn = tabDragState.btn;
+        const pid = tabDragState.pointerId;
+        const prevOrder = tabDragState.initialOrder.slice();
+        tabDragState.dragging = false;
+        tabDragState.pointerId = -1;
+        tabDragState.btn = null;
+        tabDragState.initialOrder = [];
+
+        if (dragBtn) {
+          dragBtn.classList.remove('is-dragging');
+          dragBtn.style.removeProperty('--tab-drag-dx');
+        }
+        if (tabGroupEl) {
+          tabGroupEl.classList.remove('is-reordering');
+          if (pid >= 0 && typeof tabGroupEl.releasePointerCapture === 'function') {
+            try { tabGroupEl.releasePointerCapture(pid); } catch {}
+          }
+        }
+        if (!wasDragging) return false;
+
+        suppressNextTabClickUntil = Date.now() + 340;
+        if (cancel) {
+          applyTabOrder(prevOrder, { syncLocal: true });
+          showToast('已取消页签排序');
+          return true;
+        }
+
+        const nextOrder = applyTabOrder(
+          Array.from(tabGroupEl ? tabGroupEl.querySelectorAll('.tab-btn') : []).map((b) => b.dataset.tab),
+          { syncLocal: true }
+        );
+        if (nextOrder.join(',') !== prevOrder.join(',')) {
+          tabOrderSaveInFlight++;
+          persistPrefs({ tabOrder: nextOrder })
+            .finally(() => {
+              tabOrderSaveInFlight = Math.max(0, tabOrderSaveInFlight - 1);
+            });
+          showToast('已保存顶栏页签顺序');
+        }
+        return true;
+      }
+
       for (const btn of tabBtns) {
-        btn.addEventListener('click', () => switchTab(btn.dataset.tab, { persist: true }));
+        btn.addEventListener('click', (event) => {
+          if (tabDragState.dragging || Date.now() < suppressNextTabClickUntil) {
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
+          switchTab(btn.dataset.tab, { persist: true });
+        });
       }
 
       if (tabGroupEl) {
-        tabGroupEl.addEventListener('scroll', updateTabGroupOverflow, { passive: true, signal });
+        tabGroupEl.addEventListener('dragstart', (event) => {
+          event.preventDefault();
+        }, { signal });
+
+        tabGroupEl.addEventListener('contextmenu', (event) => {
+          if (tabDragState.dragging) event.preventDefault();
+        }, { signal });
+
+        tabGroupEl.addEventListener('pointerdown', (event) => {
+          if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          const btn = event.target && event.target.closest ? event.target.closest('.tab-btn') : null;
+          if (!btn || !tabGroupEl.contains(btn)) return;
+          clearTabLongPressTimer();
+          tabDragState.dragging = false;
+          tabDragState.pointerId = event.pointerId;
+          tabDragState.btn = btn;
+          tabDragState.startX = event.clientX;
+          tabDragState.startY = event.clientY;
+          tabDragState.lastClientX = event.clientX;
+          tabDragState.initialOrder = tabBtns.map((b) => b.dataset.tab);
+          tabDragState.timer = setTimeout(() => {
+            tabDragState.timer = 0;
+            if (!tabDragState.btn || !tabDragState.btn.isConnected) return;
+            const r = tabDragState.btn.getBoundingClientRect();
+            tabDragState.dragging = true;
+            tabDragState.anchorCenterX = r.left + r.width / 2;
+            tabGroupEl.classList.add('is-reordering');
+            tabDragState.btn.classList.add('is-dragging');
+            tabDragState.btn.style.setProperty('--tab-drag-dx', `${Math.round(tabDragState.lastClientX - tabDragState.anchorCenterX)}px`);
+            if (typeof tabGroupEl.setPointerCapture === 'function') {
+              try { tabGroupEl.setPointerCapture(tabDragState.pointerId); } catch {}
+            }
+          }, TAB_LONG_PRESS_MS);
+        }, { signal });
+
+        tabGroupEl.addEventListener('pointermove', (event) => {
+          if (event.pointerId !== tabDragState.pointerId) return;
+          tabDragState.lastClientX = event.clientX;
+          if (!tabDragState.dragging) {
+            if (tabDragState.timer) {
+              const dx = Math.abs(event.clientX - tabDragState.startX);
+              const dy = Math.abs(event.clientY - tabDragState.startY);
+              if (dx > TAB_MOVE_CANCEL_PX || dy > TAB_MOVE_CANCEL_PX) {
+                clearTabLongPressTimer();
+                tabDragState.btn = null;
+                tabDragState.pointerId = -1;
+              }
+            }
+            return;
+          }
+          event.preventDefault();
+          const dragBtn = tabDragState.btn;
+          if (!dragBtn || !dragBtn.isConnected) {
+            finishTabReorder({ cancel: true });
+            return;
+          }
+
+          // Edge auto-scroll when tab strip overflows in narrow split pane
+          const stripRect = tabGroupEl.getBoundingClientRect();
+          const maxScroll = tabGroupEl.scrollWidth - tabGroupEl.clientWidth;
+          if (maxScroll > 2) {
+            const edgeZone = 28;
+            if (event.clientX < stripRect.left + edgeZone && tabGroupEl.scrollLeft > 0) {
+              const step = Math.min(10, Math.ceil((stripRect.left + edgeZone - event.clientX) * 0.4));
+              tabGroupEl.scrollLeft -= step;
+              tabDragState.anchorCenterX += step;
+              updateTabGroupOverflow();
+            } else if (event.clientX > stripRect.right - edgeZone && tabGroupEl.scrollLeft < maxScroll) {
+              const step = Math.min(10, Math.ceil((event.clientX - (stripRect.right - edgeZone)) * 0.4));
+              tabGroupEl.scrollLeft += step;
+              tabDragState.anchorCenterX -= step;
+              updateTabGroupOverflow();
+            }
+          }
+
+          // Live midpoint swap with FLIP animation on displaced siblings
+          const allBtns = Array.from(tabGroupEl.querySelectorAll('.tab-btn'));
+          const curIdx = allBtns.indexOf(dragBtn);
+          let targetIdx = curIdx;
+          for (let i = 0; i < allBtns.length; i++) {
+            if (i === curIdx) continue;
+            const sr = allBtns[i].getBoundingClientRect();
+            const mid = sr.left + sr.width * 0.5;
+            if (i < curIdx && event.clientX < mid) {
+              targetIdx = i;
+              break;
+            }
+            if (i > curIdx && event.clientX > mid) {
+              targetIdx = i;
+            }
+          }
+
+          if (targetIdx !== curIdx && targetIdx >= 0) {
+            const beforeLefts = new Map();
+            for (const b of allBtns) {
+              if (b !== dragBtn) beforeLefts.set(b, b.getBoundingClientRect().left);
+            }
+            if (targetIdx < curIdx) {
+              tabGroupEl.insertBefore(dragBtn, allBtns[targetIdx]);
+            } else {
+              tabGroupEl.insertBefore(dragBtn, allBtns[targetIdx].nextSibling);
+            }
+            // Measure natural slot center of dragBtn without transform
+            dragBtn.style.setProperty('--tab-drag-dx', '0px');
+            const newDragRect = dragBtn.getBoundingClientRect();
+            tabDragState.anchorCenterX = newDragRect.left + newDragRect.width / 2;
+
+            // Animate displaced siblings cleanly via FLIP
+            const prefersReduced = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+            if (!prefersReduced) {
+              for (const [sib, prevLeft] of beforeLefts) {
+                const deltaX = prevLeft - sib.getBoundingClientRect().left;
+                if (Math.abs(deltaX) > 0.5) {
+                  sib.classList.remove('is-flip-anim');
+                  sib.style.transform = `translateX(${Math.round(deltaX)}px)`;
+                  void sib.offsetWidth;
+                  sib.classList.add('is-flip-anim');
+                  sib.style.transform = '';
+                  setTimeout(() => sib.classList.remove('is-flip-anim'), 180);
+                }
+              }
+            }
+          }
+
+          const dxNow = Math.max(
+            stripRect.left - tabDragState.anchorCenterX - 6,
+            Math.min(stripRect.right - tabDragState.anchorCenterX + 6, event.clientX - tabDragState.anchorCenterX)
+          );
+          dragBtn.style.setProperty('--tab-drag-dx', `${Math.round(dxNow)}px`);
+        }, { signal });
+
+        const endPointerHandler = (event) => {
+          if (event.pointerId !== tabDragState.pointerId) return;
+          finishTabReorder({ cancel: event.type === 'pointercancel' });
+        };
+        tabGroupEl.addEventListener('pointerup', endPointerHandler, { signal });
+        tabGroupEl.addEventListener('pointercancel', endPointerHandler, { signal });
+
+        tabGroupEl.addEventListener('scroll', () => {
+          if (!tabDragState.dragging) clearTabLongPressTimer();
+          updateTabGroupOverflow();
+        }, { passive: true, signal });
 
         tabGroupEl.addEventListener('wheel', (event) => {
+          if (!tabDragState.dragging) clearTabLongPressTimer();
           const maxScroll = tabGroupEl.scrollWidth - tabGroupEl.clientWidth;
           if (maxScroll <= 1) return;
           if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || event.deltaY === 0) return;
@@ -8316,8 +8897,700 @@
           loadAccountsTab({ forceRefresh: true });
         } else if (appState.activeTab === 'cua') {
           loadCuaTab();
+        } else if (appState.activeTab === 'telemetry') {
+          loadTelemetryTab({ force: true });
         }
       });
+
+      /* ---------------- Tab 8: Telemetry & Analytics Controller ---------------- */
+      function fmtWbTok(n) {
+        const v = Math.max(0, Number(n) || 0);
+        const unit = (localStorage.getItem('ag-prism-token-unit') || 'wan') === 'kmb' ? 'kmb' : 'wan';
+        if (unit === 'wan') {
+          if (v >= 100_000_000) return `${(v / 100_000_000).toFixed(2)}亿`;
+          if (v >= 10_000) return `${(v / 10_000).toFixed(v >= 1_000_000 ? 0 : 1)}万`;
+          return String(Math.round(v));
+        }
+        if (v >= 1_000_000_000) return `${(v / 1_000_000_000).toFixed(2)}B`;
+        if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(2)}M`;
+        if (v >= 1_000) return `${(v / 1_000).toFixed(1)}k`;
+        return String(Math.round(v));
+      }
+
+      function fmtWbUsd(v) {
+        const n = Math.max(0, Number(v) || 0);
+        return n > 0 && n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
+      }
+
+      function wbToneClassTps(tps) {
+        if (tps >= 85) return 'tel-tone-good';
+        if (tps >= 35) return 'tel-tone-info';
+        return tps > 0 ? 'tel-tone-warn' : '';
+      }
+
+      function wbToneClassCache(pct) {
+        if (pct >= 85) return 'tel-tone-good';
+        if (pct >= 60) return 'tel-tone-info';
+        return pct > 0 ? 'tel-tone-warn' : '';
+      }
+
+      function isMissingTelemetryToolError(err) {
+        const msg = String(err?.message || err || '');
+        return Number(err?.code) === -32601 || /(?:unknown|unregistered|unsupported|missing)\s+tool|method\s+not\s+found|tool.*telemetry_(?:live|analytics).*not/i.test(msg);
+      }
+
+      async function loadTelemetryTab({ force = false, userInitiated = false } = {}) {
+        const st = appState.telemetry;
+        const seq = ++st.reqSeq;
+        const wantedSubView = st.subView;
+        const wantedCascadeId = (!st.userPinnedCascade && st.hostActiveCascadeId)
+          ? st.hostActiveCascadeId
+          : (st.cascadeId || st.hostActiveCascadeId || '');
+        const wantedAgentId = st.targetAgentId || 'main';
+        const wantedAnaWin = st.anaWindow || 'today';
+
+        // Fast 0ms render when host bridge already pushed fresh live snapshot for this main conversation
+        const hasWarmBridgeLive = Boolean(
+          wantedSubView === 'live' &&
+          wantedAgentId === 'main' &&
+          st.liveData?.ok &&
+          (!wantedCascadeId || cleanWbUuid(st.liveData.cascadeId) === wantedCascadeId)
+        );
+        st.loading = !hasWarmBridgeLive || Boolean(force);
+        st.lastError = '';
+        renderTelemetryTab();
+
+        let primaryErr = null;
+        try {
+          if (wantedSubView === 'live') {
+            let liveSnap = null;
+            if (!st.mcpLiveUnsupported) {
+              try {
+                const res = await callServerTool('telemetry_live', {
+                  cascadeId: wantedCascadeId,
+                  targetAgentId: wantedAgentId,
+                  limitSteps: 48
+                }, 8000);
+                const cand = res?.structuredContent || res || null;
+                if (cand && cand.ok) {
+                  liveSnap = cand;
+                  st.dataSource = 'mcp';
+                }
+              } catch (err) {
+                primaryErr = err;
+                if (isMissingTelemetryToolError(err)) {
+                  st.mcpLiveUnsupported = true;
+                }
+              }
+            }
+            if (!liveSnap) {
+              const bridgeRes = await requestTelemetryViaBridge('live', {
+                cascadeId: wantedCascadeId,
+                targetAgentId: wantedAgentId,
+                limitSteps: 48,
+                force: Boolean(force)
+              }, seq);
+              if (bridgeRes && bridgeRes.ok) {
+                liveSnap = bridgeRes;
+                st.dataSource = 'bridge';
+              }
+            }
+            if (seq !== st.reqSeq) return;
+            if (liveSnap && liveSnap.ok) {
+              st.liveData = liveSnap;
+              if (liveSnap.cascadeId && !st.cascadeId) {
+                st.cascadeId = liveSnap.cascadeId;
+              }
+              st.loaded = true;
+              st.lastError = '';
+            } else if (!st.liveData?.ok) {
+              st.lastError = String(primaryErr?.message || '暂未连接宿主遥测通道');
+            }
+          } else {
+            let anaSnap = null;
+            if (!st.mcpAnaUnsupported) {
+              try {
+                const res = await callServerTool('telemetry_analytics', {
+                  window: wantedAnaWin,
+                  force: Boolean(force)
+                }, 12000);
+                const cand = res?.structuredContent || res || null;
+                if (cand && cand.ok) {
+                  anaSnap = cand;
+                  st.dataSource = 'mcp';
+                }
+              } catch (err) {
+                primaryErr = err;
+                if (isMissingTelemetryToolError(err)) {
+                  st.mcpAnaUnsupported = true;
+                }
+              }
+            }
+            if (!anaSnap) {
+              const bridgeAna = await requestTelemetryViaBridge('analytics', {
+                window: wantedAnaWin,
+                force: Boolean(force)
+              }, seq, 13000);
+              if (bridgeAna && bridgeAna.ok) {
+                anaSnap = bridgeAna;
+                st.dataSource = 'bridge';
+              }
+            }
+            if (seq !== st.reqSeq) return;
+            if (anaSnap && anaSnap.ok) {
+              st.anaData = anaSnap;
+              st.loaded = true;
+              st.lastError = '';
+              if (anaSnap.partial && appState.activeTab === 'telemetry') {
+                setTimeout(() => {
+                  if (appState.activeTab === 'telemetry' && appState.telemetry.subView === 'analytics') {
+                    loadTelemetryTab({ force: false });
+                  }
+                }, 850);
+              }
+            } else if (!st.anaData?.ok) {
+              st.lastError = String(primaryErr?.message || '暂未连接本机统计账本');
+            }
+          }
+        } catch (fallbackErr) {
+          if (seq !== st.reqSeq) return;
+          const msg = String(primaryErr?.message || fallbackErr?.message || '读取遥测失败');
+          st.lastError = msg;
+          if (userInitiated && !(wantedSubView === 'live' ? st.liveData?.ok : st.anaData?.ok)) {
+            showToast(`读取遥测失败: ${msg}`, true);
+          }
+        } finally {
+          if (seq === st.reqSeq) {
+            st.loading = false;
+            renderTelemetryTab();
+          }
+        }
+      }
+
+      function renderWb2x2Charts(stepsAsc, mode) {
+        if (!stepsAsc.length) return `<div class="empty-state">暂无单步样本</div>`;
+        const specs = [
+          { title: '纯吐字速度 (tok/s)', unit: 'tok/s', color: '#10b981', fn: (s) => Number((s.pureTps || s.effectiveTps || 0).toFixed(1)) },
+          { title: '首字延迟 (s)', unit: 's', color: '#0ea5e9', fn: (s) => Number((s.ttftSec || 0).toFixed(2)) },
+          { title: '缓存命中率 (%)', unit: '%', color: '#8b5cf6', fn: (s) => Number((s.cacheHitPct || 0).toFixed(1)) },
+          { title: '单步等效费用 ($)', unit: '$', color: '#f59e0b', fn: (s) => Number((s.costUsd || 0).toFixed(3)) }
+        ];
+        return `<div class="tel-2x2">${specs.map((sp) => {
+          const vals = stepsAsc.map(sp.fn);
+          const maxV = Math.max(0.001, ...vals);
+          const minV = Math.min(0, ...vals);
+          const span = Math.max(0.001, maxV - minV);
+          const W = 280, H = 78, px = 10, py = 10;
+          const pts = vals.map((v, i) => ({
+            x: Number((vals.length === 1 ? W / 2 : px + (i / (vals.length - 1)) * (W - px * 2)).toFixed(1)),
+            y: Number((H - py - ((v - minV) / span) * (H - py * 2)).toFixed(1)),
+            v,
+            lbl: `${stepsAsc[i].timeLabel} · ${stepsAsc[i].modelShort}`
+          }));
+          const latest = vals[vals.length - 1] ?? 0;
+          const dLine = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ');
+          const dArea = `${dLine} L${pts[pts.length - 1].x},${H - 3} L${pts[0].x},${H - 3} Z`;
+          const pathSvg = mode === 'curve' && pts.length > 1
+            ? `<path d="${dArea}" fill="${sp.color}" fill-opacity="0.14"></path><path d="${dLine}" fill="none" stroke="${sp.color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>`
+            : '';
+          const dotsSvg = pts.map((p) => `<circle cx="${p.x}" cy="${p.y}" r="${mode === 'dots' ? '3.2' : '2.4'}" fill="${sp.color}"><title>${escapeHtml(`${p.lbl}: ${sp.unit === '$' ? `$${p.v}` : `${p.v} ${sp.unit}`}`)}</title></circle>`).join('');
+          return `<div class="tel-mini-box">
+            <div class="tel-mini-hdr"><span>${escapeHtml(sp.title)}</span><strong style="color:${sp.color}">${sp.unit === '$' ? `$${latest}` : `${latest} ${sp.unit}`}</strong></div>
+            <svg viewBox="0 0 ${W} ${H}" class="tel-svg" aria-hidden="true">${pathSvg}${dotsSvg}</svg>
+          </div>`;
+        }).join('')}</div>`;
+      }
+
+      function renderTelemetryTab() {
+        if (!telemetryWrap) return;
+        const st = appState.telemetry;
+        if (btnTelSubLive) btnTelSubLive.classList.toggle('is-active', st.subView === 'live');
+        if (btnTelSubAna) btnTelSubAna.classList.toggle('is-active', st.subView === 'analytics');
+
+        if (st.subView === 'live') {
+          const d = st.liveData;
+          if (!d || !d.ok) {
+            const errNote = !st.loading && st.lastError
+              ? `<div style="margin-top:8px;font-size:11.5px;opacity:0.78;">原因：${escapeHtml(st.lastError)}</div><div style="margin-top:10px;"><button type="button" class="ctrl-btn" data-wb-retry-tel="1">↻ 重新连接宿主监控</button></div>`
+              : '';
+            telemetryWrap.innerHTML = `<div class="empty-state">${st.loading ? '正在同步当前对话实时遥测…' : `暂无实时遥测数据${errNote}`}</div>`;
+            return;
+          }
+          const followBtnHtml = st.userPinnedCascade && st.hostActiveCascadeId && cleanWbUuid(d.cascadeId) !== st.hostActiveCascadeId
+            ? `<button type="button" class="ctrl-btn" data-wb-follow-host="1" title="切回左侧窗口当前打开的对话并保持自动跟随">跟随当前对话</button>`
+            : '';
+          const convList = Array.isArray(d.recentConversations) ? d.recentConversations.slice() : [];
+          if (d.cascadeId && !convList.some((c) => c.id === d.cascadeId)) {
+            convList.unshift({ id: d.cascadeId, title: d.title || `会话 ${d.cascadeId.slice(0, 8)}`, workspaceName: d.workspaceName || '当前工作区', running: d.running });
+          }
+          const convOpts = convList
+            .map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === d.cascadeId ? 'selected' : ''}>${c.running ? '● ' : ''}${escapeHtml(c.title)} (${escapeHtml(c.workspaceName)})</option>`)
+            .join('');
+          const subOpts = (d.subagents || [])
+            .map((s) => `<option value="${escapeHtml(s.id)}" ${st.targetAgentId === s.id ? 'selected' : ''}>${s.running ? '● ' : ''}子代理 ${escapeHtml(s.agentName)}: ${escapeHtml(s.title.slice(0, 22))}</option>`)
+            .join('');
+
+          if (!d.hasData) {
+            telemetryWrap.innerHTML = `<div class="tel-stage">
+              <div class="tel-card"><div class="tel-card-hdr"><span class="tel-card-title">选择会话</span><select class="tel-select" data-wb-tel-conv="1">${convOpts}</select></div><div class="empty-state">该会话尚无模型调用记录</div></div>
+            </div>`;
+            return;
+          }
+
+          const ctx = d.context || { usedTokens: 0, limitTokens: 512000, pct: 0, channels: [] };
+          const ctxSegs = (ctx.channels || [])
+            .map((ch) => `<span class="tel-bar-seg" style="width:${Math.max(0.7, ch.pctOfLimit)}%;background:${escapeHtml(ch.color)}" data-wb-chan-tip="${escapeHtml(`${ch.labelZh} · ${fmtWbTok(ch.tokens)} (${ch.pctOfUsed}%)`)}" title="${escapeHtml(`${ch.labelZh}: ${fmtWbTok(ch.tokens)} (${ch.pctOfUsed}%)`)}"></span>`)
+            .join('');
+          const ctxLeg = (ctx.channels || [])
+            .map((ch) => `<span><i style="background:${escapeHtml(ch.color)}"></i>${escapeHtml(ch.labelZh)} <strong>${fmtWbTok(ch.tokens)}</strong> (${ch.pctOfUsed}%)</span>`)
+            .join('');
+
+          const models = Array.isArray(d.modelsUsed) ? d.modelsUsed : [];
+          let steps = Array.isArray(d.recentSteps) ? d.recentSteps.slice() : [];
+          if (st.modelFilter !== 'all') steps = steps.filter((s) => s.modelShort === st.modelFilter);
+          if (st.stepSort === 'tps') steps.sort((a, b) => (b.pureTps || b.effectiveTps || 0) - (a.pureTps || a.effectiveTps || 0));
+          else if (st.stepSort === 'cost') steps.sort((a, b) => (b.costUsd || 0) - (a.costUsd || 0));
+          else if (st.stepSort === 'ttft') steps.sort((a, b) => (a.ttftSec || 999) - (b.ttftSec || 999));
+
+          let stepsStageHtml = '';
+          if (st.stepView === 'dots' || st.stepView === 'curve') {
+            const asc = (Array.isArray(d.recentSteps) ? d.recentSteps : [])
+              .filter((s) => st.modelFilter === 'all' || s.modelShort === st.modelFilter)
+              .slice(0, 24)
+              .reverse();
+            stepsStageHtml = renderWb2x2Charts(asc, st.stepView);
+          } else {
+            const trs = steps.map((s) => {
+              const tps = Math.round(s.pureTps || s.effectiveTps || 0);
+              return `<tr>
+                <td>#${s.stepNum}</td>
+                <td>${escapeHtml(s.timeLabel)}</td>
+                <td title="${escapeHtml(s.modelDisplay)}"><strong>${escapeHtml(s.modelShort)}</strong></td>
+                <td class="${wbToneClassTps(tps)}"><strong>${tps}</strong> tok/s</td>
+                <td>${Number(s.ttftSec || 0).toFixed(2)}s</td>
+                <td>${fmtWbTok(s.inTok)} / ${fmtWbTok(s.cacheRead)} / ${fmtWbTok(s.outTok)}</td>
+                <td class="${wbToneClassCache(s.cacheHitPct)}">${Number(s.cacheHitPct || 0).toFixed(1)}%</td>
+                <td>${fmtWbUsd(s.costUsd)}</td>
+              </tr>`;
+            }).join('');
+            stepsStageHtml = `<div class="tel-table-wrap"><table class="tel-table">
+              <thead><tr><th>步序</th><th>时间</th><th>模型</th><th>纯吐字速度</th><th>首字延迟</th><th>输入 / 缓存 / 输出</th><th>缓存命中</th><th>等效费用</th></tr></thead>
+              <tbody>${trs || '<tr><td colspan="8">暂无匹配调用记录</td></tr>'}</tbody>
+            </table></div>`;
+          }
+
+          telemetryWrap.innerHTML = `<div class="tel-stage">
+            <div class="tel-card" style="padding:9px 12px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span class="pill ${d.running ? 'pill-ok' : ''}">${d.running ? `● ${d.runningCount} 运行中` : '空闲待命'}</span>
+                  <select class="tel-select" data-wb-tel-conv="1" aria-label="切换监控会话">${convOpts}</select>
+                  ${subOpts ? `<select class="tel-select" data-wb-tel-agent="1" aria-label="切换主会话或子代理"><option value="main" ${st.targetAgentId === 'main' ? 'selected' : ''}>主代理 (${d.totalCalls}步)</option>${subOpts}</select>` : ''}
+                  ${followBtnHtml}
+                </div>
+                <span class="pill">工作区: ${escapeHtml(d.workspaceName || '当前工作区')}</span>
+              </div>
+            </div>
+
+            <div class="tel-kpi-row">
+              <div class="tel-kpi-card">
+                <span class="tel-kpi-lbl">纯吐字速度 (中位数)</span>
+                <div class="tel-kpi-val ${wbToneClassTps(d.medianDecodeTps)}">${Math.round(d.medianDecodeTps || 0)} <small>tok/s</small></div>
+                <span class="tel-kpi-sub">本步 ${Math.round(d.latestDecodeTps || 0)} tok/s · ${d.pureSampleCount || d.totalCalls} 有效样本</span>
+              </div>
+              <div class="tel-kpi-card">
+                <span class="tel-kpi-lbl">首字延迟 (中位数)</span>
+                <div class="tel-kpi-val">${Number(d.medianTtftSec || 0).toFixed(2)}<small>s</small></div>
+                <span class="tel-kpi-sub">最新一步 ${Number(d.latestTtftSec || 0).toFixed(2)}s</span>
+              </div>
+              <div class="tel-kpi-card">
+                <span class="tel-kpi-lbl">会话缓存命中率</span>
+                <div class="tel-kpi-val ${wbToneClassCache(d.sessionCacheHitPct)}">${Number(d.sessionCacheHitPct || 0).toFixed(1)}<small>%</small></div>
+                <span class="tel-kpi-sub">本步命中 ${Number(d.latestCacheHitPct || 0).toFixed(1)}%</span>
+              </div>
+              <div class="tel-kpi-card">
+                <span class="tel-kpi-lbl">等效 API 费用参考</span>
+                <div class="tel-kpi-val">${fmtWbUsd(d.sessionCostUsd)}</div>
+                <span class="tel-kpi-sub">本步 ${fmtWbUsd(d.latestCostUsd)} · 共 ${d.totalCalls} 次调用</span>
+              </div>
+            </div>
+
+            <div class="tel-card" data-wb-ctx-card="1">
+              <div class="tel-card-hdr">
+                <span class="tel-card-title">多通道上下文窗口构成</span>
+                <span id="wb-tel-ctx-readout" style="font-weight:600;font-size:12px;" data-default="${ctx.pct}% (${fmtWbTok(ctx.usedTokens)} / ${fmtWbTok(ctx.limitTokens)} · 余 ${fmtWbTok(ctx.remainTokens)})">${ctx.pct}% (${fmtWbTok(ctx.usedTokens)} / ${fmtWbTok(ctx.limitTokens)} · 余 ${fmtWbTok(ctx.remainTokens)})</span>
+              </div>
+              <div class="tel-bar-track">${ctxSegs}</div>
+              <div class="tel-legend">${ctxLeg}</div>
+            </div>
+
+            <div class="tel-card">
+              <div class="tel-card-hdr">
+                <span class="tel-card-title">单步调用明细 (${steps.length})</span>
+                <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  ${models.length > 1 ? `<select class="tel-select" data-wb-tel-mfilter="1"><option value="all" ${st.modelFilter === 'all' ? 'selected' : ''}>全部模型</option>${models.map((m) => `<option value="${escapeHtml(m)}" ${st.modelFilter === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}</select>` : ''}
+                  <select class="tel-select" data-wb-tel-sort="1" aria-label="排序方式">
+                    <option value="latest" ${st.stepSort === 'latest' ? 'selected' : ''}>最新优先</option>
+                    <option value="tps" ${st.stepSort === 'tps' ? 'selected' : ''}>速度最高</option>
+                    <option value="cost" ${st.stepSort === 'cost' ? 'selected' : ''}>费用最高</option>
+                    <option value="ttft" ${st.stepSort === 'ttft' ? 'selected' : ''}>首字最快</option>
+                  </select>
+                  <div class="seg-toggle">
+                    <button type="button" class="seg-btn ${st.stepView === 'list' ? 'is-active' : ''}" data-wb-step-view="list">≡ 列表</button>
+                    <button type="button" class="seg-btn ${st.stepView === 'dots' ? 'is-active' : ''}" data-wb-step-view="dots">⠿ 2×2 点阵</button>
+                    <button type="button" class="seg-btn ${st.stepView === 'curve' ? 'is-active' : ''}" data-wb-step-view="curve">∿ 2×2 曲线</button>
+                  </div>
+                </div>
+              </div>
+              ${stepsStageHtml}
+            </div>
+          </div>`;
+          return;
+        }
+
+        // Analytics Sub-View
+        const ana = st.anaData;
+        const winButtons = [
+          { id: 'today', lbl: '今天' },
+          { id: '24h', lbl: '24小时' },
+          { id: '7d', lbl: '7天' },
+          { id: '14d', lbl: '14天' },
+          { id: '30d', lbl: '30天' },
+          { id: 'all', lbl: '全部 (26周)' }
+        ].map((w) => `<button type="button" class="seg-btn ${st.anaWindow === w.id ? 'is-active' : ''}" data-wb-ana-win="${w.id}">${w.lbl}</button>`).join('');
+
+        if (!ana || !ana.ok) {
+          telemetryWrap.innerHTML = `<div class="tel-stage"><div class="seg-toggle">${winButtons}</div><div class="empty-state">${st.loading ? '正在汇总本机多周期账本…' : '暂无统计数据'}</div></div>`;
+          return;
+        }
+
+        const tot = ana.totals || { totalTokens: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, cacheHitPct: 0, avgDecodeTps: 0, calls: 0, activeSessions: 0 };
+        const denom = Math.max(1, tot.totalTokens || 0);
+        const pIn = ((tot.inputTokens / denom) * 100).toFixed(1);
+        const pCache = ((tot.cacheReadTokens / denom) * 100).toFixed(1);
+        const pOut = ((tot.outputTokens / denom) * 100).toFixed(1);
+
+        let chartHtml = '';
+        const series = Array.isArray(ana.series) ? ana.series : [];
+        if (st.anaWindow === 'all') {
+          const maxDay = series.reduce((m, x) => Math.max(m, Number(x.totalTokens) || 0), 0);
+          const firstDate = series[0]?.date ? new Date(`${series[0].date}T00:00:00`) : new Date();
+          const leadPads = (firstDate.getDay() + 6) % 7;
+          const pads = Array.from({ length: leadPads }, () => `<span class="tel-hm-cell" style="visibility:hidden"></span>`).join('');
+          const cells = series.map((d) => {
+            const tv = Number(d.totalTokens) || 0;
+            const lv = tv <= 0 || maxDay <= 0 ? 0 : (tv / maxDay >= 0.7 ? 4 : tv / maxDay >= 0.4 ? 3 : tv / maxDay >= 0.15 ? 2 : 1);
+            return `<span class="tel-hm-cell" data-lv="${lv}" title="${escapeHtml(`${d.date}: ${fmtWbTok(tv)} · $${d.costUsd} (${d.activeSessions || 0} 会话)`)}"></span>`;
+          }).join('');
+          const activeDays = series.filter((d) => (Number(d.totalTokens) || 0) > 0).length;
+          chartHtml = `<div class="tel-card">
+            <div class="tel-card-hdr">
+              <span class="tel-card-title">近 26 周自适应日历热力图 (活跃 ${activeDays} / ${series.length} 天)</span>
+              ${ana.peak ? `<span class="pill">峰值 ${escapeHtml(ana.peak.label)} · ${fmtWbTok(ana.peak.totalTokens)}</span>` : ''}
+            </div>
+            <div class="tel-hm-full">${pads}${cells}</div>
+          </div>`;
+        } else if (series.length > 0) {
+          const W = 680, H = 136, px = 14, py = 14;
+          const maxV = Math.max(1, ...series.map((s) => Number(s.totalTokens) || 0));
+          const pts = series.map((s, i) => ({
+            x: Number((series.length === 1 ? W / 2 : px + (i / (series.length - 1)) * (W - px * 2)).toFixed(1)),
+            y: Number((H - py - ((Number(s.totalTokens) || 0) / maxV) * (H - py * 2)).toFixed(1)),
+            s
+          }));
+          const dLine = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ');
+          const dArea = `${dLine} L${pts[pts.length - 1].x},${H - 4} L${pts[0].x},${H - 4} Z`;
+          const axisMarks = [pts[0], pts[Math.floor(pts.length * 0.25)], pts[Math.floor(pts.length * 0.5)], pts[Math.floor(pts.length * 0.75)], pts[pts.length - 1]].filter(Boolean);
+          chartHtml = `<div class="tel-card">
+            <div class="tel-card-hdr">
+              <span class="tel-card-title">${ana.granularity === 'hour' ? '小时级消耗趋势' : '按日消耗趋势'}</span>
+              ${ana.peak ? `<span class="pill">峰值 ${escapeHtml(ana.peak.label)} · ${fmtWbTok(ana.peak.totalTokens)} ($${ana.peak.costUsd})</span>` : ''}
+            </div>
+            <svg viewBox="0 0 ${W} ${H}" class="tel-svg" aria-hidden="true">
+              <path d="${dArea}" fill="var(--accent, #2F75C3)" fill-opacity="0.15"></path>
+              <path d="${dLine}" fill="none" stroke="var(--accent, #2F75C3)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+              ${pts.map((p) => `<circle cx="${p.x}" cy="${p.y}" r="2.8" fill="var(--accent, #2F75C3)"><title>${escapeHtml(`${p.s.label}: ${fmtWbTok(p.s.totalTokens)} ($${p.s.costUsd} · ${p.s.calls}次)`)}</title></circle>`).join('')}
+            </svg>
+            <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--fg-muted,#6b7280);margin-top:4px;">
+              ${axisMarks.map((m) => `<span>${escapeHtml(m.s.label)}</span>`).join('')}
+            </div>
+          </div>`;
+        }
+
+        let rankTableHtml = '';
+        if (st.rankTab === 'workspaces') {
+          const rows = (ana.byWorkspace || []).map((w) => `<tr>
+            <td><strong>${escapeHtml(w.workspaceName)}</strong></td>
+            <td><span class="tel-share-bar"><i style="width:${Math.min(100, w.sharePct)}%"></i></span>${w.sharePct}%</td>
+            <td>${fmtWbTok(w.totalTokens)}</td>
+            <td>${fmtWbUsd(w.costUsd)}</td>
+            <td class="${wbToneClassCache(w.cacheHitPct)}">${w.cacheHitPct}%</td>
+            <td class="${wbToneClassTps(w.avgTps)}">${Math.round(w.avgTps || 0)} tok/s</td>
+            <td>${w.sessions} 会话 / ${w.calls} 次</td>
+          </tr>`).join('');
+          rankTableHtml = `<table class="tel-table">
+            <thead><tr><th>项目工作区</th><th>占比</th><th>总 Token</th><th>等效费用</th><th>缓存命中</th><th>均速</th><th>会话 / 调用</th></tr></thead>
+            <tbody>${rows || '<tr><td colspan="7">该周期暂无工作区记录</td></tr>'}</tbody>
+          </table>`;
+        } else if (st.rankTab === 'sessions') {
+          const rows = (ana.bySession || []).map((s) => `<tr>
+            <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;"><strong>${escapeHtml(s.title)}</strong></td>
+            <td>${escapeHtml(s.workspaceName)}</td>
+            <td>${fmtWbTok(s.totalTokens)}</td>
+            <td>${fmtWbUsd(s.costUsd)}</td>
+            <td class="${wbToneClassCache(s.cacheHitPct)}">${s.cacheHitPct}%</td>
+            <td class="${wbToneClassTps(s.avgTps)}">${Math.round(s.avgTps || 0)} tok/s</td>
+            <td><button type="button" class="ctrl-btn" data-wb-jump-session="${escapeHtml(s.cascadeId)}">明细 ↗</button></td>
+          </tr>`).join('');
+          rankTableHtml = `<table class="tel-table">
+            <thead><tr><th>会话标题</th><th>工作区</th><th>总 Token</th><th>等效费用</th><th>缓存命中</th><th>均速</th><th>操作</th></tr></thead>
+            <tbody>${rows || '<tr><td colspan="7">该周期暂无会话记录</td></tr>'}</tbody>
+          </table>`;
+        } else {
+          const rows = (ana.byModel || []).map((m) => `<tr>
+            <td><strong>${escapeHtml(m.modelShort)}</strong></td>
+            <td><span class="tel-share-bar"><i style="width:${Math.min(100, m.sharePct)}%"></i></span>${m.sharePct}%</td>
+            <td>${fmtWbTok(m.totalTokens)}</td>
+            <td>${fmtWbUsd(m.costUsd)}</td>
+            <td class="${wbToneClassCache(m.cacheHitPct)}">${m.cacheHitPct}%</td>
+            <td class="${wbToneClassTps(m.avgTps)}">${Math.round(m.avgTps || 0)} tok/s</td>
+            <td>${m.avgTtftSec}s / ${m.calls}次</td>
+          </tr>`).join('');
+          rankTableHtml = `<table class="tel-table">
+            <thead><tr><th>模型代号</th><th>占比</th><th>总 Token</th><th>等效费用</th><th>缓存命中</th><th>平均速度</th><th>均首字 / 调用</th></tr></thead>
+            <tbody>${rows || '<tr><td colspan="7">该周期暂无模型记录</td></tr>'}</tbody>
+          </table>`;
+        }
+
+        telemetryWrap.innerHTML = `<div class="tel-stage">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div class="seg-toggle">${winButtons}</div>
+            ${ana.partial ? `<span class="pill pill-warn">后台增量同步剩余历史库 (${ana.remainingUncached})…</span>` : `<span class="pill">${tot.activeSessions} 活跃会话 · ${tot.calls} 次调用</span>`}
+          </div>
+
+          <div class="tel-kpi-row">
+            <div class="tel-kpi-card">
+              <span class="tel-kpi-lbl">总 Token</span>
+              <div class="tel-kpi-val">${fmtWbTok(tot.totalTokens)}</div>
+              <span class="tel-kpi-sub">输入 ${fmtWbTok(tot.inputTokens)} · 输出 ${fmtWbTok(tot.outputTokens)}</span>
+            </div>
+            <div class="tel-kpi-card">
+              <span class="tel-kpi-lbl">等效 API 费用</span>
+              <div class="tel-kpi-val">${fmtWbUsd(tot.costUsd)}</div>
+              <span class="tel-kpi-sub">按官方公开 API 单价折算</span>
+            </div>
+            <div class="tel-kpi-card">
+              <span class="tel-kpi-lbl">全局缓存命中率</span>
+              <div class="tel-kpi-val ${wbToneClassCache(tot.cacheHitPct)}">${tot.cacheHitPct}<small>%</small></div>
+              <span class="tel-kpi-sub">缓存读取 ${fmtWbTok(tot.cacheReadTokens)}</span>
+            </div>
+            <div class="tel-kpi-card">
+              <span class="tel-kpi-lbl">平均纯吐字速度</span>
+              <div class="tel-kpi-val ${wbToneClassTps(tot.avgDecodeTps)}">${Math.round(tot.avgDecodeTps || 0)} <small>tok/s</small></div>
+              <span class="tel-kpi-sub">平均首字 ${tot.avgTtftSec}s</span>
+            </div>
+          </div>
+
+          <div class="tel-card">
+            <div class="tel-card-hdr"><span class="tel-card-title">Token 构成比例</span><span>输入 ${pIn}% · 缓存 ${pCache}% · 输出 ${pOut}%</span></div>
+            <div class="tel-bar-track">
+              <span class="tel-bar-seg" style="width:${pIn}%;background:#6366f1"></span>
+              <span class="tel-bar-seg" style="width:${pCache}%;background:#0ea5e9"></span>
+              <span class="tel-bar-seg" style="width:${pOut}%;background:#10b981"></span>
+            </div>
+            <div class="tel-legend">
+              <span><i style="background:#6366f1"></i>新增输入 <strong>${fmtWbTok(tot.inputTokens)}</strong></span>
+              <span><i style="background:#0ea5e9"></i>缓存读取 <strong>${fmtWbTok(tot.cacheReadTokens)}</strong></span>
+              <span><i style="background:#10b981"></i>模型输出 <strong>${fmtWbTok(tot.outputTokens)}</strong></span>
+            </div>
+          </div>
+
+          ${chartHtml}
+
+          <div class="tel-card">
+            <div class="tel-card-hdr">
+              <span class="tel-card-title">多维消耗排行榜</span>
+              <div class="seg-toggle">
+                <button type="button" class="seg-btn ${st.rankTab === 'models' ? 'is-active' : ''}" data-wb-rank-tab="models">模型排行 (${(ana.byModel || []).length})</button>
+                <button type="button" class="seg-btn ${st.rankTab === 'workspaces' ? 'is-active' : ''}" data-wb-rank-tab="workspaces">项目工作区 (${(ana.byWorkspace || []).length})</button>
+                <button type="button" class="seg-btn ${st.rankTab === 'sessions' ? 'is-active' : ''}" data-wb-rank-tab="sessions">会话排行 (${(ana.bySession || []).length})</button>
+              </div>
+            </div>
+            <div class="tel-table-wrap">${rankTableHtml}</div>
+          </div>
+        </div>`;
+      }
+
+      function safeCsvCell(val) {
+        let s = String(val == null ? '' : val).replace(/\r?\n/g, ' ');
+        if (/^[\s]*[=+\-@]/.test(s)) s = `'${s}`;
+        return /[",]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      }
+
+      function buildTelemetryExportText(format = 'md') {
+        const st = appState.telemetry;
+        if (st.subView === 'live' && st.liveData?.hasData) {
+          const d = st.liveData;
+          const rows = d.recentSteps || [];
+          if (format === 'csv') {
+            const hdr = 'step,time,model,pure_tps,ttft_sec,in_tokens,cache_tokens,out_tokens,cache_hit_pct,cost_usd';
+            const lines = rows.map((s) => `${s.stepNum},${safeCsvCell(s.timeLabel)},${safeCsvCell(s.modelShort)},${(s.pureTps || s.effectiveTps || 0).toFixed(1)},${(s.ttftSec || 0).toFixed(2)},${s.inTok},${s.cacheRead},${s.outTok},${s.cacheHitPct},${(s.costUsd || 0).toFixed(5)}`);
+            return [hdr, ...lines].join('\n');
+          }
+          return [
+            `# Prism 实时会话监控报表 — ${d.title}`,
+            `- 工作区: ${d.workspaceName} | 纯吐字中位: ${d.medianDecodeTps} tok/s | 首字中位: ${d.medianTtftSec}s | 缓存命中: ${d.sessionCacheHitPct}% | 等效费用: $${d.sessionCostUsd}`,
+            '',
+            '| 步序 | 时间 | 模型 | 速度 (tok/s) | 首字 (s) | 缓存命中 | 等效费用 |',
+            '| --- | --- | --- | --- | --- | --- | --- |',
+            ...rows.slice(0, 30).map((s) => `| #${s.stepNum} | ${s.timeLabel} | ${s.modelShort} | ${Math.round(s.pureTps || s.effectiveTps || 0)} | ${(s.ttftSec || 0).toFixed(2)} | ${s.cacheHitPct}% | $${(s.costUsd || 0).toFixed(4)} |`)
+          ].join('\n');
+        }
+        const ana = st.anaData;
+        if (!ana?.ok) return '';
+        const tot = ana.totals || {};
+        if (format === 'csv') {
+          if (st.rankTab === 'workspaces') {
+            return ['workspace,share_pct,total_tokens,cost_usd,cache_hit_pct,avg_tps,sessions,calls', ...(ana.byWorkspace || []).map((w) => `${safeCsvCell(w.workspaceName)},${w.sharePct},${w.totalTokens},${w.costUsd},${w.cacheHitPct},${w.avgTps},${w.sessions},${w.calls}`)].join('\n');
+          }
+          if (st.rankTab === 'sessions') {
+            return ['cascade_id,title,workspace,total_tokens,cost_usd,cache_hit_pct,avg_tps,calls', ...(ana.bySession || []).map((s) => `${safeCsvCell(s.cascadeId)},${safeCsvCell(s.title)},${safeCsvCell(s.workspaceName)},${s.totalTokens},${s.costUsd},${s.cacheHitPct},${s.avgTps},${s.calls}`)].join('\n');
+          }
+          return ['model,share_pct,total_tokens,input_tokens,cache_tokens,output_tokens,cost_usd,cache_hit_pct,avg_tps,avg_ttft_sec,calls', ...(ana.byModel || []).map((m) => `${safeCsvCell(m.modelShort)},${m.sharePct},${m.totalTokens},${m.inputTokens},${m.cacheReadTokens},${m.outputTokens},${m.costUsd},${m.cacheHitPct},${m.avgTps},${m.avgTtftSec},${m.calls}`)].join('\n');
+        }
+        return [
+          `# Prism 用量统计报表 (${ana.window})`,
+          `- 总 Token: ${fmtWbTok(tot.totalTokens)} | 等效费用: $${tot.costUsd} | 缓存命中率: ${tot.cacheHitPct}% | 均速: ${tot.avgDecodeTps} tok/s | 活跃会话: ${tot.activeSessions}`,
+          '',
+          '## 模型排行',
+          '| 模型 | 占比 | 总 Token | 等效费用 | 缓存命中 | 均速 | 调用 |',
+          '| --- | --- | --- | --- | --- | --- | --- |',
+          ...(ana.byModel || []).map((m) => `| ${m.modelShort} | ${m.sharePct}% | ${fmtWbTok(m.totalTokens)} | $${m.costUsd} | ${m.cacheHitPct}% | ${m.avgTps} tok/s | ${m.calls} |`)
+        ].join('\n');
+      }
+
+      if (btnTelSubLive) {
+        btnTelSubLive.addEventListener('click', () => {
+          appState.telemetry.subView = 'live';
+          loadTelemetryTab({ force: false });
+        }, { signal });
+      }
+      if (btnTelSubAna) {
+        btnTelSubAna.addEventListener('click', () => {
+          appState.telemetry.subView = 'analytics';
+          loadTelemetryTab({ force: false });
+        }, { signal });
+      }
+      if (btnTelRefresh) {
+        btnTelRefresh.addEventListener('click', () => {
+          loadTelemetryTab({ force: true, userInitiated: true });
+          showToast('已刷新遥测与账本数据');
+        }, { signal });
+      }
+      if (btnTelCopyMd) {
+        btnTelCopyMd.addEventListener('click', async () => {
+          const md = buildTelemetryExportText('md');
+          if (!md) { showToast('暂无可导出的监控数据'); return; }
+          const ok = await copyTextSafe(md);
+          showToast(ok ? '已复制 Markdown 监控报表到剪贴板' : '复制失败');
+        }, { signal });
+      }
+      if (btnTelExportCsv) {
+        btnTelExportCsv.addEventListener('click', () => {
+          const csv = buildTelemetryExportText('csv');
+          if (!csv) { showToast('暂无可导出的 CSV 数据'); return; }
+          const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `prism-telemetry-${appState.telemetry.subView}-${new Date().toISOString().slice(0, 10)}.csv`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1500);
+          showToast('已导出 CSV 报表');
+        }, { signal });
+      }
+      if (telemetryWrap) {
+        telemetryWrap.addEventListener('click', (e) => {
+          const t = e.target;
+          if (!t || !t.closest) return;
+          const svBtn = t.closest('[data-wb-step-view]');
+          if (svBtn) {
+            appState.telemetry.stepView = svBtn.getAttribute('data-wb-step-view') || 'list';
+            renderTelemetryTab();
+            return;
+          }
+          const winBtn = t.closest('[data-wb-ana-win]');
+          if (winBtn) {
+            appState.telemetry.anaWindow = winBtn.getAttribute('data-wb-ana-win') || 'today';
+            loadTelemetryTab({ force: false });
+            return;
+          }
+          const rBtn = t.closest('[data-wb-rank-tab]');
+          if (rBtn) {
+            appState.telemetry.rankTab = rBtn.getAttribute('data-wb-rank-tab') || 'models';
+            renderTelemetryTab();
+            return;
+          }
+          if (t.closest('[data-wb-retry-tel]')) {
+            loadTelemetryTab({ force: true, userInitiated: true });
+            return;
+          }
+          if (t.closest('[data-wb-follow-host]')) {
+            appState.telemetry.userPinnedCascade = false;
+            appState.telemetry.cascadeId = appState.telemetry.hostActiveCascadeId || '';
+            appState.telemetry.targetAgentId = 'main';
+            appState.telemetry.modelFilter = 'all';
+            loadTelemetryTab({ force: false });
+            return;
+          }
+          const jumpSess = t.closest('[data-wb-jump-session]');
+          if (jumpSess) {
+            const jumpedId = cleanWbUuid(jumpSess.getAttribute('data-wb-jump-session'));
+            appState.telemetry.cascadeId = jumpedId;
+            appState.telemetry.userPinnedCascade = Boolean(jumpedId && jumpedId !== appState.telemetry.hostActiveCascadeId);
+            appState.telemetry.targetAgentId = 'main';
+            appState.telemetry.subView = 'live';
+            loadTelemetryTab({ force: false });
+          }
+        }, { signal });
+        telemetryWrap.addEventListener('change', (e) => {
+          const t = e.target;
+          if (!t || !t.matches) return;
+          if (t.matches('[data-wb-tel-conv]')) {
+            const picked = cleanWbUuid(t.value);
+            appState.telemetry.cascadeId = picked;
+            appState.telemetry.userPinnedCascade = Boolean(picked && picked !== appState.telemetry.hostActiveCascadeId);
+            appState.telemetry.targetAgentId = 'main';
+            appState.telemetry.modelFilter = 'all';
+            loadTelemetryTab({ force: false });
+          } else if (t.matches('[data-wb-tel-agent]')) {
+            appState.telemetry.targetAgentId = t.value || 'main';
+            appState.telemetry.modelFilter = 'all';
+            loadTelemetryTab({ force: false });
+          } else if (t.matches('[data-wb-tel-mfilter]')) {
+            appState.telemetry.modelFilter = t.value || 'all';
+            renderTelemetryTab();
+          } else if (t.matches('[data-wb-tel-sort]')) {
+            appState.telemetry.stepSort = t.value || 'latest';
+            renderTelemetryTab();
+          }
+        }, { signal });
+        telemetryWrap.addEventListener('mouseover', (e) => {
+          const seg = e.target && e.target.closest && e.target.closest('.tel-bar-seg[data-wb-chan-tip]');
+          if (!seg) return;
+          const ro = document.getElementById('wb-tel-ctx-readout');
+          if (ro) ro.textContent = seg.getAttribute('data-wb-chan-tip') || '';
+        }, { signal });
+        telemetryWrap.addEventListener('mouseout', (e) => {
+          const seg = e.target && e.target.closest && e.target.closest('.tel-bar-seg');
+          if (!seg) return;
+          if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.tel-bar-seg')) return;
+          const ro = document.getElementById('wb-tel-ctx-readout');
+          if (ro) ro.textContent = ro.getAttribute('data-default') || '';
+        }, { signal });
+      }
 
       if (btnCuaRefresh) {
         btnCuaRefresh.addEventListener('click', () => {
@@ -8817,7 +10090,7 @@
             appState.accounts.selfUpdateChecking = false;
             appState.accounts.selfUpdateInfo = info;
             renderAccounts();
-            showToast(info?.hasUpdate ? `发现新版本 ${info.latestTag}，可点击「一键更新」升级` : `当前已是最新正式版 v${info?.currentVersion || '0.9.9'}`);
+            showToast(info?.hasUpdate ? `发现新版本 ${info.latestTag}，可点击「一键更新」升级` : `当前已是最新正式版 v${info?.currentVersion || '1.0.0'}`);
           } else if (act === 'self-update-repair-ask') {
             appState.accounts.selfUpdateConfirmRepair = true;
             renderAccounts();
@@ -10253,11 +11526,15 @@
         return false;
       }
 
-      // Global Shortcuts: Escape, Alt+1..7, /, Ctrl/Cmd+L, Ctrl/Cmd+S, and Keyboard Navigation
-      const ALT_TAB_ORDER = ['browse', 'artifacts', 'pins', 'search', 'models', 'accounts', 'cua'];
+      // Global Shortcuts: Escape, Alt+1..8, /, Ctrl/Cmd+L, Ctrl/Cmd+S, and Keyboard Navigation
       window.addEventListener('keydown', (event) => {
         if (event.isComposing || event.keyCode === 229) return;
         if (event.key === 'Escape') {
+          if (tabDragState.dragging) {
+            event.preventDefault();
+            finishTabReorder({ cancel: true });
+            return;
+          }
           if (disarmAllInlineConfirms()) {
             event.preventDefault();
             return;
@@ -10300,10 +11577,10 @@
         }
 
         if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-          const digitMatch = String(event.code || '').match(/^Digit([1-7])$/) || String(event.key || '').match(/^([1-7])$/);
+          const digitMatch = String(event.code || '').match(/^Digit([1-8])$/) || String(event.key || '').match(/^([1-8])$/);
           if (digitMatch) {
             const tabIdx = Number(digitMatch[1]) - 1;
-            const targetTab = ALT_TAB_ORDER[tabIdx];
+            const targetTab = tabBtns[tabIdx]?.dataset?.tab || VALID_TABS[tabIdx];
             if (targetTab) {
               event.preventDefault();
               switchTab(targetTab, { persist: true });
@@ -10383,10 +11660,12 @@
         try {
           const initRes = await sendRequest('ui/initialize', {
             protocolVersion: '2026-01-26',
-            appInfo: { name: 'prism-files', version: '0.9.9' },
+            appInfo: { name: 'prism-files', version: '1.0.0' },
             appCapabilities: {}
           }, 12000);
           appState.hostCapabilities = initRes?.hostCapabilities || {};
+          appState.telemetry.mcpLiveUnsupported = false;
+          appState.telemetry.mcpAnaUnsupported = false;
           applyHostContext(initRes?.hostContext || {});
           appState.initialized = true;
           sendNotification('ui/notifications/initialized', {});
