@@ -36,8 +36,21 @@ const prismTelemetryEngine = createTelemetryEngine({
 let telemetryWorker = null;
 let telemetryWorkerSeq = 0;
 let telemetryWorkerDisabled = false;
+let telemetryWorkerFailures = 0;
+let telemetryWorkerBackoffUntil = 0;
+const TELEMETRY_WORKER_BASE_BACKOFF_MS = 150;
+const TELEMETRY_WORKER_MAX_BACKOFF_MS = 10_000;
 const telemetryWorkerPending = new Map();
 const telemetrySingleFlight = new Map();
+
+function recordTelemetryWorkerCrash() {
+  telemetryWorkerFailures = Math.min(8, telemetryWorkerFailures + 1);
+  const delay = Math.min(
+    TELEMETRY_WORKER_MAX_BACKOFF_MS,
+    TELEMETRY_WORKER_BASE_BACKOFF_MS * (2 ** (telemetryWorkerFailures - 1))
+  );
+  telemetryWorkerBackoffUntil = Date.now() + delay;
+}
 
 function stopTelemetryWorkerSync() {
   if (!telemetryWorker) return;
@@ -56,6 +69,7 @@ function stopTelemetryWorkerSync() {
 function ensureTelemetryWorker() {
   if (telemetryWorkerDisabled || RUN_ONCE || shuttingDown) return null;
   if (telemetryWorker) return telemetryWorker;
+  if (telemetryWorkerBackoffUntil > Date.now()) return null;
   try {
     const w = new Worker(new URL('./telemetry-engine.mjs', import.meta.url), {
       workerData: {
@@ -71,20 +85,30 @@ function ensureTelemetryWorker() {
       if (!pending) return;
       telemetryWorkerPending.delete(msg.id);
       clearTimeout(pending.timer);
-      if (msg.ok) pending.resolve(msg.result);
-      else pending.reject(new Error(msg.error || 'telemetry_worker_error'));
+      if (msg.ok) {
+        telemetryWorkerFailures = 0;
+        telemetryWorkerBackoffUntil = 0;
+        pending.resolve(msg.result);
+      } else {
+        pending.reject(new Error(msg.error || 'telemetry_worker_error'));
+      }
     });
     w.on('error', () => {
-      if (telemetryWorker === w) telemetryWorker = null;
-      telemetryWorkerDisabled = true;
+      if (telemetryWorker === w) {
+        telemetryWorker = null;
+        recordTelemetryWorkerCrash();
+      }
       for (const [, p] of telemetryWorkerPending.entries()) {
         clearTimeout(p.timer);
         p.reject(new Error('telemetry_worker_crashed'));
       }
       telemetryWorkerPending.clear();
     });
-    w.on('exit', () => {
-      if (telemetryWorker === w) telemetryWorker = null;
+    w.on('exit', (code) => {
+      if (telemetryWorker === w) {
+        telemetryWorker = null;
+        if (code !== 0 && !shuttingDown) recordTelemetryWorkerCrash();
+      }
       for (const [, p] of telemetryWorkerPending.entries()) {
         clearTimeout(p.timer);
         p.reject(new Error('telemetry_worker_exited'));

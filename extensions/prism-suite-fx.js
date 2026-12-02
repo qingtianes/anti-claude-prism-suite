@@ -5369,10 +5369,16 @@
 
     function fmtTelUsd(v) {
       const n = Math.max(0, Number(v) || 0);
-      if (n >= 10) return `$${n.toFixed(2)}`;
       if (n >= 0.1) return `$${n.toFixed(2)}`;
-      if (n > 0) return `$${n.toFixed(3)}`;
+      if (n >= 0.01) return `$${n.toFixed(3)}`;
+      if (n > 0) return `$${n.toFixed(4)}`;
       return '$0.00';
+    }
+
+    function fmtTelTtft(sec, decimals = 1) {
+      const n = Math.max(0, Number(sec) || 0);
+      if (n > 0 && n < 1) return `${Math.max(1, Math.round(n * 1000))}ms`;
+      return `${n.toFixed(decimals)}s`;
     }
 
     function toneForTps(tps) {
@@ -5449,10 +5455,12 @@
       if (!ctx || !ctx.usedTokens) {
         return `<div class="ag-ps-tel-ctx-empty">当前对话尚无上下文遥测记录</div>`;
       }
+      const pctDisp = ctx.pctLabel || (ctx.usedTokens > 0 && ctx.pct < 0.1 ? '<0.1%' : `${ctx.pct}%`);
       const segs = (ctx.channels || [])
         .map((ch) => {
           const tip = `${ch.labelZh} · ${fmtTelTok(ch.tokens)} (${ch.pctOfUsed}%)`;
-          return `<span class="ag-ps-tel-ctx-seg" style="width:${Math.max(0.8, ch.pctOfLimit)}%;background:${escapeHtml(ch.color)}" data-tel-chan-tip="${escapeHtml(tip)}" title="${escapeHtml(tip)}"></span>`;
+          const wPct = ch.barWidthPct !== undefined ? ch.barWidthPct : ch.pctOfLimit;
+          return `<span class="ag-ps-tel-ctx-seg" style="width:${Math.max(0.8, wPct)}%;background:${escapeHtml(ch.color)}" data-tel-chan-tip="${escapeHtml(tip)}" title="${escapeHtml(tip)}"></span>`;
         })
         .join('');
       const topLegend = (ctx.channels || [])
@@ -5460,10 +5468,10 @@
         .map((ch) => `<span class="ag-ps-tel-leg-item"><i style="background:${escapeHtml(ch.color)}"></i>${escapeHtml(ch.labelZh.split(/[与/]/)[0])} ${ch.pctOfUsed}%</span>`)
         .join('');
       return `
-        <div class="ag-ps-tel-ctx-box" data-ctx-box="${escapeHtml(idPrefix)}">
+        <div class="ag-ps-tel-ctx-box" data-ctx-box="${escapeHtml(idPrefix)}" data-over="${ctx.overCapacity ? '1' : '0'}">
           <div class="ag-ps-tel-ctx-hdr">
             <span class="ag-ps-tel-ctx-title">上下文窗口</span>
-            <span class="ag-ps-tel-ctx-readout" data-tel-ctx-readout="1" data-default="${ctx.pct}% (${fmtTelTok(ctx.usedTokens)} / ${fmtTelTok(ctx.limitTokens)})">${ctx.pct}% (${fmtTelTok(ctx.usedTokens)} / ${fmtTelTok(ctx.limitTokens)})</span>
+            <span class="ag-ps-tel-ctx-readout" data-tel-ctx-readout="1" data-default="${pctDisp} (${fmtTelTok(ctx.usedTokens)} / ${fmtTelTok(ctx.limitTokens)})">${pctDisp} (${fmtTelTok(ctx.usedTokens)} / ${fmtTelTok(ctx.limitTokens)})</span>
           </div>
           <div class="ag-ps-tel-ctx-track">${segs}</div>
           <div class="ag-ps-tel-leg-row">${topLegend}</div>
@@ -5473,18 +5481,21 @@
 
     function renderMini2x2SvgCharts(stepsAsc, mode) {
       if (!stepsAsc.length) return `<div class="ag-ps-tel-ctx-empty">暂无单步样本</div>`;
+      const outSteps = stepsAsc.filter((s) => (s.outTok === undefined ? true : s.outTok > 0));
+      const decodeSampleSteps = outSteps.length ? outSteps : stepsAsc;
       const metrics = [
-        { title: '纯吐字速度', unit: 'tok/s', color: '#10b981', get: (s) => Number((s.pureTps || s.effectiveTps || 0).toFixed(1)) },
-        { title: '首字延迟', unit: 's', color: '#0ea5e9', get: (s) => Number((s.ttftSec || 0).toFixed(2)) },
-        { title: '缓存命中率', unit: '%', color: '#8b5cf6', get: (s) => Number((s.cacheHitPct || 0).toFixed(1)) },
-        { title: '单步费用', unit: '$', color: '#f59e0b', get: (s) => Number((s.costUsd || 0).toFixed(3)) }
+        { title: '纯吐字速度', unit: 'tok/s', color: '#10b981', src: decodeSampleSteps, get: (s) => Number((s.pureTps || s.effectiveTps || 0).toFixed(1)), fmt: (v) => `${v} tok/s` },
+        { title: '首字延迟', unit: 's', color: '#0ea5e9', src: decodeSampleSteps, get: (s) => Number((s.ttftSec || 0).toFixed(3)), fmt: (v) => fmtTelTtft(v, 2) },
+        { title: '缓存命中率', unit: '%', color: '#8b5cf6', src: stepsAsc, get: (s) => Number((s.cacheHitPct || 0).toFixed(1)), fmt: (v) => `${v}%` },
+        { title: '单步费用', unit: '$', color: '#f59e0b', src: stepsAsc, get: (s) => Number((s.costUsd || 0).toFixed(5)), fmt: (v) => fmtTelUsd(v) }
       ];
       return `<div class="ag-ps-tel-2x2">${metrics
         .map((m) => {
-          const vals = stepsAsc.map(m.get);
-          const maxV = Math.max(0.001, ...vals);
+          const list = m.src;
+          const vals = list.map(m.get);
+          const maxV = Math.max(0.00001, ...vals);
           const minV = Math.min(0, ...vals);
-          const span = Math.max(0.001, maxV - minV);
+          const span = Math.max(0.00001, maxV - minV);
           const W = 180;
           const H = 56;
           const padX = 8;
@@ -5492,7 +5503,7 @@
           const pts = vals.map((v, i) => {
             const x = vals.length === 1 ? W / 2 : padX + (i / (vals.length - 1)) * (W - padX * 2);
             const y = H - padY - ((v - minV) / span) * (H - padY * 2);
-            return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), v, t: stepsAsc[i].timeLabel, mod: stepsAsc[i].modelShort };
+            return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), v, t: list[i].timeLabel, mod: list[i].modelShort };
           });
           const latestVal = vals[vals.length - 1] ?? 0;
           let svgInner = '';
@@ -5504,14 +5515,14 @@
           const dots = pts
             .map(
               (p) =>
-                `<circle cx="${p.x}" cy="${p.y}" r="${mode === 'dots' ? '2.8' : '2.1'}" fill="${m.color}"><title>${escapeHtml(`${p.t} · ${p.mod}: ${m.unit === '$' ? `$${p.v}` : `${p.v} ${m.unit}`}`)}</title></circle>`
+                `<circle cx="${p.x}" cy="${p.y}" r="${mode === 'dots' ? '2.8' : '2.1'}" fill="${m.color}"><title>${escapeHtml(`${p.t} · ${p.mod}: ${m.fmt(p.v)}`)}</title></circle>`
             )
             .join('');
           return `
             <div class="ag-ps-tel-mini-card">
               <div class="ag-ps-tel-mini-hdr">
                 <span>${escapeHtml(m.title)}</span>
-                <strong style="color:${m.color}">${m.unit === '$' ? `$${latestVal}` : `${latestVal} ${m.unit}`}</strong>
+                <strong style="color:${m.color}">${m.fmt(latestVal)}</strong>
               </div>
               <svg viewBox="0 0 ${W} ${H}" class="ag-ps-tel-mini-svg" aria-hidden="true">${svgInner}${dots}</svg>
             </div>
@@ -5601,8 +5612,8 @@
           </div>
           <div class="ag-ps-tel-kpi-card">
             <span class="ag-ps-tel-kpi-lbl">首字延迟</span>
-            <strong class="ag-ps-tel-kpi-val">${Number(d.latestTtftSec || d.medianTtftSec || 0).toFixed(1)}<small>s</small></strong>
-            <span class="ag-ps-tel-kpi-sub">中位数 ${Number(d.medianTtftSec || 0).toFixed(1)}s</span>
+            <strong class="ag-ps-tel-kpi-val">${fmtTelTtft(d.latestTtftSec || d.medianTtftSec || 0, 1)}</strong>
+            <span class="ag-ps-tel-kpi-sub">中位数 ${fmtTelTtft(d.medianTtftSec || 0, 1)}</span>
           </div>
           <div class="ag-ps-tel-kpi-card">
             <span class="ag-ps-tel-kpi-lbl">缓存命中率</span>
@@ -5813,6 +5824,7 @@
 
     function fetchTelLiveSnapshot(force = false) {
       if (disposed || typeof window.__agProjectCall !== 'function') return;
+      if (!force && document.hidden) return;
       const cid = extractCurrentCascadeUuid();
       const now = Date.now();
       const freshMs = safeIsBusy() ? 3200 : 12000;
@@ -5849,6 +5861,7 @@
 
     function fetchTelAnalyticsSnapshot(force = false) {
       if (disposed || typeof window.__agProjectCall !== 'function') return;
+      if (!force && document.hidden) return;
       const win = telUiState.anaWindow;
       const now = Date.now();
       if (!force && telAnaCache.data && telAnaCache.win === win && now - telAnaCache.at < 15000) {
@@ -6013,11 +6026,14 @@
       }
 
       const tps = Math.round(d.medianDecodeTps || d.latestDecodeTps || 0);
-      const ttft = Number(d.latestTtftSec || d.medianTtftSec || 0).toFixed(1);
+      const ttftText = fmtTelTtft(d.latestTtftSec || d.medianTtftSec || 0, 1);
       const cachePct = Math.round(d.latestCacheHitPct ?? d.sessionCacheHitPct ?? 0);
-      const ctxPct = Math.min(100, Math.max(0, Math.round(d.context?.pct || 0)));
+      const rawCtxPct = Number(d.context?.pct || 0);
+      const ctxOver = Boolean(d.context?.overCapacity) || rawCtxPct >= 100;
+      const ctxPct = ctxOver ? 100 : Math.min(100, Math.max(0, Math.round(rawCtxPct)));
+      const ctxPillText = (d.context?.usedTokens > 0 && rawCtxPct < 0.1) ? '<0.1%' : `${Math.round(rawCtxPct)}%`;
       const runCnt = Number(d.runningCount) || (busy ? 1 : 0);
-      const sig = `${tps}|${ttft}|${cachePct}|${ctxPct}|${runCnt}|${busy ? 1 : 0}`;
+      const sig = `${tps}|${ttftText}|${cachePct}|${ctxPillText}|${ctxOver ? 1 : 0}|${runCnt}|${busy ? 1 : 0}`;
       if (telCapsuleEl.getAttribute('data-sig') === sig) return;
       telCapsuleEl.setAttribute('data-sig', sig);
 
@@ -6028,16 +6044,16 @@
         ${runCnt > 0 ? `<span class="ag-ps-tel-slot ag-ps-tel-slot-run">${runCnt} 运行</span><span class="ag-ps-tel-sep"></span>` : ''}
         <span class="ag-ps-tel-slot" data-tone="${toneForTps(tps)}">${tps} t/s</span>
         <span class="ag-ps-tel-sep ag-ps-tel-hide-sm"></span>
-        <span class="ag-ps-tel-slot ag-ps-tel-hide-sm">${ttft}s</span>
+        <span class="ag-ps-tel-slot ag-ps-tel-hide-sm">${ttftText}</span>
         <span class="ag-ps-tel-sep ag-ps-tel-hide-md"></span>
         <span class="ag-ps-tel-slot ag-ps-tel-hide-md" data-tone="${toneForCache(cachePct)}">${cachePct}%</span>
         <span class="ag-ps-tel-sep"></span>
-        <span class="ag-ps-tel-slot ag-ps-tel-ctx-pill" data-ctx-tone="${toneForCtx(ctxPct)}">
+        <span class="ag-ps-tel-slot ag-ps-tel-ctx-pill" data-ctx-tone="${ctxOver ? 'crit' : toneForCtx(rawCtxPct)}">
           <svg class="ag-ps-tel-ring" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
             <circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-width="1.6"></circle>
             <circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="${dash} ${circum}" transform="rotate(-90 6 6)"></circle>
           </svg>
-          <span>${ctxPct}%</span>
+          <span>${ctxPillText}</span>
         </span>
       `;
     }

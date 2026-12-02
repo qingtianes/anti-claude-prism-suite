@@ -4241,27 +4241,37 @@
             ? b.remainingFraction
             : (b.remaining && typeof b.remaining.value === 'number' ? b.remaining.value : null);
           if (frac === null || !Number.isFinite(frac)) continue;
-          const pct = Math.max(0, Math.min(100, Math.round(frac * 1000) / 10));
+          const rawPct = Math.max(0, Math.min(100, Math.round(frac * 1000) / 10));
           const secRaw = b.resetTime && b.resetTime.seconds !== undefined ? Number(b.resetTime.seconds) : NaN;
           const resetMs = Number.isFinite(secRaw) && secRaw > 0 ? secRaw * 1000 : NaN;
-          const resetIso = Number.isFinite(resetMs) ? new Date(resetMs).toISOString() : '';
+          const isExpired = Number.isFinite(resetMs) && resetMs <= nowMs;
+          const pct = isExpired ? 100 : rawPct;
+          const resetIso = Number.isFinite(resetMs) && !isExpired ? new Date(resetMs).toISOString() : '';
 
           const win = String(b.window || b.displayName || '').trim().toLowerCase();
           let isWeekly = /week|7d|每周|周/.test(win);
           let is5h = /5h|5\s*hour|5\s*小时|short/.test(win);
-          if (!isWeekly && !is5h && Number.isFinite(resetMs)) {
-            if ((resetMs - nowMs) / 3600000 > 6) isWeekly = true;
-            else is5h = true;
+          if (!isWeekly && !is5h) {
+            if (Number.isFinite(resetMs) && !isExpired) {
+              if ((resetMs - nowMs) / 3600000 > 6) isWeekly = true;
+              else is5h = true;
+            } else if (isExpired) {
+              continue;
+            }
           }
           if (isWeekly) {
             if (g7 === null || pct < g7) {
               g7 = pct;
-              if (resetIso) r7 = resetIso;
+              r7 = resetIso;
+            } else if (!r7 && resetIso) {
+              r7 = resetIso;
             }
           } else {
             if (g5 === null || pct < g5) {
               g5 = pct;
-              if (resetIso) r5 = resetIso;
+              r5 = resetIso;
+            } else if (!r5 && resetIso) {
+              r5 = resetIso;
             }
           }
         }

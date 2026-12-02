@@ -36,22 +36,38 @@ const DEFAULT_CONTEXT_LIMIT = 512000;
 /**
  * Clean-Room Reference Pricing Table (USD per 1,000,000 tokens, based on public vendor API docs).
  * Used strictly as an offline API-equivalent efficiency yardstick.
+ * Includes scheduled Dec 1, 2026 standard rates for Gemini 4 Carbon / Argon.
  */
+const DEC_1_2026_UTC_SEC = 1796083200; // 2026-12-01T00:00:00Z
 const PUBLIC_PRICING_RULES = [
-  { match: /opus[-_.\s]*(?:4\.6|5)/i, inPerM: 5.0, cachePerM: 0.5, outPerM: 25.0 },
+  { match: /opus[-_.\s]*5[-_.\s]*5/i, inPerM: 4.0, cachePerM: 0.2, outPerM: 20.0 },
+  { match: /opus[-_.\s]*(?:4\.6|4[-_.\s]*6|5)/i, inPerM: 5.0, cachePerM: 0.5, outPerM: 25.0 },
   { match: /opus/i, inPerM: 15.0, cachePerM: 1.5, outPerM: 75.0 },
+  { match: /sonnet[-_.\s]*5[-_.\s]*5/i, inPerM: 2.0, cachePerM: 0.1, outPerM: 10.0 },
   { match: /sonnet/i, inPerM: 3.0, cachePerM: 0.3, outPerM: 15.0 },
   { match: /haiku/i, inPerM: 0.8, cachePerM: 0.08, outPerM: 4.0 },
   { match: /flash[-_.\s]*lite/i, inPerM: 0.1, cachePerM: 0.025, outPerM: 0.4 },
   { match: /flash/i, inPerM: 0.3, cachePerM: 0.075, outPerM: 2.5 },
-  { match: /gemini[-_.\s]*(?:4|3|2\.5)|carbon|neon|argon|hydrogen/i, inPerM: 1.25, cachePerM: 0.3125, outPerM: 10.0, hiCtxInPerM: 2.5, hiCtxCachePerM: 0.625, hiCtxOutPerM: 15.0 },
+  { match: /hydrogen/i, inPerM: 1.5, cachePerM: 0.075, outPerM: 7.5 },
+  { match: /neon/i, inPerM: 3.0, cachePerM: 0.15, outPerM: 15.0 },
+  {
+    match: /carbon|argon|orchestrator/i,
+    inPerM: 4.0,
+    cachePerM: 0.2,
+    outPerM: 20.0,
+    promoUntilSec: DEC_1_2026_UTC_SEC,
+    promoInPerM: 2.0,
+    promoCachePerM: 0.1,
+    promoOutPerM: 10.0
+  },
+  { match: /gemini[-_.\s]*(?:4|3|2\.5)/i, inPerM: 1.25, cachePerM: 0.3125, outPerM: 10.0, hiCtxInPerM: 2.5, hiCtxCachePerM: 0.625, hiCtxOutPerM: 15.0 },
   { match: /gpt[-_.\s]*(?:6|5|4\.1)|astra|sol\b|o3\b/i, inPerM: 2.0, cachePerM: 0.5, outPerM: 8.0 },
   { match: /deepseek/i, inPerM: 0.27, cachePerM: 0.07, outPerM: 1.1 },
   { match: /glm/i, inPerM: 0.5, cachePerM: 0.1, outPerM: 2.0 }
 ];
 const FALLBACK_PRICING = { inPerM: 1.25, cachePerM: 0.3125, outPerM: 10.0 };
 
-export function estimateTokenCostUsd(modelSlug = '', inTok = 0, cacheRead = 0, outTok = 0) {
+export function estimateTokenCostUsd(modelSlug = '', inTok = 0, cacheRead = 0, outTok = 0, epochSec = 0) {
   const slug = String(modelSlug || '').toLowerCase();
   const inp = Math.max(0, Number(inTok) || 0);
   const cac = Math.max(0, Number(cacheRead) || 0);
@@ -64,6 +80,10 @@ export function estimateTokenCostUsd(modelSlug = '', inTok = 0, cacheRead = 0, o
       rule = r;
       break;
     }
+  }
+  const tsSec = Number(epochSec) > 0 ? Number(epochSec) : Math.floor(Date.now() / 1000);
+  if (rule.promoUntilSec && tsSec < rule.promoUntilSec) {
+    return (inp * rule.promoInPerM + cac * rule.promoCachePerM + out * rule.promoOutPerM) / 1_000_000;
   }
   const hiCtx = inp + cac > 200000 && rule.hiCtxInPerM;
   const inRate = hiCtx ? rule.hiCtxInPerM : rule.inPerM;
@@ -464,13 +484,15 @@ export function computeContextChannelBreakdown({
   stepBytesByType = []
 } = {}) {
   const used = Math.max(0, Math.round(Number(usedTokens) || 0));
-  const limit = Math.max(used || 1, Math.round(Number(limitTokens) || DEFAULT_CONTEXT_LIMIT));
+  const limit = Math.max(1, Math.round(Number(limitTokens) || DEFAULT_CONTEXT_LIMIT));
   if (used <= 0) {
     return {
       usedTokens: 0,
       limitTokens: limit,
       remainTokens: limit,
+      overCapacity: false,
       pct: 0,
+      pctLabel: '0%',
       channels: []
     };
   }
@@ -537,6 +559,7 @@ export function computeContextChannelBreakdown({
     }
   }
 
+  const barDenom = Math.max(limit, used);
   const channels = [];
   for (const def of CHANNEL_DEFS) {
     const tok = Math.max(0, byKey[def.key] || 0);
@@ -547,16 +570,23 @@ export function computeContextChannelBreakdown({
       color: def.color,
       tokens: tok,
       pctOfUsed: Number(((tok / used) * 100).toFixed(1)),
-      pctOfLimit: Number(((tok / limit) * 100).toFixed(2))
+      pctOfLimit: Number(((tok / limit) * 100).toFixed(2)),
+      barWidthPct: Number(((tok / barDenom) * 100).toFixed(2))
     });
   }
   channels.sort((a, b) => b.tokens - a.tokens);
+
+  const rawPct = (used / limit) * 100;
+  const pct = Number(rawPct.toFixed(1));
+  const pctLabel = used > 0 && rawPct < 0.1 ? '<0.1%' : `${pct}%`;
 
   return {
     usedTokens: used,
     limitTokens: limit,
     remainTokens: Math.max(0, limit - used),
-    pct: Number(((used / limit) * 100).toFixed(1)),
+    overCapacity: used > limit,
+    pct,
+    pctLabel,
     channels
   };
 }
@@ -798,14 +828,26 @@ export function createTelemetryEngine({
       const maxStepIdx = Number(stepAnchor?.maxIdx ?? -1);
 
       const prev = liveCursorByDbPath.get(dbPath);
-      const canIncremental = Boolean(
+      let prevMaxAnchorMatches = false;
+      if (
         prev &&
         prev.firstGenSig === firstGenSig &&
         genCount >= prev.genCount &&
         maxGenIdx >= prev.maxGenIdx &&
         stepCount >= prev.stepCount &&
         maxStepIdx >= prev.maxStepByteIdx
-      );
+      ) {
+        if (prev.prevMaxGenSig) {
+          const anchorRow = db
+            .prepare('SELECT LENGTH(data) AS len, HEX(SUBSTR(data, 1, 12)) AS head FROM gen_metadata WHERE idx = ?')
+            .get(prev.maxGenIdx);
+          const curAnchorSig = anchorRow ? `${prev.maxGenIdx}:${anchorRow.len}:${anchorRow.head || ''}` : '';
+          prevMaxAnchorMatches = curAnchorSig === prev.prevMaxGenSig;
+        } else {
+          prevMaxAnchorMatches = true;
+        }
+      }
+      const canIncremental = prevMaxAnchorMatches;
 
       const createdByGenIdx = canIncremental ? new Map(prev.createdByGenIdx) : new Map();
       const orderedStepSecs = canIncremental ? prev.orderedStepSecs.slice() : [];
@@ -839,8 +881,10 @@ export function createTelemetryEngine({
           createdByGenIdx.get(parsed.genIdx) ||
           orderedStepSecs[Math.min(ordIdx, Math.max(0, orderedStepSecs.length - 1))] ||
           fallbackSec;
+        const datedCostUsd = estimateTokenCostUsd(parsed.modelSlug, parsed.inTok, parsed.cacheRead, parsed.outTok, epochSec);
         steps.push({
           ...parsed,
+          costUsd: datedCostUsd,
           stepNum: steps.length + 1,
           epochSec,
           timeLabel: formatLocalTimeHms(epochSec)
@@ -851,7 +895,13 @@ export function createTelemetryEngine({
         return { hasData: false };
       }
 
+      const maxGenSigRow = db
+        .prepare('SELECT LENGTH(data) AS len, HEX(SUBSTR(data, 1, 12)) AS head FROM gen_metadata WHERE idx = ?')
+        .get(maxGenIdx);
+      const nextPrevMaxGenSig = maxGenSigRow ? `${maxGenIdx}:${maxGenSigRow.len}:${maxGenSigRow.head || ''}` : '';
+
       const last = steps[steps.length - 1];
+      const lastOutputStep = [...steps].reverse().find((s) => s.outTok > 0) || last;
       const activeStartIdx = last.chatStartIdx > 0 ? last.chatStartIdx : 0;
       const firstActiveStep = steps.find((s) => s.chatStartIdx === activeStartIdx) || steps[0];
 
@@ -886,6 +936,7 @@ export function createTelemetryEngine({
       // Atomically commit cursor only after all SQLite reads succeed
       liveCursorByDbPath.set(dbPath, {
         firstGenSig,
+        prevMaxGenSig: nextPrevMaxGenSig,
         genCount,
         maxGenIdx,
         stepCount,
@@ -911,9 +962,10 @@ export function createTelemetryEngine({
       });
 
       const pureTpsList = steps.filter((s) => s.isPureSample).map((s) => s.pureTps);
-      const fallbackTpsList = steps.map((s) => s.effectiveTps).filter((v) => v > 0);
+      const fallbackTpsList = steps.filter((s) => s.outTok > 0).map((s) => s.effectiveTps).filter((v) => v > 0);
       const medianDecodeTps = Number((pureTpsList.length ? computeMedian(pureTpsList) : computeMedian(fallbackTpsList)).toFixed(1));
-      const medianTtftSec = Number(computeMedian(steps.map((s) => s.ttftSec)).toFixed(2));
+      const ttftSampleList = steps.filter((s) => s.outTok > 0 && s.ttftSec > 0).map((s) => s.ttftSec);
+      const medianTtftSec = Number(computeMedian(ttftSampleList.length ? ttftSampleList : steps.map((s) => s.ttftSec)).toFixed(2));
 
       let totalIn = 0;
       let totalCache = 0;
@@ -937,9 +989,9 @@ export function createTelemetryEngine({
         totalCalls: steps.length,
         pureSampleCount: pureTpsList.length,
         medianDecodeTps,
-        latestDecodeTps: Number((last.pureTps || last.effectiveTps || 0).toFixed(1)),
+        latestDecodeTps: Number((lastOutputStep.pureTps || lastOutputStep.effectiveTps || 0).toFixed(1)),
         medianTtftSec,
-        latestTtftSec: Number((last.ttftSec || 0).toFixed(2)),
+        latestTtftSec: Number((lastOutputStep.ttftSec || 0).toFixed(2)),
         sessionCacheHitPct,
         latestCacheHitPct: last.cacheHitPct,
         sessionCostUsd: Number(totalCostUsd.toFixed(4)),
@@ -1160,19 +1212,22 @@ export function createTelemetryEngine({
           };
           bucketMap.set(key, b);
         }
+        const datedUsd = estimateTokenCostUsd(p.modelSlug, p.inTok, p.cacheRead, p.outTok, sec);
         b.i += p.inTok;
         b.c += p.cacheRead;
         b.o += p.outTok;
-        b.u = Number((b.u + p.costUsd).toFixed(6));
+        b.u = Number((b.u + datedUsd).toFixed(6));
         b.n += 1;
-        const tps = p.pureTps || p.effectiveTps;
-        if (tps > 0) {
-          b.tpsSum = Number((b.tpsSum + tps).toFixed(2));
-          b.tpsCnt += 1;
-        }
-        if (p.ttftSec > 0) {
-          b.ttftSum = Number((b.ttftSum + p.ttftSec).toFixed(3));
-          b.ttftCnt += 1;
+        if (p.outTok > 0) {
+          const tps = p.pureTps || p.effectiveTps;
+          if (tps > 0) {
+            b.tpsSum = Number((b.tpsSum + tps).toFixed(2));
+            b.tpsCnt += 1;
+          }
+          if (p.ttftSec > 0) {
+            b.ttftSum = Number((b.ttftSum + p.ttftSec).toFixed(3));
+            b.ttftCnt += 1;
+          }
         }
       }
       return Array.from(bucketMap.values());
@@ -1241,7 +1296,8 @@ export function createTelemetryEngine({
 
     for (const item of discovered) {
       const cur = ledger.get(item.dbPath);
-      if (!force && cur && cur.sig === item.st.sig) continue;
+      const isActiveOrWal = !item.st.sig.endsWith(':0:0') || nowMs - item.st.mtimeMs <= 86_400_000;
+      if (cur && cur.sig === item.st.sig && (!force || !isActiveOrWal)) continue;
       if ((readBackoffUntil.get(item.dbPath) || 0) > nowMs) continue;
       if (scanned >= effectiveBatch) {
         remainingUncached += 1;
@@ -1366,15 +1422,16 @@ export function createTelemetryEngine({
       const sessTitle = rootMeta?.title || `会话 ${rootUuid.slice(0, 8)}`;
       const touchedDaysForThisDb = new Set();
 
+      const endCutoffSec = Math.floor((todayMidnight.getTime() + 86400000) / 1000);
       for (const b of entry.buckets) {
         const bucketSec = Number(b.h) * 3600;
-        if (bucketSec < startSec) continue;
+        if (bucketSec < startSec || bucketSec >= endCutoffSec) continue;
         const inp = Number(b.i) || 0;
         const cac = Number(b.c) || 0;
         const out = Number(b.o) || 0;
         const tot = inp + cac + out;
         if (tot <= 0) continue;
-        const usd = Number(b.u) || estimateTokenCostUsd(b.m, inp, cac, out);
+        const usd = estimateTokenCostUsd(b.m, inp, cac, out, bucketSec);
         const calls = Number(b.n) || 1;
 
         totalInput += inp;

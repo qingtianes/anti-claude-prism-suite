@@ -29,7 +29,8 @@
 
   const MAX_CANVAS_DIM = 4096;
   const I18N_MAX_NODES_PER_PASS = 600;
-  const LONG_PASTE_MAX_UTF8_BYTES = 1024 * 1024;
+  const LONG_PASTE_MAX_UTF8_BYTES = 32 * 1024 * 1024;
+  const LONG_PASTE_SAFE_RAW_FALLBACK_CHARS = 512 * 1024;
   const LONG_PASTE_MAX_ATTACHMENTS = 5;
   const LONG_PASTE_THRESHOLD_PRESETS = Object.freeze([1000, 2000, 4000, 8000]);
   const DEFAULT_PREFS = Object.freeze({
@@ -68,14 +69,18 @@
     return `pasted-${idx}.txt`;
   }
 
-  function measureUtf8Bytes(str) {
+  function measureUtf8Bytes(str, limitBytes = LONG_PASTE_MAX_UTF8_BYTES) {
+    const s = String(str || '');
+    // UTF-8 max 4 bytes per UTF-16 code unit (3 bytes for all BMP / CJK chars)
+    if (s.length * 4 <= limitBytes) return s.length * 3;
+    if (s.length > limitBytes) return s.length;
     if (typeof Blob === 'function') {
-      try { return new Blob([str]).size; } catch {}
+      try { return new Blob([s]).size; } catch {}
     }
     if (typeof TextEncoder === 'function') {
-      try { return new TextEncoder().encode(str).length; } catch {}
+      try { return new TextEncoder().encode(s).length; } catch {}
     }
-    return String(str || '').length;
+    return s.length;
   }
 
   /* ==========================================================================
@@ -2104,6 +2109,11 @@
 
     function restoreFullPastedTextFallback(editableEl, rawText, handle) {
       if (!editableEl || !rawText) return;
+      if (rawText.length > LONG_PASTE_SAFE_RAW_FALLBACK_CHARS) {
+        const mb = (measureUtf8Bytes(rawText) / (1024 * 1024)).toFixed(1);
+        notifyWorkflowToast(`超长文本（约 ${mb} MB）转附件未成功，已避免直接塞入输入框防卡死；原文本仍保留在系统剪贴板`);
+        return;
+      }
       try {
         const lex = handle && handle.lexicalRef && handle.lexicalRef.current;
         if (lex && typeof lex.focus === 'function') lex.focus();

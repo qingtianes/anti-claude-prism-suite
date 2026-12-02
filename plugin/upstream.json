@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updatedAt": "2026-12-01",
+  "updatedAt": "2026-12-02",
   "principle": "Selective adoption only: inspect breaking host/credential changes first, surface useful/fun ideas for user approval, never copy-paste wholesale or import GPL-3.0 code.",
   "upstreams": {
     "antiClaude": {
@@ -36,8 +36,8 @@
       "license": "MIT",
       "absorptionPolicy": "selective-feature-ideas",
       "adoptionBoundary": "关注 Antigravity 凭据库路径变动与有趣轻量小工具/视觉创意；不照搬全盘重写与闭环强耦合逻辑。",
-      "baselineTag": "v2.20.0-beta.3",
-      "baselineCommit": "35b1fa3",
+      "baselineTag": "v2.20.0-beta.7",
+      "baselineCommit": "3a647a0",
       "watchedPaths": [
         "lib/credential-vault.mjs",
         "extensions/",
@@ -115,7 +115,7 @@
       "absorptionPolicy": "clean-room-browser-protocol",
       "adoptionBoundary": "关注 --extension 浏览器扩展桥协议与无障碍快照压缩策略；不捆绑重型浏览器驱动，若复用 Apache-2.0 代码片段须同步登记 THIRD_PARTY_NOTICES.md。",
       "baselineTag": "v0.0.86",
-      "baselineCommit": "5acc195",
+      "baselineCommit": "1c32920",
       "watchedPaths": [
         "src/",
         "cli.js",
@@ -155,8 +155,8 @@
       "license": "GPL-3.0",
       "absorptionPolicy": "inspiration-only-no-code",
       "adoptionBoundary": "Clean-Room 红线：仅参考公开遥测指标维度与图表交互创意供用户选择，严禁读取、复制或移植任何 GPL-3.0 源码。",
-      "baselineTag": "v1.2.6",
-      "baselineCommit": "c75ea5b",
+      "baselineTag": "v1.2.7",
+      "baselineCommit": "6eeacdb",
       "watchedPaths": [
         "README.md",
         "README.zh-CN.md",

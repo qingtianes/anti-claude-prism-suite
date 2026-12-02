@@ -450,6 +450,7 @@ function parseAntiClaudeQuotaSnapshotObject(obj) {
   let reset7dAt = '';
   const families = {};
 
+  const evalNowMs = Math.max(validTs, Date.now());
   for (const g of obj.groups) {
     if (!g || !Array.isArray(g.buckets)) continue;
     const gName = String(g.displayName || '').toLowerCase();
@@ -462,33 +463,36 @@ function parseAntiClaudeQuotaSnapshotObject(obj) {
       if (!b || typeof b !== 'object') continue;
       const frac = Number(b.remainingFraction);
       if (!Number.isFinite(frac)) continue;
-      const pct = Math.max(0, Math.min(100, Math.round(frac * 1000) / 10));
+      const rawPct = Math.max(0, Math.min(100, Math.round(frac * 1000) / 10));
       const win = `${b.window || ''} ${b.displayName || ''} ${b.description || ''}`.toLowerCase();
       const secRaw = b.resetTime && b.resetTime.seconds !== undefined ? Number(b.resetTime.seconds) : NaN;
-      const rstIso = Number.isFinite(secRaw) && secRaw > 1_000_000_000 ? new Date(secRaw * 1000).toISOString() : '';
+      const resetMs = Number.isFinite(secRaw) && secRaw > 1_000_000_000 ? secRaw * 1000 : NaN;
+      const isExpired = Number.isFinite(resetMs) && resetMs <= evalNowMs;
+      const pct = isExpired ? 100 : rawPct;
+      const rstIso = Number.isFinite(resetMs) && !isExpired ? new Date(resetMs).toISOString() : '';
       if (/5\s*h|5\s*hour|5\s*小时/i.test(win)) {
         if (g5 === null || pct < g5) {
           g5 = pct;
-          if (rstIso) g5Reset = rstIso;
+          g5Reset = rstIso;
         } else if (!g5Reset && rstIso) {
           g5Reset = rstIso;
         }
         if (min5h === null || pct < min5h) {
           min5h = pct;
-          if (rstIso) reset5hAt = rstIso;
+          reset5hAt = rstIso;
         } else if (!reset5hAt && rstIso) {
           reset5hAt = rstIso;
         }
       } else if (/week|7\s*d|周/i.test(win)) {
         if (g7 === null || pct < g7) {
           g7 = pct;
-          if (rstIso) g7Reset = rstIso;
+          g7Reset = rstIso;
         } else if (!g7Reset && rstIso) {
           g7Reset = rstIso;
         }
         if (min7d === null || pct < min7d) {
           min7d = pct;
-          if (rstIso) reset7dAt = rstIso;
+          reset7dAt = rstIso;
         } else if (!reset7dAt && rstIso) {
           reset7dAt = rstIso;
         }

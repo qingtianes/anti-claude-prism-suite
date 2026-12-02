@@ -6981,6 +6981,23 @@
         }
         const remainMs = Math.max(0, cd.endAtMs - Date.now());
         if (remainMs <= 0) {
+          const curData = appState.accounts.data;
+          if (!curData || !curData.enabled) {
+            stopCountdown(false);
+            showToast('账号接力模块已关闭，已自动取消倒计时切号');
+            return;
+          }
+          const targetAcc = (curData.accounts || []).find((x) => x.id === cd.targetId);
+          if (!targetAcc) {
+            stopCountdown(false);
+            showToast('目标账号已移除，已取消倒计时切号');
+            return;
+          }
+          if (targetAcc.isCurrentActive || curData.activeCredential?.matchedAccountId === cd.targetId) {
+            stopCountdown(false);
+            showToast(`当前已在线登录 ${cd.alias}，无需重复切号`);
+            return;
+          }
           executeAccountSwitchNow(cd.targetId, cd.saveSnapshot, cd.autoRelaunch, cd.autoCaptureUncaptured !== false);
           return;
         }
@@ -7989,6 +8006,7 @@
             cuaLeaseTimer = 0;
             return;
           }
+          if (document.hidden || window.innerWidth < 40) return;
           const curExp = Number(appState.cua.data?.expiresAtMs) || 0;
           const badgeEl = document.getElementById('cua-lease-countdown');
           if (curExp <= Date.now()) {
@@ -8922,6 +8940,12 @@
         return n > 0 && n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
       }
 
+      function fmtWbTtft(sec, decimals = 2) {
+        const n = Math.max(0, Number(sec) || 0);
+        if (n > 0 && n < 1) return `${Math.max(1, Math.round(n * 1000))}ms`;
+        return `${n.toFixed(decimals)}s`;
+      }
+
       function wbToneClassTps(tps) {
         if (tps >= 85) return 'tel-tone-good';
         if (tps >= 35) return 'tel-tone-info';
@@ -9041,9 +9065,9 @@
               st.anaData = anaSnap;
               st.loaded = true;
               st.lastError = '';
-              if (anaSnap.partial && appState.activeTab === 'telemetry') {
+              if (anaSnap.partial && appState.activeTab === 'telemetry' && !document.hidden && window.innerWidth >= 40) {
                 setTimeout(() => {
-                  if (appState.activeTab === 'telemetry' && appState.telemetry.subView === 'analytics') {
+                  if (appState.activeTab === 'telemetry' && appState.telemetry.subView === 'analytics' && !document.hidden && window.innerWidth >= 40) {
                     loadTelemetryTab({ force: false });
                   }
                 }, 850);
@@ -9069,23 +9093,26 @@
 
       function renderWb2x2Charts(stepsAsc, mode) {
         if (!stepsAsc.length) return `<div class="empty-state">暂无单步样本</div>`;
+        const outSteps = stepsAsc.filter((s) => (s.outTok === undefined ? true : s.outTok > 0));
+        const decodeSteps = outSteps.length ? outSteps : stepsAsc;
         const specs = [
-          { title: '纯吐字速度 (tok/s)', unit: 'tok/s', color: '#10b981', fn: (s) => Number((s.pureTps || s.effectiveTps || 0).toFixed(1)) },
-          { title: '首字延迟 (s)', unit: 's', color: '#0ea5e9', fn: (s) => Number((s.ttftSec || 0).toFixed(2)) },
-          { title: '缓存命中率 (%)', unit: '%', color: '#8b5cf6', fn: (s) => Number((s.cacheHitPct || 0).toFixed(1)) },
-          { title: '单步等效费用 ($)', unit: '$', color: '#f59e0b', fn: (s) => Number((s.costUsd || 0).toFixed(3)) }
+          { title: '纯吐字速度 (tok/s)', color: '#10b981', src: decodeSteps, fn: (s) => Number((s.pureTps || s.effectiveTps || 0).toFixed(1)), fmt: (v) => `${v} tok/s` },
+          { title: '首字延迟', color: '#0ea5e9', src: decodeSteps, fn: (s) => Number((s.ttftSec || 0).toFixed(3)), fmt: (v) => fmtWbTtft(v, 2) },
+          { title: '缓存命中率 (%)', color: '#8b5cf6', src: stepsAsc, fn: (s) => Number((s.cacheHitPct || 0).toFixed(1)), fmt: (v) => `${v}%` },
+          { title: '单步等效费用 ($)', color: '#f59e0b', src: stepsAsc, fn: (s) => Number((s.costUsd || 0).toFixed(5)), fmt: (v) => fmtWbUsd(v) }
         ];
         return `<div class="tel-2x2">${specs.map((sp) => {
-          const vals = stepsAsc.map(sp.fn);
-          const maxV = Math.max(0.001, ...vals);
+          const list = sp.src;
+          const vals = list.map(sp.fn);
+          const maxV = Math.max(0.00001, ...vals);
           const minV = Math.min(0, ...vals);
-          const span = Math.max(0.001, maxV - minV);
+          const span = Math.max(0.00001, maxV - minV);
           const W = 280, H = 78, px = 10, py = 10;
           const pts = vals.map((v, i) => ({
             x: Number((vals.length === 1 ? W / 2 : px + (i / (vals.length - 1)) * (W - px * 2)).toFixed(1)),
             y: Number((H - py - ((v - minV) / span) * (H - py * 2)).toFixed(1)),
             v,
-            lbl: `${stepsAsc[i].timeLabel} · ${stepsAsc[i].modelShort}`
+            lbl: `${list[i].timeLabel} · ${list[i].modelShort}`
           }));
           const latest = vals[vals.length - 1] ?? 0;
           const dLine = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ');
@@ -9093,9 +9120,9 @@
           const pathSvg = mode === 'curve' && pts.length > 1
             ? `<path d="${dArea}" fill="${sp.color}" fill-opacity="0.14"></path><path d="${dLine}" fill="none" stroke="${sp.color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>`
             : '';
-          const dotsSvg = pts.map((p) => `<circle cx="${p.x}" cy="${p.y}" r="${mode === 'dots' ? '3.2' : '2.4'}" fill="${sp.color}"><title>${escapeHtml(`${p.lbl}: ${sp.unit === '$' ? `$${p.v}` : `${p.v} ${sp.unit}`}`)}</title></circle>`).join('');
+          const dotsSvg = pts.map((p) => `<circle cx="${p.x}" cy="${p.y}" r="${mode === 'dots' ? '3.2' : '2.4'}" fill="${sp.color}"><title>${escapeHtml(`${p.lbl}: ${sp.fmt(p.v)}`)}</title></circle>`).join('');
           return `<div class="tel-mini-box">
-            <div class="tel-mini-hdr"><span>${escapeHtml(sp.title)}</span><strong style="color:${sp.color}">${sp.unit === '$' ? `$${latest}` : `${latest} ${sp.unit}`}</strong></div>
+            <div class="tel-mini-hdr"><span>${escapeHtml(sp.title)}</span><strong style="color:${sp.color}">${sp.fmt(latest)}</strong></div>
             <svg viewBox="0 0 ${W} ${H}" class="tel-svg" aria-hidden="true">${pathSvg}${dotsSvg}</svg>
           </div>`;
         }).join('')}</div>`;
@@ -9138,8 +9165,12 @@
           }
 
           const ctx = d.context || { usedTokens: 0, limitTokens: 512000, pct: 0, channels: [] };
+          const ctxPctDisp = ctx.pctLabel || (ctx.usedTokens > 0 && ctx.pct < 0.1 ? '<0.1%' : `${ctx.pct}%`);
           const ctxSegs = (ctx.channels || [])
-            .map((ch) => `<span class="tel-bar-seg" style="width:${Math.max(0.7, ch.pctOfLimit)}%;background:${escapeHtml(ch.color)}" data-wb-chan-tip="${escapeHtml(`${ch.labelZh} · ${fmtWbTok(ch.tokens)} (${ch.pctOfUsed}%)`)}" title="${escapeHtml(`${ch.labelZh}: ${fmtWbTok(ch.tokens)} (${ch.pctOfUsed}%)`)}"></span>`)
+            .map((ch) => {
+              const wPct = ch.barWidthPct !== undefined ? ch.barWidthPct : ch.pctOfLimit;
+              return `<span class="tel-bar-seg" style="width:${Math.max(0.7, wPct)}%;background:${escapeHtml(ch.color)}" data-wb-chan-tip="${escapeHtml(`${ch.labelZh} · ${fmtWbTok(ch.tokens)} (${ch.pctOfUsed}%)`)}" title="${escapeHtml(`${ch.labelZh}: ${fmtWbTok(ch.tokens)} (${ch.pctOfUsed}%)`)}"></span>`;
+            })
             .join('');
           const ctxLeg = (ctx.channels || [])
             .map((ch) => `<span><i style="background:${escapeHtml(ch.color)}"></i>${escapeHtml(ch.labelZh)} <strong>${fmtWbTok(ch.tokens)}</strong> (${ch.pctOfUsed}%)</span>`)
@@ -9167,7 +9198,7 @@
                 <td>${escapeHtml(s.timeLabel)}</td>
                 <td title="${escapeHtml(s.modelDisplay)}"><strong>${escapeHtml(s.modelShort)}</strong></td>
                 <td class="${wbToneClassTps(tps)}"><strong>${tps}</strong> tok/s</td>
-                <td>${Number(s.ttftSec || 0).toFixed(2)}s</td>
+                <td>${fmtWbTtft(s.ttftSec, 2)}</td>
                 <td>${fmtWbTok(s.inTok)} / ${fmtWbTok(s.cacheRead)} / ${fmtWbTok(s.outTok)}</td>
                 <td class="${wbToneClassCache(s.cacheHitPct)}">${Number(s.cacheHitPct || 0).toFixed(1)}%</td>
                 <td>${fmtWbUsd(s.costUsd)}</td>
@@ -9200,8 +9231,8 @@
               </div>
               <div class="tel-kpi-card">
                 <span class="tel-kpi-lbl">首字延迟 (中位数)</span>
-                <div class="tel-kpi-val">${Number(d.medianTtftSec || 0).toFixed(2)}<small>s</small></div>
-                <span class="tel-kpi-sub">最新一步 ${Number(d.latestTtftSec || 0).toFixed(2)}s</span>
+                <div class="tel-kpi-val">${fmtWbTtft(d.medianTtftSec, 2)}</div>
+                <span class="tel-kpi-sub">最新一步 ${fmtWbTtft(d.latestTtftSec, 2)}</span>
               </div>
               <div class="tel-kpi-card">
                 <span class="tel-kpi-lbl">会话缓存命中率</span>
@@ -9218,7 +9249,7 @@
             <div class="tel-card" data-wb-ctx-card="1">
               <div class="tel-card-hdr">
                 <span class="tel-card-title">多通道上下文窗口构成</span>
-                <span id="wb-tel-ctx-readout" style="font-weight:600;font-size:12px;" data-default="${ctx.pct}% (${fmtWbTok(ctx.usedTokens)} / ${fmtWbTok(ctx.limitTokens)} · 余 ${fmtWbTok(ctx.remainTokens)})">${ctx.pct}% (${fmtWbTok(ctx.usedTokens)} / ${fmtWbTok(ctx.limitTokens)} · 余 ${fmtWbTok(ctx.remainTokens)})</span>
+                <span id="wb-tel-ctx-readout" style="font-weight:600;font-size:12px;" data-default="${ctxPctDisp} (${fmtWbTok(ctx.usedTokens)} / ${fmtWbTok(ctx.limitTokens)} · 余 ${fmtWbTok(ctx.remainTokens)})">${ctxPctDisp} (${fmtWbTok(ctx.usedTokens)} / ${fmtWbTok(ctx.limitTokens)} · 余 ${fmtWbTok(ctx.remainTokens)})</span>
               </div>
               <div class="tel-bar-track">${ctxSegs}</div>
               <div class="tel-legend">${ctxLeg}</div>

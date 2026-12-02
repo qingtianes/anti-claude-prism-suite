@@ -5642,7 +5642,12 @@ test('33. Clean-Room Long-Paste Auto-Convert to .txt & Autopilot Overlay Idle Hi
   assert.equal(firePaste(longLog1).defaultPrevented, false, 'Must fall back natively when 5 attachments reached');
 
   existingAttachments = [];
-  assert.equal(firePaste('A'.repeat(1024 * 1024 + 32)).defaultPrevented, false, 'Must fall back natively when >1 MiB');
+  const prevAttachedCount = attachedFiles.length;
+  assert.equal(firePaste('A'.repeat(1536 * 1024)).defaultPrevented, true, 'Must intercept 1.5 MiB oversized text into .txt attachment');
+  await new Promise((r) => setTimeout(r, 15));
+  attachedFiles.length = prevAttachedCount;
+  existingAttachments = [];
+  assert.equal(firePaste('A'.repeat(32 * 1024 * 1024 + 32)).defaultPrevented, false, 'Must fall back natively when >32 MiB');
   assert.equal(
     firePaste(longLog1, { files: [new File(['img'], 'a.png', { type: 'image/png' })] }).defaultPrevented,
     false,
@@ -6590,8 +6595,10 @@ test('ConstrainedLanguage vault diagnostics, Windows system proxy HTTP CONNECT f
   const pluginUpstream = fs.readFileSync(path.join(repoRoot, 'plugin', 'upstream.json'));
   assert.equal(Buffer.compare(rootUpstream, pluginUpstream), 0, 'upstream.json and plugin/upstream.json must be byte-identical');
   const syncedUp = JSON.parse(rootUpstream.toString('utf8')).upstreams;
-  assert.equal(syncedUp.agyPowertools.baselineCommit, '35b1fa3');
+  assert.equal(syncedUp.agyPowertools.baselineCommit, '3a647a0');
   assert.equal(syncedUp.obsidianPrism.baselineCommit, 'bf64fdc');
+  assert.equal(syncedUp.agyMonitor.baselineCommit, '6eeacdb');
+  assert.equal(syncedUp.playwrightMcp.baselineCommit, '1c32920');
 
   // 2. PowerShell ConstrainedLanguage policy detection & diagnostics in account-vault.mjs
   const {
@@ -7481,6 +7488,148 @@ test('40. Antigravity v2.37.0 (Anti-Claude v3.1.14) compat, zero-menu workbench 
     assert.match(appHtml, /finishTabReorder/);
     assert.match(appHtml, /tabBtns\[tabIdx\]\?\.dataset\?\.tab/);
     assert.match(appHtml, /Alt \+ 1\.\.8/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('41. Patrol hardening: Dec-1 date-aware pricing, Undo tail-anchor, 32 MiB paste guard, expired quota bucket isolation & worker backoff', async () => {
+  const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const { createRequire } = await import('node:module');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-patrol-41-'));
+  try {
+    const {
+      estimateTokenCostUsd,
+      computeContextChannelBreakdown,
+      createTelemetryEngine
+    } = await import('../vendor/anti-claude/core/telemetry-engine.mjs');
+    const { readLocalAntigravityQuotaCache } = await import('../plugin/server/account-manager.mjs');
+
+    // 1. Date-aware post-Dec-1 (2026-12-01) Carbon / Argon vs pre-Dec-1 promo rates + Neon / Hydrogen / Opus 5.5 / Sonnet 5.5
+    const nov25Sec = Math.floor(Date.UTC(2026, 10, 25, 12, 0, 0) / 1000);
+    const dec02Sec = Math.floor(Date.UTC(2026, 11, 2, 12, 0, 0) / 1000);
+    const carbonPromo = estimateTokenCostUsd('gemini-4-carbon-high', 1_000_000, 1_000_000, 1_000_000, nov25Sec);
+    const carbonStd = estimateTokenCostUsd('gemini-4-carbon-high', 1_000_000, 1_000_000, 1_000_000, dec02Sec);
+    assert.equal(Number(carbonPromo.toFixed(2)), 12.1, 'Pre-Dec-1 Carbon promo rate must be $2 + $0.1 + $10 = $12.10');
+    assert.equal(Number(carbonStd.toFixed(2)), 24.2, 'Post-Dec-1 Carbon standard rate must be $4 + $0.2 + $20 = $24.20');
+    assert.equal(Number(estimateTokenCostUsd('gemini-4-neon-high', 1_000_000, 1_000_000, 1_000_000, dec02Sec).toFixed(2)), 18.15);
+    assert.equal(Number(estimateTokenCostUsd('gemini-4-hydrogen-high', 1_000_000, 1_000_000, 1_000_000, dec02Sec).toFixed(3)), 9.075);
+    assert.equal(Number(estimateTokenCostUsd('claude-opus-5-5-high', 1_000_000, 1_000_000, 1_000_000, dec02Sec).toFixed(2)), 24.2);
+    assert.equal(Number(estimateTokenCostUsd('claude-sonnet-5-5-high', 1_000_000, 1_000_000, 1_000_000, dec02Sec).toFixed(2)), 12.1);
+
+    // 2. Context <0.1% label & >100% over-capacity bar clamping
+    const lowCtx = computeContextChannelBreakdown({ usedTokens: 250, limitTokens: 1_000_000, firstWindowCtxTokens: 200, stepBytesByType: [] });
+    assert.equal(lowCtx.pctLabel, '<0.1%');
+    assert.equal(lowCtx.overCapacity, false);
+
+    const overCtx = computeContextChannelBreakdown({
+      usedTokens: 560_000,
+      limitTokens: 512_000,
+      firstWindowCtxTokens: 20_000,
+      stepBytesByType: [{ step_type: 132, bytes: 10000 }, { step_type: 23, bytes: 5000 }]
+    });
+    assert.equal(overCtx.overCapacity, true);
+    const sumBarWidth = overCtx.channels.reduce((acc, c) => acc + c.barWidthPct, 0);
+    assert.ok(sumBarWidth <= 100.05, `Over-capacity bar segment sum must clamp <= 100%, got ${sumBarWidth}`);
+
+    // 3. Undo + immediate re-send at identical gen_metadata idx must invalidate incremental cursor cleanly
+    const req = createRequire(import.meta.url);
+    let DatabaseSync = null;
+    try { ({ DatabaseSync } = req('node:sqlite')); } catch {}
+    if (DatabaseSync) {
+      const encVarint = (n) => {
+        let v = BigInt(Math.max(0, Math.floor(n)));
+        const out = [];
+        while (v >= 0x80n) { out.push(Number((v & 0x7fn) | 0x80n)); v >>= 7n; }
+        out.push(Number(v));
+        return Buffer.from(out);
+      };
+      const fVar = (no, val) => Buffer.concat([encVarint((no << 3) | 0), encVarint(val)]);
+      const fSub = (no, buf) => Buffer.concat([encVarint((no << 3) | 2), encVarint(buf.length), buf]);
+      const fStr = (no, str) => fSub(no, Buffer.from(str, 'utf8'));
+      const mkGen = ({ inTok, outTok, streamSec, slug }) => {
+        const usage = Buffer.concat([fVar(2, inTok), fVar(3, outTok)]);
+        const ttft = Buffer.concat([fVar(1, 0), fVar(2, 420_000_000)]); // 420ms
+        const stream = Buffer.concat([fVar(1, Math.floor(streamSec)), fVar(2, Math.round((streamSec % 1) * 1e9))]);
+        const chat = Buffer.concat([fSub(4, usage), fSub(11, ttft), fSub(12, stream), fStr(19, slug)]);
+        return fSub(1, chat);
+      };
+
+      const convDir = path.join(tmp, 'conversations');
+      fs.mkdirSync(convDir, { recursive: true });
+      const cid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+      const dbPath = path.join(convDir, `${cid}.db`);
+      const db1 = new DatabaseSync(dbPath);
+      db1.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER); CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB, step_payload BLOB);');
+      db1.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, 0)').run(0, mkGen({ inTok: 5000, outTok: 100, streamSec: 1.0, slug: 'gemini-4-carbon-high' }));
+      db1.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, 0)').run(1, mkGen({ inTok: 8000, outTok: 200, streamSec: 1.0, slug: 'gemini-4-carbon-high' }));
+      db1.close();
+
+      const eng = createTelemetryEngine({ homeDir: tmp, stateDir: path.join(tmp, 'state') });
+      const snap1 = eng.getTelemetryLive({ cascadeId: cid, convDirs: [convDir], force: true });
+      assert.equal(snap1.totalCalls, 2);
+      assert.equal(snap1.latestDecodeTps, 200);
+
+      // Simulate Undo of idx=1 followed immediately by a new turn at idx=1 (same genCount=2 & maxGenIdx=1!) + zero-output checkpoint at idx=2
+      const db2 = new DatabaseSync(dbPath);
+      db2.prepare('UPDATE gen_metadata SET data = ? WHERE idx = 1').run(mkGen({ inTok: 9000, outTok: 320, streamSec: 1.0, slug: 'gemini-4-neon-high' }));
+      db2.close();
+      const bump = new Date(Date.now() + 3000);
+      fs.utimesSync(dbPath, bump, bump);
+
+      const snap2 = eng.getTelemetryLive({ cascadeId: cid, convDirs: [convDir], force: true });
+      assert.equal(snap2.totalCalls, 2);
+      assert.equal(snap2.latestDecodeTps, 320, 'prevMaxGenSig must detect Undo+replace at identical maxGenIdx and recompute');
+
+      // Append zero-output compaction step -> must NOT zero out latestDecodeTps
+      const db3 = new DatabaseSync(dbPath);
+      db3.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, 0)').run(2, mkGen({ inTok: 12000, outTok: 0, streamSec: 0.2, slug: 'gemini-4-neon-high' }));
+      db3.close();
+      const bump2 = new Date(Date.now() + 6000);
+      fs.utimesSync(dbPath, bump2, bump2);
+      const snap3 = eng.getTelemetryLive({ cascadeId: cid, convDirs: [convDir], force: true });
+      assert.equal(snap3.latestDecodeTps, 320, 'Zero-output compaction checkpoint must not clobber latestDecodeTps');
+    }
+
+    // 4. Expired quota bucket isolation in readLocalAntigravityQuotaCache
+    const ldbDir = path.join(tmp, 'leveldb');
+    fs.mkdirSync(ldbDir, { recursive: true });
+    const nowMs = Date.now();
+    const expiredSec = Math.floor((nowMs - 48 * 3600 * 1000) / 1000);
+    const futureSec = Math.floor((nowMs + 96 * 3600 * 1000) / 1000);
+    const fakeSnap = {
+      ts: nowMs - 60_000,
+      accountKey: 'relay-test@example.com|sub',
+      tierName: 'Pro',
+      groups: [
+        {
+          displayName: 'Gemini Models',
+          buckets: [
+            { window: 'weekly', remainingFraction: 0.04, resetTime: { seconds: expiredSec } },
+            { window: 'weekly', remainingFraction: 0.86, resetTime: { seconds: futureSec } }
+          ]
+        }
+      ]
+    };
+    fs.writeFileSync(path.join(ldbDir, '000005.log'), `prefix ag_claude_ux_quota_cache_v1\x00${JSON.stringify(fakeSnap)} suffix`, 'latin1');
+    const qCache = readLocalAntigravityQuotaCache({ localStorageDir: ldbDir });
+    const parsedAcc = qCache.byEmail.get('relay-test@example.com');
+    assert.ok(parsedAcc, 'Parsed local quota snapshot');
+    assert.equal(parsedAcc.window7dPct, 86, 'Expired 4% weekly bucket must normalize to 100% and never drag active 86% bucket down to 4%');
+    assert.equal(parsedAcc.reset7dAt, new Date(futureSec * 1000).toISOString());
+
+    // 5. Verify 32 MiB paste threshold, O(1) UTF-8 fast-path, worker exponential backoff & byte-identical telemetry mirror
+    const wfSrc = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite-workflow.js'), 'utf8');
+    assert.match(wfSrc, /LONG_PASTE_MAX_UTF8_BYTES\s*=\s*32\s*\*\s*1024\s*\*\s*1024/);
+    assert.match(wfSrc, /LONG_PASTE_SAFE_RAW_FALLBACK_CHARS\s*=\s*512\s*\*\s*1024/);
+
+    const daemonSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'core', 'daemon.mjs'), 'utf8');
+    assert.match(daemonSrc, /recordTelemetryWorkerCrash/);
+    assert.match(daemonSrc, /TELEMETRY_WORKER_MAX_BACKOFF_MS\s*=\s*10_000/);
+
+    const engA = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'core', 'telemetry-engine.mjs'), 'utf8');
+    const engB = fs.readFileSync(path.join(REPO, 'plugin', 'server', 'telemetry-analytics.mjs'), 'utf8');
+    assert.equal(engA, engB, 'telemetry-engine.mjs and telemetry-analytics.mjs must remain byte-identical');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
