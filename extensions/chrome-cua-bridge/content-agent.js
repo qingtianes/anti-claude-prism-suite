@@ -7,7 +7,11 @@
   'use strict';
 
   const AGENT_VERSION = '1.0.0';
-  if (window.__prismCuaContentAgent && window.__prismCuaContentAgent.version === AGENT_VERSION) {
+  if (
+    window.__prismCuaContentAgent &&
+    window.__prismCuaContentAgent.version === AGENT_VERSION &&
+    typeof window.__prismCuaContentAgent.startElementPicker === 'function'
+  ) {
     return;
   }
 
@@ -49,6 +53,148 @@
   ]);
   const SECRET_VALUE_RE = /\b(?:sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,})\b/g;
 
+  const SENSITIVE_URL_PARAM_KEY_RE =
+    /^(?:access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|csrf[_-]?token|session[_-]?token|api[_-]?key|apikey|client[_-]?secret|secret|password|passwd|pwd|passcode|token|code|auth|session|sessionid|phpsessid|jsessionid|sid|sig|signature|x-amz-signature|x-amz-security-token|x-goog-signature|ticket|jwt|bearer|credential|private[_-]?key|otp|nonce)$/i;
+  const SENSITIVE_URL_JWT_RE = /^eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\./;
+  const SENSITIVE_URL_SECRET_PREFIX_RE =
+    /^(?:(?:sk|rk)[-_](?:proj[-_]|ant[-_]|live[-_]|test[-_])?[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{12,}|ya29\.[A-Za-z0-9._-]{6,}|AIza[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16})(?:$|[.&?#/\s])/;
+
+  function safeDecodeUrlQueryPart(raw) {
+    let cur = String(raw ?? '').replace(/\+/g, ' ');
+    for (let pass = 0; pass < 2; pass++) {
+      if (!/%[0-9A-Fa-f]{2}/.test(cur)) break;
+      try {
+        const next = decodeURIComponent(cur);
+        if (next === cur) break;
+        cur = next;
+      } catch {
+        break;
+      }
+    }
+    return cur;
+  }
+
+  function isSensitiveUrlParamKey(decodedKey) {
+    const k = String(decodedKey ?? '').trim();
+    if (!k) return false;
+    if (SENSITIVE_URL_PARAM_KEY_RE.test(k)) return true;
+    const parts = k.split(/[.\[\]]+/).filter((seg) => seg && !/^\d+$/.test(seg));
+    return parts.some((seg) => SENSITIVE_URL_PARAM_KEY_RE.test(seg));
+  }
+
+  function isSensitiveUrlParamValue(decodedVal) {
+    const v = String(decodedVal ?? '').trim();
+    if (!v || v === '[REDACTED]') return false;
+    if (/^bearer\s+\S+/i.test(v)) return true;
+    const core = v.replace(/^bearer\s+/i, '').trim();
+    return SENSITIVE_URL_JWT_RE.test(core) || SENSITIVE_URL_SECRET_PREFIX_RE.test(core);
+  }
+
+  function redactUrlQuerySegment(rawQuery) {
+    if (!rawQuery) return '';
+    return rawQuery
+      .split('&')
+      .map((part) => {
+        if (!part) return part;
+        const eqIdx = part.indexOf('=');
+        if (eqIdx === -1) {
+          const dec = safeDecodeUrlQueryPart(part).trim();
+          if (dec === '[REDACTED]' || isSensitiveUrlParamValue(dec)) return '[REDACTED]';
+          return part;
+        }
+        const rawKey = part.slice(0, eqIdx);
+        const rawVal = part.slice(eqIdx + 1);
+        const decKey = safeDecodeUrlQueryPart(rawKey).trim();
+        const decVal = safeDecodeUrlQueryPart(rawVal).trim();
+        if (
+          decVal === '[REDACTED]' ||
+          isSensitiveUrlParamKey(decKey) ||
+          isSensitiveUrlParamValue(decVal)
+        ) {
+          return `${rawKey}=[REDACTED]`;
+        }
+        return part;
+      })
+      .join('&');
+  }
+
+  function redactSingleUrlHashSegment(seg) {
+    if (!seg) return '';
+    const qIdx = seg.indexOf('?');
+    const eqIdx = seg.indexOf('=');
+    if (qIdx !== -1 && (eqIdx === -1 || qIdx < eqIdx)) {
+      const routePath = seg.slice(0, qIdx);
+      const routeQuery = seg.slice(qIdx + 1);
+      return `${routePath}?${redactUrlQuerySegment(routeQuery)}`;
+    }
+    if (seg.includes('=') || seg.includes('&')) {
+      if (seg.startsWith('!') && !seg.startsWith('!/')) {
+        return `!${redactUrlQuerySegment(seg.slice(1))}`;
+      }
+      return redactUrlQuerySegment(seg);
+    }
+    const dec = safeDecodeUrlQueryPart(seg).trim();
+    if (dec === '[REDACTED]' || isSensitiveUrlParamValue(dec)) {
+      return '[REDACTED]';
+    }
+    return seg;
+  }
+
+  function redactSensitiveUrlParams(rawUrl) {
+    if (rawUrl && typeof rawUrl === 'object' && typeof rawUrl.href === 'string') {
+      rawUrl = rawUrl.href;
+    }
+    if (typeof rawUrl !== 'string') return '';
+    const trimmed = rawUrl.trim();
+    if (!trimmed || trimmed === '[PROTECTED_URL]') return trimmed;
+
+    const hashIdx = trimmed.indexOf('#');
+    const beforeHash = hashIdx === -1 ? trimmed : trimmed.slice(0, hashIdx);
+    const rawHash = hashIdx === -1 ? '' : trimmed.slice(hashIdx + 1);
+
+    const queryIdx = beforeHash.indexOf('?');
+    const basePart = queryIdx === -1 ? beforeHash : beforeHash.slice(0, queryIdx);
+    const rawQuery = queryIdx === -1 ? '' : beforeHash.slice(queryIdx + 1);
+
+    let safeBase = basePart;
+    const authMatch = basePart.match(/^((?:[A-Za-z][A-Za-z0-9+.-]*:)?\/\/)([^/?#]*)(\/.*)?$/);
+    if (authMatch) {
+      const [, schemePrefix, authority, pathPart = ''] = authMatch;
+      const atIdx = authority.lastIndexOf('@');
+      if (atIdx !== -1) {
+        const userInfo = authority.slice(0, atIdx);
+        const hostPort = authority.slice(atIdx + 1);
+        if (userInfo.includes(':')) {
+          safeBase = `${schemePrefix}[REDACTED]:[REDACTED]@${hostPort}${pathPart}`;
+        } else if (userInfo.length > 0) {
+          safeBase = `${schemePrefix}[REDACTED]@${hostPort}${pathPart}`;
+        } else {
+          safeBase = `${schemePrefix}${hostPort}${pathPart}`;
+        }
+      }
+    }
+
+    safeBase = safeBase.replace(
+      /;([A-Za-z0-9_-]+)=([^/?#;]*)/g,
+      (full, k, v) => {
+        const decK = safeDecodeUrlQueryPart(k).trim();
+        const decV = safeDecodeUrlQueryPart(v).trim();
+        if (decV === '[REDACTED]' || SENSITIVE_URL_PARAM_KEY_RE.test(decK) || isSensitiveUrlParamValue(decV)) {
+          return `;${k}=[REDACTED]`;
+        }
+        return full;
+      }
+    );
+
+    const querySuffix = queryIdx === -1 ? '' : `?${redactUrlQuerySegment(rawQuery)}`;
+    const hashSuffix =
+      hashIdx === -1
+        ? ''
+        : `#${rawHash.split('#').map(redactSingleUrlHashSegment).join('#')}`;
+
+    return `${safeBase}${querySuffix}${hashSuffix}`;
+  }
+
   const CAPTCHA_IFRAME_PATTERNS = [
     { provider: 'Turnstile', re: /challenges\.cloudflare\.com|cloudflare.*turnstile|cf-chl/i },
     { provider: 'reCAPTCHA', re: /(?:google\.com|recaptcha\.net)\/recaptcha/i },
@@ -70,6 +216,8 @@
   let lastRefMap = new Map();
   const everPasswordElements = new WeakSet();
   let agentArmedActive = true;
+  let isElementPickerActive = false;
+  let pickerEscCooldownUntil = 0;
   let localEscAbortedAt = 0;
   let blindCurtainActive = false;
   let blindCurtainStartUrl = '';
@@ -135,6 +283,10 @@
   }
 
   function onCaptureEscKeyDown(e) {
+    if (isElementPickerActive) return;
+    if (pickerEscCooldownUntil > 0 && Date.now() < pickerEscCooldownUntil && Boolean(e && e.repeat)) {
+      return;
+    }
     if (!agentArmedActive) return;
     if (!e || e.isTrusted !== true || e.key !== 'Escape') return;
     localEscAbortedAt = Date.now();
@@ -143,7 +295,7 @@
         const maybePromise = chrome.runtime.sendMessage({
           type: 'content_esc_brake',
           origin: window.location.origin,
-          url: window.location.href,
+          url: redactSensitiveUrlParams(window.location.href),
           ts: localEscAbortedAt
         });
         if (maybePromise && typeof maybePromise.catch === 'function') {
@@ -558,7 +710,7 @@
 
     const out = {
       ok: true,
-      url: window.location.href,
+      url: redactSensitiveUrlParams(window.location.href),
       origin: window.location.origin,
       title: cleanText(document.title || '', 160),
       viewport: {
@@ -978,7 +1130,7 @@
         y: pt.clientY,
         delivery: 'dom_virtual',
         physicalCursorMoved: false,
-        url: window.location.href,
+        url: redactSensitiveUrlParams(window.location.href),
         origin: window.location.origin,
         title: cleanText(document.title || '', 160),
         captcha: detectCaptchaGate()
@@ -1087,7 +1239,7 @@
         charCount: textToType.length,
         delivery: 'dom_virtual',
         physicalCursorMoved: false,
-        url: window.location.href,
+        url: redactSensitiveUrlParams(window.location.href),
         origin: window.location.origin,
         title: cleanText(document.title || '', 160),
         captcha: detectCaptchaGate()
@@ -1138,7 +1290,7 @@
         action: 'press_key',
         key: keyUsed,
         ref: ref || null,
-        url: window.location.href,
+        url: redactSensitiveUrlParams(window.location.href),
         origin: window.location.origin,
         captcha: detectCaptchaGate()
       };
@@ -1199,7 +1351,7 @@
         selectedLabel: cleanText(chosen.text, 80),
         delivery: 'dom_virtual',
         physicalCursorMoved: false,
-        url: window.location.href,
+        url: redactSensitiveUrlParams(window.location.href),
         origin: window.location.origin
       };
     }
@@ -1475,7 +1627,7 @@
         blindCurtainActive: true,
         delivery: 'vault_blind_dom',
         physicalCursorMoved: false,
-        url: window.location.href,
+        url: redactSensitiveUrlParams(window.location.href),
         origin: window.location.origin,
         title: cleanText(document.title || '', 160)
       };
@@ -1488,10 +1640,584 @@
     };
   }
 
+  let pickerHost = null;
+  let pickerShadowRoot = null;
+  let pickerBoxEl = null;
+  let pickerPillEl = null;
+  let pickerCurrentEl = null;
+  let pickerRafId = 0;
+  let pickerCleanupFns = [];
+  let pickerToastHost = null;
+  let pickerToastTimer = null;
+
+  const scheduleFrame =
+    typeof window.requestAnimationFrame === 'function'
+      ? window.requestAnimationFrame.bind(window)
+      : (cb) => setTimeout(cb, 16);
+  const cancelFrame =
+    typeof window.cancelAnimationFrame === 'function'
+      ? window.cancelAnimationFrame.bind(window)
+      : (id) => clearTimeout(id);
+
+  function escapeCssIdentifier(str) {
+    const s = String(str ?? '');
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+      return CSS.escape(s);
+    }
+    return s.replace(/([^a-zA-Z0-9_-])/g, '\\$1');
+  }
+
+  function escapeCssAttributeVal(str) {
+    return String(str ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  }
+
+  function getPickerStableClasses(el) {
+    if (!el || !el.classList || el.classList.length === 0) return [];
+    const out = [];
+    for (const rawCls of Array.from(el.classList)) {
+      const cls = String(rawCls || '').trim();
+      if (!cls || cls.length > 36) continue;
+      // Skip ephemeral state or random build-hash utility tokens.
+      if (/^(?:is-active|is-hover|hover|focus|focused|selected)$/i.test(cls)) continue;
+      if (/^[a-z0-9_-]*[A-Z0-9][a-zA-Z0-9_-]{14,}$/.test(cls) && /\d/.test(cls)) continue;
+      out.push(cls);
+      if (out.length >= 2) break;
+    }
+    return out;
+  }
+
+  function formatPickerCapsuleLabel(el, width, height) {
+    if (!el || !(el instanceof Element)) return '';
+    const tag = (el.tagName || 'element').toLowerCase();
+    const idPart = el.id ? `#${String(el.id).slice(0, 28)}` : '';
+    const clsList = getPickerStableClasses(el);
+    const clsPart = clsList.length > 0 ? `.${clsList.join('.')}`.slice(0, 36) : '';
+    return `${tag}${idPart}${clsPart} · ${Math.round(width)}×${Math.round(height)}`;
+  }
+
+  function isSelectorUniqueInRoot(rootNode, selector) {
+    if (!rootNode || typeof rootNode.querySelectorAll !== 'function' || !selector) return false;
+    try {
+      return rootNode.querySelectorAll(selector).length === 1;
+    } catch {
+      return false;
+    }
+  }
+
+  function buildSelectorWithinRoot(el, rootNode) {
+    if (!el || !(el instanceof Element)) return 'body';
+    const tag = (el.tagName || 'div').toLowerCase();
+    if (tag === 'html' || tag === 'body') return tag;
+
+    if (el.id) {
+      const idSel = `#${escapeCssIdentifier(el.id)}`;
+      if (isSelectorUniqueInRoot(rootNode, idSel)) {
+        return idSel;
+      }
+    }
+
+    for (const testAttr of ['data-testid', 'data-test', 'data-qa']) {
+      const val = el.getAttribute(testAttr);
+      if (val && val.length <= 64) {
+        const attrSel = `${tag}[${testAttr}="${escapeCssAttributeVal(val)}"]`;
+        if (isSelectorUniqueInRoot(rootNode, attrSel)) {
+          return attrSel;
+        }
+      }
+    }
+
+    const segments = [];
+    let cur = el;
+    let depth = 0;
+    while (cur && cur instanceof Element && depth < 6) {
+      const curTag = (cur.tagName || 'div').toLowerCase();
+      if (curTag === 'html') break;
+      if (curTag === 'body') {
+        segments.unshift('body');
+        break;
+      }
+
+      if (cur.id) {
+        const curIdSel = `${curTag}#${escapeCssIdentifier(cur.id)}`;
+        segments.unshift(curIdSel);
+        const candidate = segments.join(' > ');
+        if (isSelectorUniqueInRoot(rootNode, candidate)) {
+          return candidate;
+        }
+        break;
+      }
+
+      const classes = getPickerStableClasses(cur).map((c) => `.${escapeCssIdentifier(c)}`).join('');
+      let stepSel = `${curTag}${classes}`;
+
+      const parent = cur.parentElement;
+      if (parent && parent.children) {
+        const sameTagSiblings = Array.from(parent.children).filter(
+          (sib) => sib.tagName === cur.tagName
+        );
+        if (sameTagSiblings.length > 1) {
+          let matchesStep = sameTagSiblings;
+          if (classes) {
+            try {
+              matchesStep = sameTagSiblings.filter((sib) => sib.matches(stepSel));
+            } catch {}
+          }
+          if (matchesStep.length > 1) {
+            const idx = sameTagSiblings.indexOf(cur) + 1;
+            if (idx > 0) {
+              stepSel = `${stepSel}:nth-of-type(${idx})`;
+            }
+          }
+        }
+      }
+
+      segments.unshift(stepSel);
+      const candidate = segments.join(' > ');
+      if (isSelectorUniqueInRoot(rootNode, candidate)) {
+        return candidate;
+      }
+      cur = parent;
+      depth += 1;
+    }
+
+    return segments.join(' > ') || tag;
+  }
+
+  function buildCompactUniqueSelector(el) {
+    if (!el || !(el instanceof Element)) return '';
+    const rootChain = [];
+    let cur = el;
+    let guard = 0;
+    while (cur && guard < 8) {
+      const rootNode = typeof cur.getRootNode === 'function' ? cur.getRootNode() : document;
+      const scopeRoot = rootNode && typeof rootNode.querySelectorAll === 'function' ? rootNode : document;
+      rootChain.unshift(buildSelectorWithinRoot(cur, scopeRoot));
+      if (rootNode && rootNode.host && rootNode.host instanceof Element) {
+        cur = rootNode.host;
+        guard += 1;
+      } else {
+        break;
+      }
+    }
+    return rootChain.join(' >>> ');
+  }
+
+  function isOwnOverlayNode(node) {
+    if (!node) return true;
+    if (node === pickerHost || node === pickerToastHost || node === vCursorHost) return true;
+    if (node instanceof Element) {
+      const id = node.id || '';
+      if (
+        id === '__prism_cua_picker_host' ||
+        id === '__prism_cua_picker_toast' ||
+        id === '__prism_cua_vcursor_host'
+      ) {
+        return true;
+      }
+    }
+    try {
+      const rn = typeof node.getRootNode === 'function' ? node.getRootNode() : null;
+      if (rn && (rn === pickerShadowRoot || (pickerToastHost && rn.host === pickerToastHost))) {
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  function deepElementFromPoint(clientX, clientY) {
+    if (typeof document.elementFromPoint !== 'function') return null;
+    let cur = document.elementFromPoint(clientX, clientY);
+    let depth = 0;
+    while (cur && cur.shadowRoot && typeof cur.shadowRoot.elementFromPoint === 'function' && depth < 8) {
+      const inner = cur.shadowRoot.elementFromPoint(clientX, clientY);
+      if (!inner || inner === cur || isOwnOverlayNode(inner)) break;
+      cur = inner;
+      depth += 1;
+    }
+    return cur && !isOwnOverlayNode(cur) ? cur : null;
+  }
+
+  function resolvePickerTargetFromEvent(ev) {
+    if (ev && typeof ev.composedPath === 'function') {
+      const path = ev.composedPath();
+      for (const item of path) {
+        if (!(item instanceof Element)) continue;
+        if (isOwnOverlayNode(item)) continue;
+        return item;
+      }
+    }
+    if (ev && Number.isFinite(ev.clientX) && Number.isFinite(ev.clientY)) {
+      return deepElementFromPoint(ev.clientX, ev.clientY);
+    }
+    return null;
+  }
+
+  function renderPickerHighlightFrame() {
+    pickerRafId = 0;
+    if (!isElementPickerActive || !pickerBoxEl || !pickerPillEl) return;
+    const el = pickerCurrentEl;
+    if (!el || !el.isConnected) {
+      pickerBoxEl.style.opacity = '0';
+      pickerPillEl.style.opacity = '0';
+      return;
+    }
+    let rect;
+    try {
+      rect = el.getBoundingClientRect();
+    } catch {
+      pickerBoxEl.style.opacity = '0';
+      pickerPillEl.style.opacity = '0';
+      return;
+    }
+    if (!rect || (rect.width <= 0 && rect.height <= 0)) {
+      pickerBoxEl.style.opacity = '0';
+      pickerPillEl.style.opacity = '0';
+      return;
+    }
+
+    const vw = Math.max(1, window.innerWidth || document.documentElement?.clientWidth || 1280);
+    const vh = Math.max(1, window.innerHeight || document.documentElement?.clientHeight || 800);
+    const x = Math.round(rect.left);
+    const y = Math.round(rect.top);
+    const w = Math.max(2, Math.round(rect.width));
+    const h = Math.max(2, Math.round(rect.height));
+
+    pickerBoxEl.style.width = `${w}px`;
+    pickerBoxEl.style.height = `${h}px`;
+    pickerBoxEl.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    pickerBoxEl.style.opacity = '1';
+
+    pickerPillEl.textContent = formatPickerCapsuleLabel(el, w, h);
+    const pillW = Math.min(vw - 16, Math.max(96, pickerPillEl.offsetWidth || 180));
+    const pillX = Math.max(8, Math.min(vw - pillW - 8, x));
+    const pillY = y >= 30 ? y - 26 : Math.min(vh - 26, y + h + 6);
+    pickerPillEl.style.transform = `translate3d(${Math.round(pillX)}px, ${Math.round(pillY)}px, 0)`;
+    pickerPillEl.style.opacity = '1';
+  }
+
+  function schedulePickerHighlightUpdate() {
+    if (!isElementPickerActive || pickerRafId) return;
+    pickerRafId = scheduleFrame(renderPickerHighlightFrame);
+  }
+
+  function buildElementReferenceSnippet(el) {
+    const safeTitle = cleanText(document.title || '(未命名页面)', 120) || '(未命名页面)';
+    const safeUrl = redactSensitiveUrlParams(window.location.href);
+    if (!el || !(el instanceof Element)) {
+      return `[Prism Element Reference]\n- Page: "${safeTitle}" | ${safeUrl}`;
+    }
+
+    scanAndRememberPasswordInputs(document);
+    const sensitive = isSensitiveField(el);
+    const tag = (el.tagName || 'element').toLowerCase();
+    const selector = buildCompactUniqueSelector(el);
+
+    const attrParts = [];
+    const roleAttr = el.getAttribute('role');
+    if (roleAttr) attrParts.push(`role="${cleanText(roleAttr, 40)}"`);
+    if (tag === 'input') {
+      const inputType = String(el.getAttribute('type') || el.type || 'text').toLowerCase();
+      attrParts.push(`type="${cleanText(inputType, 24)}"`);
+    }
+    for (const attrName of ['id', 'class', 'data-testid', 'name']) {
+      const rawVal = el.getAttribute(attrName);
+      if (rawVal && String(rawVal).trim()) {
+        attrParts.push(`${attrName}="${cleanText(rawVal, 72)}"`);
+      }
+    }
+
+    let rect = { left: 0, top: 0, width: 0, height: 0 };
+    try {
+      rect = el.getBoundingClientRect();
+    } catch {}
+    const geomStr = `${Math.round(rect.width)}x${Math.round(rect.height)} @ (${Math.round(rect.left)}, ${Math.round(rect.top)})`;
+
+    let styleSummary = '';
+    try {
+      const cs = window.getComputedStyle(el);
+      if (cs) {
+        styleSummary = [
+          `display: ${cs.display || '-'}`,
+          `position: ${cs.position || '-'}`,
+          `fontSize: ${cs.fontSize || '-'}`,
+          `color: ${cs.color || '-'}`,
+          `backgroundColor: ${cs.backgroundColor || '-'}`
+        ].join('; ');
+      }
+    } catch {}
+
+    const lines = [
+      '[Prism Element Reference]',
+      `- Page: "${safeTitle}" | ${safeUrl}`,
+      `- Selector: \`${selector}\``,
+      `- Element: \`<${tag}>\`${attrParts.length > 0 ? ` | ${attrParts.join(' ')}` : ''}`,
+      `- Geometry: ${geomStr}`
+    ];
+    if (styleSummary) {
+      lines.push(`- Styles: ${styleSummary}`);
+    }
+
+    if (sensitive) {
+      lines.push('- Value: [REDACTED_SENSITIVE_FIELD]');
+      lines.push('- Text: [REDACTED_SENSITIVE_FIELD]');
+    } else {
+      const rawVisibleText =
+        el.innerText ||
+        el.textContent ||
+        el.getAttribute('aria-label') ||
+        el.getAttribute('placeholder') ||
+        el.getAttribute('title') ||
+        el.getAttribute('alt') ||
+        '';
+      const safeVisibleText = cleanText(rawVisibleText, 120);
+      if (safeVisibleText) {
+        lines.push(`- Text: "${safeVisibleText}"`);
+      }
+      if (
+        (typeof HTMLInputElement !== 'undefined' && el instanceof HTMLInputElement) ||
+        (typeof HTMLTextAreaElement !== 'undefined' && el instanceof HTMLTextAreaElement) ||
+        (typeof HTMLSelectElement !== 'undefined' && el instanceof HTMLSelectElement)
+      ) {
+        const inputType = tag === 'input' ? String(el.getAttribute('type') || el.type || 'text').toLowerCase() : '';
+        if (inputType !== 'password' && inputType !== 'hidden') {
+          const rawVal = String(el.value ?? '').trim();
+          if (rawVal) {
+            const valSummary = isSensitiveUrlParamValue(rawVal)
+              ? '[REDACTED_SENSITIVE_FIELD]'
+              : cleanText(rawVal, 80);
+            lines.push(`- Value: "${valSummary}"`);
+          }
+        }
+      }
+    }
+
+    return lines.join('\n');
+  }
+
+  async function writeTextToClipboardDual(text) {
+    // 1. Run synchronous textarea copy FIRST while Transient User Activation is guaranteed live
+    let syncCopied = false;
+    let ta = null;
+    try {
+      ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.setAttribute('aria-hidden', 'true');
+      ta.style.cssText =
+        'position:fixed!important;left:-9999px!important;top:0!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important;';
+      (document.body || document.documentElement).appendChild(ta);
+      ta.focus({ preventScroll: true });
+      ta.select();
+      syncCopied = Boolean(typeof document.execCommand === 'function' && document.execCommand('copy'));
+    } catch {
+      syncCopied = false;
+    } finally {
+      if (ta && ta.parentNode) {
+        ta.parentNode.removeChild(ta);
+      }
+    }
+
+    // 2. Also attempt modern Clipboard API (overrides or succeeds in contexts without execCommand)
+    try {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.clipboard &&
+        typeof navigator.clipboard.writeText === 'function'
+      ) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {}
+
+    return syncCopied;
+  }
+
+  function clearPickerToast() {
+    if (pickerToastTimer) {
+      clearTimeout(pickerToastTimer);
+      pickerToastTimer = null;
+    }
+    if (pickerToastHost && pickerToastHost.parentNode) {
+      pickerToastHost.parentNode.removeChild(pickerToastHost);
+    }
+    pickerToastHost = null;
+  }
+
+  function showPickerSuccessToast(message) {
+    clearPickerToast();
+    try {
+      const host = document.createElement('div');
+      host.id = '__prism_cua_picker_toast';
+      host.setAttribute('aria-hidden', 'true');
+      host.style.cssText =
+        'position:fixed!important;inset:0!important;pointer-events:none!important;z-index:2147483646!important;overflow:hidden!important;';
+      const root = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
+      root.innerHTML =
+        '<style>' +
+        '.pk-toast{position:fixed;top:16px;left:50%;transform:translateX(-50%);padding:8px 14px;border-radius:999px;' +
+        'background:rgba(15,23,42,0.94);border:1px solid rgba(16,185,129,0.62);color:#ecfdf5;' +
+        'font:600 12.5px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI",sans-serif;' +
+        'box-shadow:0 8px 24px rgba(15,23,42,0.32);white-space:nowrap;pointer-events:none;}' +
+        '</style>' +
+        '<div class="pk-toast"></div>';
+      const msgNode = root.querySelector('.pk-toast');
+      if (msgNode) msgNode.textContent = message;
+      (document.documentElement || document.body).appendChild(host);
+      pickerToastHost = host;
+      pickerToastTimer = setTimeout(() => {
+        clearPickerToast();
+      }, 1600);
+    } catch {}
+  }
+
+  function teardownElementPicker({ clearToast = false } = {}) {
+    isElementPickerActive = false;
+    if (pickerRafId) {
+      cancelFrame(pickerRafId);
+      pickerRafId = 0;
+    }
+    while (pickerCleanupFns.length > 0) {
+      const fn = pickerCleanupFns.pop();
+      try {
+        fn();
+      } catch {}
+    }
+    if (pickerHost && pickerHost.parentNode) {
+      pickerHost.parentNode.removeChild(pickerHost);
+    }
+    pickerHost = null;
+    pickerShadowRoot = null;
+    pickerBoxEl = null;
+    pickerPillEl = null;
+    pickerCurrentEl = null;
+    if (clearToast) {
+      clearPickerToast();
+    }
+  }
+
+  function startElementPicker() {
+    teardownElementPicker({ clearToast: true });
+    isElementPickerActive = true;
+
+    const mountRoot = document.documentElement || document.body;
+    if (!mountRoot || typeof document.createElement !== 'function') {
+      isElementPickerActive = false;
+      return { ok: false, error: '当前文档根节点尚未就绪' };
+    }
+
+    const host = document.createElement('div');
+    host.id = '__prism_cua_picker_host';
+    host.setAttribute('aria-hidden', 'true');
+    host.style.cssText =
+      'position:fixed!important;inset:0!important;pointer-events:none!important;z-index:2147483646!important;overflow:hidden!important;contain:layout style paint!important;';
+    const root = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
+    root.innerHTML =
+      '<style>' +
+      '.pk-banner{position:fixed;top:14px;left:50%;transform:translateX(-50%);padding:7px 14px;border-radius:999px;' +
+      'background:rgba(15,23,42,0.92);border:1px solid rgba(16,185,129,0.55);color:#f8fafc;' +
+      'font:600 12px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI",sans-serif;' +
+      'box-shadow:0 8px 24px rgba(15,23,42,0.34);white-space:nowrap;pointer-events:none;letter-spacing:0.01em;}' +
+      '.pk-box{position:fixed;left:0;top:0;width:0;height:0;opacity:0;pointer-events:none;border-radius:6px;' +
+      'border:2px solid #10b981;background:rgba(16,185,129,0.12);box-shadow:0 0 0 1px rgba(6,182,212,0.38);' +
+      'will-change:transform,width,height;transition:opacity 90ms ease;}' +
+      '.pk-pill{position:fixed;left:0;top:0;opacity:0;pointer-events:none;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' +
+      'padding:2px 8px;border-radius:999px;background:rgba(15,23,42,0.94);border:1px solid rgba(6,182,212,0.55);color:#a7f3d0;' +
+      'font:600 11px/1.35 ui-monospace,SFMono-Regular,Consolas,monospace;box-shadow:0 4px 12px rgba(15,23,42,0.28);will-change:transform;}' +
+      '</style>' +
+      '<div class="pk-banner">🎯 悬停选择网页元素 · 单击复制引用到剪贴板 · 按 Esc 取消</div>' +
+      '<div class="pk-box"></div>' +
+      '<div class="pk-pill"></div>';
+
+    mountRoot.appendChild(host);
+    pickerHost = host;
+    pickerShadowRoot = host.shadowRoot || root;
+    pickerBoxEl = root.querySelector('.pk-box');
+    pickerPillEl = root.querySelector('.pk-pill');
+
+    const bindCapture = (type, handler, passive = false) => {
+      if (typeof window.addEventListener !== 'function') return;
+      const opts = { capture: true, passive };
+      window.addEventListener(type, handler, opts);
+      pickerCleanupFns.push(() => {
+        window.removeEventListener(type, handler, opts);
+      });
+    };
+
+    const onMouseMove = (ev) => {
+      if (!isElementPickerActive) return;
+      const target = resolvePickerTargetFromEvent(ev);
+      if (target && target !== pickerCurrentEl) {
+        pickerCurrentEl = target;
+      }
+      schedulePickerHighlightUpdate();
+    };
+
+    const onViewportShift = () => {
+      if (!isElementPickerActive) return;
+      schedulePickerHighlightUpdate();
+    };
+
+    const swallowPointerButton = (ev) => {
+      if (!isElementPickerActive) return;
+      if (ev.button !== undefined && ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (typeof ev.stopImmediatePropagation === 'function') {
+        ev.stopImmediatePropagation();
+      }
+    };
+
+    const onClick = (ev) => {
+      if (!isElementPickerActive) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (typeof ev.stopImmediatePropagation === 'function') {
+        ev.stopImmediatePropagation();
+      }
+      const chosen = resolvePickerTargetFromEvent(ev) || pickerCurrentEl || document.body || document.documentElement;
+      const snippet = buildElementReferenceSnippet(chosen);
+      teardownElementPicker({ clearToast: false });
+      void writeTextToClipboardDual(snippet).then((ok) => {
+        showPickerSuccessToast(
+          ok
+            ? '✓ 已复制元素引用，可直接粘贴至 Antigravity 对话'
+            : '⚠️ 剪贴板写入受限，请检查页面剪贴板权限'
+        );
+      });
+    };
+
+    const onKeyDown = (ev) => {
+      if (!isElementPickerActive) return;
+      if (ev.key === 'Escape' || ev.code === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (typeof ev.stopImmediatePropagation === 'function') {
+          ev.stopImmediatePropagation();
+        }
+        pickerEscCooldownUntil = Date.now() + 650;
+        teardownElementPicker({ clearToast: false });
+      }
+    };
+
+    bindCapture('mousemove', onMouseMove, true);
+    bindCapture('scroll', onViewportShift, true);
+    bindCapture('resize', onViewportShift, true);
+    bindCapture('pointerdown', swallowPointerButton, false);
+    bindCapture('mousedown', swallowPointerButton, false);
+    bindCapture('pointerup', swallowPointerButton, false);
+    bindCapture('mouseup', swallowPointerButton, false);
+    bindCapture('click', onClick, false);
+    bindCapture('keydown', onKeyDown, false);
+
+    return { ok: true, active: true };
+  }
+
   window.__prismCuaContentAgent = {
     version: AGENT_VERSION,
     observe: (opts = {}) => collectSnapshot(opts),
     act: (step = {}) => executeStep(step),
+    startElementPicker: () => startElementPicker(),
+    stopElementPicker: () => teardownElementPicker({ clearToast: true }),
     setArmedState: (active) => {
       agentArmedActive = Boolean(active);
     }

@@ -239,6 +239,162 @@ function safeDecodeUri(raw) {
   }
 }
 
+const SENSITIVE_URL_PARAM_KEY_RE =
+  /^(?:access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|csrf[_-]?token|session[_-]?token|api[_-]?key|apikey|client[_-]?secret|secret|password|passwd|pwd|passcode|token|code|auth|session|sessionid|phpsessid|jsessionid|sid|sig|signature|x-amz-signature|x-amz-security-token|x-goog-signature|ticket|jwt|bearer|credential|private[_-]?key|otp|nonce)$/i;
+
+const SENSITIVE_URL_JWT_RE = /^eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\./;
+const SENSITIVE_URL_SECRET_PREFIX_RE =
+  /^(?:(?:sk|rk)[-_](?:proj[-_]|ant[-_]|live[-_]|test[-_])?[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{12,}|ya29\.[A-Za-z0-9._-]{6,}|AIza[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16})(?:$|[.&?#/\s])/;
+
+const URL_LIKE_OBSERVATION_KEYS = new Set([
+  'url',
+  'tabUrl',
+  'currentUrl',
+  'pageUrl'
+]);
+
+function safeDecodeUrlQueryPart(raw) {
+  let cur = String(raw ?? '').replace(/\+/g, ' ');
+  for (let pass = 0; pass < 2; pass++) {
+    if (!/%[0-9A-Fa-f]{2}/.test(cur)) break;
+    try {
+      const next = decodeURIComponent(cur);
+      if (next === cur) break;
+      cur = next;
+    } catch {
+      break;
+    }
+  }
+  return cur;
+}
+
+function isSensitiveUrlParamKey(decodedKey) {
+  const k = String(decodedKey ?? '').trim();
+  if (!k) return false;
+  if (SENSITIVE_URL_PARAM_KEY_RE.test(k)) return true;
+  const parts = k.split(/[.\[\]]+/).filter((seg) => seg && !/^\d+$/.test(seg));
+  return parts.some((seg) => SENSITIVE_URL_PARAM_KEY_RE.test(seg));
+}
+
+function isSensitiveUrlParamValue(decodedVal) {
+  const v = String(decodedVal ?? '').trim();
+  if (!v || v === '[REDACTED]') return false;
+  if (/^bearer\s+\S+/i.test(v)) return true;
+  const core = v.replace(/^bearer\s+/i, '').trim();
+  return SENSITIVE_URL_JWT_RE.test(core) || SENSITIVE_URL_SECRET_PREFIX_RE.test(core);
+}
+
+function redactUrlQuerySegment(rawQuery) {
+  if (!rawQuery) return '';
+  return rawQuery
+    .split('&')
+    .map((part) => {
+      if (!part) return part;
+      const eqIdx = part.indexOf('=');
+      if (eqIdx === -1) {
+        const dec = safeDecodeUrlQueryPart(part).trim();
+        if (dec === '[REDACTED]' || isSensitiveUrlParamValue(dec)) return '[REDACTED]';
+        return part;
+      }
+      const rawKey = part.slice(0, eqIdx);
+      const rawVal = part.slice(eqIdx + 1);
+      const decKey = safeDecodeUrlQueryPart(rawKey).trim();
+      const decVal = safeDecodeUrlQueryPart(rawVal).trim();
+      if (
+        decVal === '[REDACTED]' ||
+        isSensitiveUrlParamKey(decKey) ||
+        isSensitiveUrlParamValue(decVal)
+      ) {
+        return `${rawKey}=[REDACTED]`;
+      }
+      return part;
+    })
+    .join('&');
+}
+
+function redactSingleUrlHashSegment(seg) {
+  if (!seg) return '';
+  const qIdx = seg.indexOf('?');
+  const eqIdx = seg.indexOf('=');
+  if (qIdx !== -1 && (eqIdx === -1 || qIdx < eqIdx)) {
+    const routePath = seg.slice(0, qIdx);
+    const routeQuery = seg.slice(qIdx + 1);
+    return `${routePath}?${redactUrlQuerySegment(routeQuery)}`;
+  }
+  if (seg.includes('=') || seg.includes('&')) {
+    if (seg.startsWith('!') && !seg.startsWith('!/')) {
+      return `!${redactUrlQuerySegment(seg.slice(1))}`;
+    }
+    return redactUrlQuerySegment(seg);
+  }
+  const dec = safeDecodeUrlQueryPart(seg).trim();
+  if (dec === '[REDACTED]' || isSensitiveUrlParamValue(dec)) {
+    return '[REDACTED]';
+  }
+  return seg;
+}
+
+/**
+ * Redacts dynamic sensitive query/hash parameters, secret-like token values, and
+ * HTTP basic-auth credentials from a URL while keeping `origin + pathname` intact.
+ * Idempotent and zero-dependency.
+ */
+export function redactSensitiveUrlParams(rawUrl) {
+  if (rawUrl && typeof rawUrl === 'object' && typeof rawUrl.href === 'string') {
+    rawUrl = rawUrl.href;
+  }
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed === '[PROTECTED_URL]') return trimmed;
+
+  const hashIdx = trimmed.indexOf('#');
+  const beforeHash = hashIdx === -1 ? trimmed : trimmed.slice(0, hashIdx);
+  const rawHash = hashIdx === -1 ? '' : trimmed.slice(hashIdx + 1);
+
+  const queryIdx = beforeHash.indexOf('?');
+  const basePart = queryIdx === -1 ? beforeHash : beforeHash.slice(0, queryIdx);
+  const rawQuery = queryIdx === -1 ? '' : beforeHash.slice(queryIdx + 1);
+
+  let safeBase = basePart;
+  const authMatch = basePart.match(/^((?:[A-Za-z][A-Za-z0-9+.-]*:)?\/\/)([^/?#]*)(\/.*)?$/);
+  if (authMatch) {
+    const [, schemePrefix, authority, pathPart = ''] = authMatch;
+    const atIdx = authority.lastIndexOf('@');
+    if (atIdx !== -1) {
+      const userInfo = authority.slice(0, atIdx);
+      const hostPort = authority.slice(atIdx + 1);
+      if (userInfo.includes(':')) {
+        safeBase = `${schemePrefix}[REDACTED]:[REDACTED]@${hostPort}${pathPart}`;
+      } else if (userInfo.length > 0) {
+        safeBase = `${schemePrefix}[REDACTED]@${hostPort}${pathPart}`;
+      } else {
+        safeBase = `${schemePrefix}${hostPort}${pathPart}`;
+      }
+    }
+  }
+
+  // Redact Java-style `;jsessionid=...` matrix parameters on pathname if present.
+  safeBase = safeBase.replace(
+    /;([A-Za-z0-9_-]+)=([^/?#;]*)/g,
+    (full, k, v) => {
+      const decK = safeDecodeUrlQueryPart(k).trim();
+      const decV = safeDecodeUrlQueryPart(v).trim();
+      if (decV === '[REDACTED]' || SENSITIVE_URL_PARAM_KEY_RE.test(decK) || isSensitiveUrlParamValue(decV)) {
+        return `;${k}=[REDACTED]`;
+      }
+      return full;
+    }
+  );
+
+  const querySuffix = queryIdx === -1 ? '' : `?${redactUrlQuerySegment(rawQuery)}`;
+  const hashSuffix =
+    hashIdx === -1
+      ? ''
+      : `#${rawHash.split('#').map(redactSingleUrlHashSegment).join('#')}`;
+
+  return `${safeBase}${querySuffix}${hashSuffix}`;
+}
+
 /**
  * Evaluates whether a desktop window is safe to observe or control.
  */
@@ -617,6 +773,14 @@ export function isCredentialOrPasswordElement(el) {
 function sanitizeElementNode(node) {
   if (!node || typeof node !== 'object') return node;
   const copy = { ...node };
+  for (const k of URL_LIKE_OBSERVATION_KEYS) {
+    if (typeof copy[k] === 'string' && copy[k]) {
+      copy[k] = redactSensitiveUrlParams(copy[k]);
+    }
+  }
+  if (typeof copy.href === 'string' && copy.href) {
+    copy.href = redactSensitiveUrlParams(copy.href);
+  }
   const sensitive = isCredentialOrPasswordElement(copy);
 
   if (sensitive) {
@@ -635,9 +799,37 @@ function sanitizeElementNode(node) {
   return copy;
 }
 
+function cloneAndRedactNestedUrls(value, seen = new WeakMap()) {
+  if (!value || typeof value !== 'object') return value;
+  if (ArrayBuffer.isView(value) || value instanceof Date || value instanceof RegExp) {
+    return value;
+  }
+  if (seen.has(value)) return seen.get(value);
+  if (Array.isArray(value)) {
+    const arr = [];
+    seen.set(value, arr);
+    for (const item of value) {
+      arr.push(cloneAndRedactNestedUrls(item, seen));
+    }
+    return arr;
+  }
+  const out = {};
+  seen.set(value, out);
+  for (const [k, v] of Object.entries(value)) {
+    if (URL_LIKE_OBSERVATION_KEYS.has(k) && typeof v === 'string') {
+      out[k] = v ? redactSensitiveUrlParams(v) : v;
+    } else if (v && typeof v === 'object') {
+      out[k] = cloneAndRedactNestedUrls(v, seen);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 /**
- * Deeply sanitizes an observation snapshot, redacting all password/credential fields
- * and marking the payload as untrusted external screen/web data.
+ * Deeply sanitizes an observation snapshot, redacting all password/credential fields,
+ * dynamic URL query/hash tokens, and marking the payload as untrusted external screen/web data.
  */
 export function sanitizeObservationTree(observation) {
   if (!observation || typeof observation !== 'object') {
@@ -645,21 +837,21 @@ export function sanitizeObservationTree(observation) {
   }
 
   const sanitized = {
-    ...observation,
+    ...cloneAndRedactNestedUrls(observation),
     source: 'cua',
     tainted: true
   };
 
-  if (Array.isArray(observation.elements)) {
-    sanitized.elements = observation.elements.map((el) => sanitizeElementNode(el));
+  if (Array.isArray(sanitized.elements)) {
+    sanitized.elements = sanitized.elements.map((el) => sanitizeElementNode(el));
   }
-  if (Array.isArray(observation.nodes)) {
-    sanitized.nodes = observation.nodes.map((el) => sanitizeElementNode(el));
+  if (Array.isArray(sanitized.nodes)) {
+    sanitized.nodes = sanitized.nodes.map((el) => sanitizeElementNode(el));
   }
-  if (observation.tree && typeof observation.tree === 'object') {
-    sanitized.tree = Array.isArray(observation.tree)
-      ? observation.tree.map((el) => sanitizeElementNode(el))
-      : sanitizeElementNode(observation.tree);
+  if (sanitized.tree && typeof sanitized.tree === 'object') {
+    sanitized.tree = Array.isArray(sanitized.tree)
+      ? sanitized.tree.map((el) => sanitizeElementNode(el))
+      : sanitizeElementNode(sanitized.tree);
   }
 
   return sanitized;

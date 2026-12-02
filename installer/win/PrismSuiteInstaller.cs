@@ -1653,7 +1653,7 @@ namespace AntiClaudePrismSuiteInstaller
                 }
             }
 
-            log(string.Format("[完成] 内置 Anti-Claude v3.1.14 运行时内核已部署至 {0}（共 {1} 个文件）", runtimeDir, count));
+            log(string.Format("[完成] 内置 Anti-Claude v3.1.16 运行时内核已部署至 {0}（共 {1} 个文件）", runtimeDir, count));
 
             if (activateHostDaemon)
             {
@@ -1696,7 +1696,7 @@ namespace AntiClaudePrismSuiteInstaller
                         }
                         else
                         {
-                            log("  [内核] 已激活 Anti-Claude v3.1.14 后台 CDP 守护进程与开机自启（无需再单独安装 Anti-Claude）");
+                            log("  [内核] 已激活 Anti-Claude v3.1.16 后台 CDP 守护进程与开机自启（无需再单独安装 Anti-Claude）");
                         }
                     }
                     catch (Exception ex)
@@ -2869,7 +2869,7 @@ namespace AntiClaudePrismSuiteInstaller
             lblTitle.Margin = SPad(0, 0, 0, 4);
 
             lblSubtitle = new Label();
-            lblSubtitle.Text = "已内嵌 Anti-Claude v3.1.14 内核 + 棱镜扩展 + Prism 八合一工作台 + 受控电脑操控桥（免装 Node.js · 零前置依赖）";
+            lblSubtitle.Text = "已内嵌 Anti-Claude v3.1.16 内核 + 棱镜扩展 + Prism 八合一工作台 + 受控电脑操控桥（免装 Node.js · 零前置依赖）";
             lblSubtitle.ForeColor = Color.FromArgb(148, 163, 184);
             lblSubtitle.Font = MakeFont(8.6f, FontStyle.Regular);
             lblSubtitle.AutoSize = true;
@@ -3263,7 +3263,7 @@ namespace AntiClaudePrismSuiteInstaller
         private void OnFormShown(object sender, EventArgs e)
         {
             SyncResponsiveWrapWidths();
-            AppendLog(string.Format("已载入内嵌资源清单：共 {0} 个文件（含内置 Anti-Claude v3.1.14 内核）。", manifestEntries.Count));
+            AppendLog(string.Format("已载入内嵌资源清单：共 {0} 个文件（含内置 Anti-Claude v3.1.16 内核）。", manifestEntries.Count));
             AppendLog("正在检测 WSL Antigravity 环境（最多等待 3 秒）...");
 
             ThreadPool.QueueUserWorkItem(delegate

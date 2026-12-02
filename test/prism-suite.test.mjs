@@ -1758,7 +1758,7 @@ test('v0.6.0 bundled Anti-Claude v3.1.9 kernel, per-pool quota recommendation ve
     assert.equal(daemonCompat.found, true);
     assert.equal(daemonCompat.compatible, true, `Bundled kernel missing hooks: ${daemonCompat.missing.join(', ')}`);
     const vendorPkg = JSON.parse(fs.readFileSync(path.join(vendorKernelDir, 'package.json'), 'utf8'));
-    assert.equal(vendorPkg.version, '3.1.14');
+    assert.equal(vendorPkg.version, '3.1.16');
 
     const sandboxStateDir = path.join(tmp, 'anti-claude');
     const sandboxUserDir = path.join(sandboxStateDir, 'user');
@@ -4591,8 +4591,8 @@ test('v0.9.3 Anti-Claude v3.1.10 compat, placeholder-masked thought translation,
   const pluginUp = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(rootUp, pluginUp, 'Root upstream.json and plugin/upstream.json must stay byte-for-byte identical');
   const parsedUp = JSON.parse(rootUp);
-  assert.equal(parsedUp.upstreams.antiClaude.baselineTag, 'v3.1.14');
-  assert.equal(parsedUp.upstreams.antiClaude.baselineCommit, '0eb3a56');
+  assert.equal(parsedUp.upstreams.antiClaude.baselineTag, 'v3.1.16');
+  assert.equal(parsedUp.upstreams.antiClaude.baselineCommit, 'e97f38d');
   assert.match(parsedUp.upstreams.agyPowertools.baselineTag, /^v\d+\.\d+\.\d+/);
   assert.match(parsedUp.upstreams.agyPowertools.baselineCommit, /^[0-9a-f]{7,40}$/);
 
@@ -5911,8 +5911,8 @@ test('35. Anti-Claude v3.1.11 bundle, UIA failed-capture notice surfacing, TaskB
   const up2 = fs.readFileSync(path.join(repoRoot, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(up1, up2);
   const upObj = JSON.parse(up1).upstreams;
-  assert.equal(upObj.antiClaude.baselineCommit, '0eb3a56');
-  assert.equal(upObj.windowsMcp.baselineCommit, '10c2564');
+  assert.equal(upObj.antiClaude.baselineCommit, 'e97f38d');
+  assert.equal(upObj.windowsMcp.baselineCommit, '56c1a83');
   assert.equal(upObj.agySwitch.baselineCommit, 'e290af1');
   assert.match(upObj.obsidianPrism.baselineCommit, /^[0-9a-f]{7,40}$/);
 });
@@ -7634,3 +7634,394 @@ test('41. Patrol hardening: Dec-1 date-aware pricing, Undo tail-anchor, 32 MiB p
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('42. Native sidePanelV2 right-side workbench open/collapse, 500ms+ anti-clipping ResizeObserver, widescreen expanded layout & Anti-Claude v3.1.16 + Windows-MCP #676 absorption', async () => {
+  const vm = await import('node:vm');
+
+  // 1. Verify native Redux sidePanelV2/setContent + sidePanel/setSidePanelOpen direct right-pane toggle & anti-clipping pulses
+  const suiteSrc = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite.js'), 'utf8');
+  const fxSrc = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite-fx.js'), 'utf8');
+  const appHtmlSrc = fs.readFileSync(path.join(REPO, 'plugin', 'ui', 'app.html'), 'utf8');
+  assert.match(suiteSrc, /sidePanelV2\/setContent/);
+  assert.match(suiteSrc, /sidePanel\/setSidePanelOpen/);
+  assert.match(suiteSrc, /\[60,\s*180,\s*340,\s*520,\s*740\]/, 'Slot sync pulses must extend past 500ms slide animation');
+  assert.match(suiteSrc, /Math\.abs\(fr\.width\s*-\s*sr\.width\)\s*<\s*6/, 'Blank/clip healer must check slot width alignment');
+  assert.match(suiteSrc, /open-fullpage-workbench/);
+  assert.match(fxSrc, /\[data-side-panel-open="true"\]\s*\[data-side-panel-focus-scope\]/);
+
+  const timers = new Set();
+  const dispatchedActions = [];
+  const cid = '0f55576c-12b6-4264-a07c-dcfcd907affe';
+  let reduxState = {
+    sidePanel: { conversationPanes: { [cid]: { isPaneOpen: false, tabs: [] } } },
+    sidePanelV2: { conversationPanes: { [cid]: { activeTabId: 'bgtask__1', tabs: [{ id: 'bgtask__1' }] } } }
+  };
+  const mockStore = {
+    getState: () => reduxState,
+    dispatch: (act) => {
+      dispatchedActions.push(act);
+      if (act.type === 'sidePanelV2/setContent') {
+        reduxState.sidePanelV2.conversationPanes[cid].activeTabId = 'mcp_app__prism-files%5Ffiles__open%5Fprism%5Ffiles';
+        stripEl.setAttribute('data-active-tab-id', 'mcp_app__prism-files%5Ffiles__open%5Fprism%5Ffiles');
+      } else if (act.type === 'sidePanel/setSidePanelOpen') {
+        reduxState.sidePanel.conversationPanes[cid].isPaneOpen = Boolean(act.payload.isOpen);
+      }
+    }
+  };
+
+  const allNodes = [];
+  const mkEl = (tag, attrs = {}, rect = { left: 0, top: 0, width: 100, height: 32, right: 100, bottom: 32 }) => {
+    const listeners = new Map();
+    const attrMap = new Map(Object.entries(attrs));
+    const el = {
+      tagName: tag.toUpperCase(),
+      id: attrs.id || '',
+      className: attrs.class || '',
+      textContent: attrs.text || '',
+      title: attrs.title || '',
+      src: attrs.src || '',
+      isConnected: true,
+      parentElement: null,
+      children: [],
+      contentWindow: null,
+      style: { setProperty() {}, removeProperty() {}, getPropertyValue: () => '' },
+      classList: {
+        contains: (c) => String(el.className || '').split(/\s+/).includes(c),
+        add: (c) => { if (!el.classList.contains(c)) el.className = `${el.className} ${c}`.trim(); },
+        remove: (c) => { el.className = String(el.className || '').split(/\s+/).filter((x) => x && x !== c).join(' '); },
+        toggle: (c, f) => { if (f === undefined ? !el.classList.contains(c) : f) el.classList.add(c); else el.classList.remove(c); }
+      },
+      getAttribute: (k) => (attrMap.has(k) ? attrMap.get(k) : null),
+      setAttribute: (k, v) => { attrMap.set(k, String(v)); if (k === 'id') el.id = String(v); },
+      removeAttribute: (k) => attrMap.delete(k),
+      hasAttribute: (k) => attrMap.has(k),
+      getBoundingClientRect: () => rect,
+      focus() {},
+      remove() { el.isConnected = false; },
+      appendChild(ch) { ch.parentElement = el; el.children.push(ch); allNodes.push(ch); return ch; },
+      insertBefore(ch, ref) {
+        ch.parentElement = el;
+        const i = el.children.indexOf(ref);
+        if (i >= 0) el.children.splice(i, 0, ch);
+        else el.children.push(ch);
+        allNodes.push(ch);
+        return ch;
+      },
+      contains(target) { for (let c = target; c; c = c.parentElement) { if (c === el) return true; } return false; },
+      matches(sel) {
+        if (sel.includes('plugin-sidebar-mcp-app-item') && attrMap.get('data-testid') === 'plugin-sidebar-mcp-app-item') return true;
+        if (sel.includes('bg-sidebar') && el.classList.contains('bg-sidebar')) return true;
+        return false;
+      },
+      closest(sel) { for (let c = el; c; c = c.parentElement) { if (c.matches(sel)) return c; } return null; },
+      querySelector: (sel) => docMock.querySelector(sel, el),
+      querySelectorAll: (sel) => docMock.querySelectorAll(sel, el),
+      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+      removeEventListener() {},
+      dispatchEvent(ev) { for (const fn of listeners.get(ev.type) || []) fn(ev); return true; },
+      click(shiftKey = false) {
+        el.dispatchEvent({ type: 'click', button: 0, shiftKey, target: el, stopPropagation() {}, preventDefault() {} });
+      }
+    };
+    return el;
+  };
+
+  const htmlEl = mkEl('html', {}, { left: 0, top: 0, width: 1600, height: 960, right: 1600, bottom: 960 });
+  htmlEl.clientWidth = 1600;
+  const headEl = mkEl('head');
+  const bodyEl = mkEl('body', {}, { left: 0, top: 0, width: 1600, height: 960, right: 1600, bottom: 960 });
+  allNodes.push(htmlEl, headEl, bodyEl);
+  htmlEl.appendChild(headEl);
+  htmlEl.appendChild(bodyEl);
+
+  const sidebar = bodyEl.appendChild(mkEl('aside', { class: 'bg-sidebar' }, { left: 0, top: 0, width: 250, height: 960, right: 250, bottom: 960 }));
+  let sidebarFullPageClicks = 0;
+  const sbWbLink = sidebar.appendChild(mkEl('a', {
+    'data-testid': 'plugin-sidebar-mcp-app-item',
+    href: '/view/mcp-app/prism-files_files/open_prism_files',
+    text: 'Prism 工作台'
+  }, { left: 12, top: 220, width: 200, height: 32, right: 212, bottom: 252 }));
+  sbWbLink.addEventListener('click', () => { sidebarFullPageClicks++; });
+
+  const toolbar = bodyEl.appendChild(mkEl('div', { 'data-testid': 'pane-titlebar-toolbar' }, { left: 900, top: 8, width: 320, height: 32, right: 1220, bottom: 40 }));
+  const stripEl = bodyEl.appendChild(mkEl('div', { 'data-side-panel-strip': 'true', 'data-active-tab-id': 'bgtask__1' }, { left: 1200, top: 8, width: 380, height: 32, right: 1580, bottom: 40 }));
+  stripEl.__reactFiber$prismTest = {
+    memoizedProps: { panelScope: { kind: 'cascadeId', cascadeId: cid } },
+    dependencies: { firstContext: { memoizedValue: { store: mockStore }, next: null } },
+    return: null
+  };
+
+  const docMock = {
+    documentElement: htmlEl,
+    head: headEl,
+    body: bodyEl,
+    hidden: false,
+    cookie: '',
+    activeElement: null,
+    createElement: (t) => mkEl(t),
+    createElementNS: (_ns, t) => mkEl(t),
+    getElementById: (id) => allNodes.find((n) => n.isConnected && n.id === id) || null,
+    querySelectorAll(sel, root = htmlEl) {
+      const sub = allNodes.filter((n) => n.isConnected && (root === htmlEl || root.contains(n)));
+      if (sel.includes('data-side-panel-strip')) return sub.filter((n) => n.hasAttribute('data-side-panel-strip'));
+      if (sel.includes('plugin-sidebar-mcp-app-item')) return sub.filter((n) => n.getAttribute('data-testid') === 'plugin-sidebar-mcp-app-item');
+      if (sel.includes('pane-titlebar-toolbar')) return sub.filter((n) => n.getAttribute('data-testid') === 'pane-titlebar-toolbar');
+      if (sel.includes('button')) return sub.filter((n) => n.tagName === 'BUTTON' || n.tagName === 'A');
+      return [];
+    },
+    querySelector(sel, root = htmlEl) { return docMock.querySelectorAll(sel, root)[0] || null; },
+    addEventListener() {},
+    removeEventListener() {}
+  };
+
+  const winMock = {
+    document: docMock,
+    location: { protocol: 'https:', origin: 'https://127.0.0.1:36827', pathname: `/c/${cid}`, search: '', href: `https://127.0.0.1:36827/c/${cid}` },
+    history: { length: 2, pushState() {}, back() {} },
+    navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+    innerWidth: 1600,
+    innerHeight: 960,
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1', getPropertyValue: () => '' }),
+    requestAnimationFrame: (cb) => { const id = setTimeout(() => cb(Date.now()), 10); id.unref?.(); timers.add(id); return id; },
+    cancelAnimationFrame: (id) => { timers.delete(id); clearTimeout(id); },
+    setTimeout: (fn, ms) => { const id = setTimeout(() => { timers.delete(id); fn(); }, Math.min(Number(ms) || 0, 2000)); id.unref?.(); timers.add(id); return id; },
+    clearTimeout: (id) => { timers.delete(id); clearTimeout(id); },
+    setInterval: (fn, ms) => { const id = setInterval(fn, Math.max(100, Number(ms) || 1000)); id.unref?.(); timers.add(id); return id; },
+    clearInterval: (id) => { timers.delete(id); clearInterval(id); },
+    MutationObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    AbortController,
+    Event: class { constructor(type) { this.type = type; } },
+    CustomEvent: class { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+    PopStateEvent: class { constructor(type) { this.type = type; } },
+    performance,
+    console,
+    URL,
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() { return true; }
+  };
+  winMock.window = winMock;
+  winMock.globalThis = winMock;
+
+  try {
+    vm.runInContext(suiteSrc, vm.createContext(winMock), { filename: 'prism-suite.js' });
+    const topWbBtn = docMock.getElementById('ag-ps-btn-workbench');
+    assert.ok(topWbBtn);
+
+    // First click in a conversation with NO prior Prism aux tab opens directly in RIGHT side panel (zero full-page hijack!)
+    topWbBtn.click(false);
+    assert.equal(sidebarFullPageClicks, 0, 'First click must NEVER hijack conversation route to full-page sidebar link');
+    assert.equal(dispatchedActions.length, 2);
+    assert.equal(dispatchedActions[0].type, 'sidePanelV2/setContent');
+    assert.equal(dispatchedActions[0].payload.content.mcpAppView.serverName, 'prism-files_files');
+    assert.equal(dispatchedActions[1].type, 'sidePanel/setSidePanelOpen');
+    assert.equal(dispatchedActions[1].payload.isOpen, true);
+
+    // Second click while Prism Workbench is active in right side panel cleanly collapses the side panel!
+    dispatchedActions.length = 0;
+    topWbBtn.click(false);
+    assert.equal(dispatchedActions.length, 1);
+    assert.equal(dispatchedActions[0].type, 'sidePanel/setSidePanelOpen');
+    assert.equal(dispatchedActions[0].payload.isOpen, false);
+
+    // Shift+Click explicitly opens Full-Page Widescreen Workbench
+    topWbBtn.click(true);
+    assert.equal(sidebarFullPageClicks, 1, 'Shift+Click opens Full-Page Widescreen Workbench');
+  } finally {
+    for (const id of timers) { clearTimeout(id); clearInterval(id); }
+  }
+
+  // 2. Verify app.html widescreen & expanded-state layout contracts + cross-side telemetry bridge fallback
+  assert.doesNotMatch(appHtmlSrc, /data-sec="devTools"/, 'Eliminated 4-level outer devTools wrapper nesting');
+  assert.doesNotMatch(appHtmlSrc, /data-sec="radar"/, 'Eliminated redundant outer radar wrapper around radarList');
+  assert.match(appHtmlSrc, /data-sec="radarList"/, 'Kept single flat 1-level radarList accordion');
+  assert.match(appHtmlSrc, /class="accounts-full-span"/, 'Expanded radar promotes to full-width bottom span');
+  assert.match(appHtmlSrc, /class="radar-repo-grid"/, 'Expanded radar renders multi-column repository grid');
+  assert.match(appHtmlSrc, /\.accounts-standby-grid\.has-multi\s*>\s*\.relay-card\.is-expanded\s*\{\s*grid-column:\s*1\s*\/\s*-1;/, 'Expanded standby card spans full width');
+  assert.match(appHtmlSrc, /id="btn-expand-workbench"/, 'Side-panel topbar includes 1-click widescreen expand button');
+  assert.match(appHtmlSrc, /class="browse-prefs-group"/, 'File browse toggles moved out of global topbar into browse toolbar');
+  assert.match(appHtmlSrc, /widthRatio:\s*0\.60/, 'Widescreen master-detail defaults to 40% list / 60% preview golden ratio');
+  assert.match(appHtmlSrc, /if\s*\(!liveSnap\s*\|\|\s*!liveSnap\.hasData\)/, 'Telemetry live falls back to host bridge when local MCP server hasData=false');
+
+  // 3. Verify Anti-Claude v3.1.16 & Windows-MCP #676 formatted-input assertion contracts
+  const daemonSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'core', 'daemon.mjs'), 'utf8');
+  const customJsSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
+  const customCssSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.css'), 'utf8');
+  assert.match(daemonSrc, /'claudeUxTurnEndFold'/);
+  assert.match(customJsSrc, /data-ag-recent-archived-toggle/);
+  assert.match(customJsSrc, /extractTurnFinalAnswerMarkdown/);
+  assert.match(customCssSrc, /\.ag-turn-proc-bar\s+span\s*\{[^}]*text-overflow:\s*ellipsis/s);
+  assert.match(customCssSrc, /button\[data-ag-archived-restore-btn="1"\]::before\s*\{[^}]*width:\s*14px\s*!important/s);
+
+  const { evaluateAssertion, matchesTextOrFormattedScalar } = await import(
+    pathToFileURL(path.join(REPO, 'plugin-cua', 'server', 'batch-engine.mjs')).href
+  );
+  assert.equal(matchesTextOrFormattedScalar('Amount: $1,234,567.00', '1234567'), true, 'Thousands separator formatted value matches typed digits');
+  assert.equal(matchesTextOrFormattedScalar('Date: 2026-12-02', '20261202'), true, 'Date mask matches typed digits');
+  assert.equal(matchesTextOrFormattedScalar('Phone: (415) 555-0199', '4155550199'), true, 'Phone mask matches typed digits');
+  assert.equal(matchesTextOrFormattedScalar('Amount: $1,234,568.00', '1234567'), false, 'Different digit strictly fails');
+  assert.equal(matchesTextOrFormattedScalar('Order 12\nItem 34', '1234'), false, 'Unrelated lines must never concatenate into false positive');
+  const fmtPass = evaluateAssertion(
+    { title: 'Invoice', url: 'https://example.com', elements: [{ ref: '@e1', role: 'textbox', name: 'Total', value: '1,234,567' }] },
+    { textContains: '1234567' }
+  );
+  assert.equal(fmtPass.passed, true);
+
+  const rootUp = fs.readFileSync(path.join(REPO, 'upstream.json'), 'utf8');
+  const pluginUp = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'), 'utf8');
+  assert.equal(rootUp, pluginUp);
+  const upObj = JSON.parse(rootUp);
+  assert.equal(upObj.upstreams.antiClaude.baselineTag, 'v3.1.16');
+  assert.equal(upObj.upstreams.antiClaude.baselineCommit, 'e97f38d');
+  assert.equal(upObj.upstreams.windowsMcp.baselineCommit, '56c1a83');
+});
+
+test('43. Upstream highlights & overlap polish: T4 Prompt Enhancer + draft guard, 1-click branch pack, pending row pills, cache savings/P90/same-model cacheBust/cross-filter, and Pick Element + nested URL redaction', async () => {
+  // 1. Daemon enhancePromptAction: secret redaction, T4 selection, 1-hop failover & overlong guard
+  const { enhancePromptAction } = await import(
+    pathToFileURL(path.join(REPO, 'vendor', 'anti-claude', 'core', 'daemon.mjs')).href
+  );
+  const shortRes = await enhancePromptAction({ draft: 'a' });
+  assert.equal(shortRes.ok, false);
+  const hugeRes = await enhancePromptAction({ draft: 'x'.repeat(24005) });
+  assert.equal(hugeRes.ok, false);
+
+  const tmpHubFile = path.join(os.tmpdir(), `prism-enh-test-${Date.now()}.json`);
+  fs.writeFileSync(
+    tmpHubFile,
+    JSON.stringify({
+      providers: [
+        {
+          id: 'mock-cpa',
+          protocol: 'openai-chat',
+          baseUrl: 'http://127.0.0.1:18317/v1',
+          allowKeyless: true,
+          enabled: true
+        }
+      ],
+      models: [
+        { id: 'claude-opus-5-5-high', providerId: 'mock-cpa', enabled: true },
+        { id: 'gemini-3.8-flash-high', providerId: 'mock-cpa', enabled: true },
+        { id: 'deepseek-v4.1-flash', providerId: 'mock-cpa', enabled: true }
+      ]
+    }),
+    'utf8'
+  );
+
+  const seenBodies = [];
+  let callIdx = 0;
+  try {
+    const enhRes = await enhancePromptAction(
+      {
+        draft: '帮我修一下 @src/auth.ts 的登录报错，我的测试 key 是 sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz123456',
+        workspaceName: 'anti-claude-prism-suite'
+      },
+      {
+        profileFile: tmpHubFile,
+        ignoreCooldown: true,
+        fetchFn: async (_url, init) => {
+          const body = JSON.parse(init.body);
+          seenBodies.push(body);
+          callIdx += 1;
+          if (callIdx === 1) {
+            return new Response('overloaded', { status: 503 });
+          }
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: '```markdown\n请排查并修复 @src/auth.ts 中的登录报错（测试凭据：[REDACTED]）。\n```'
+                  }
+                }
+              ]
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+      }
+    );
+    assert.equal(enhRes.ok, true);
+    assert.equal(seenBodies.length, 2, 'Should perform 1-hop failover on 503');
+    assert.notEqual(seenBodies[0].model, 'claude-opus-5-5-high', 'Must skip heavy T1 model');
+    const serializedReq = JSON.stringify(seenBodies[0]);
+    assert.equal(serializedReq.includes('sk-proj-AbCdEf'), false, 'Raw secret must be redacted before outbound request');
+    assert.equal(serializedReq.includes('[REDACTED]'), true);
+    assert.equal(enhRes.enhanced.startsWith('```'), false, 'Outer markdown fence should be cleanly stripped');
+    assert.match(enhRes.enhanced, /@src\/auth\.ts/);
+  } finally {
+    try { fs.unlinkSync(tmpHubFile); } catch {}
+  }
+
+  // 2. Workflow & Sidebar pending row polish contracts
+  const wfSrc = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite-workflow.js'), 'utf8');
+  const customJsSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
+  const customCssSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.css'), 'utf8');
+  assert.match(wfSrc, /ag-ps-enhance-wrap/, 'Composer mounts prompt enhancer toolbar wrapper');
+  assert.match(wfSrc, /currentLiveDraft !== initialDraftNorm/, 'Guards against overwriting user edits typed while awaiting T4 model');
+  assert.doesNotMatch(wfSrc, /node scripts\/fork-session\.mjs/, 'Replaced manual CLI fork fallback with 1-click branch context handoff');
+  assert.match(wfSrc, /buildBranchContextPack/, 'Includes structured branch context handoff builder');
+  assert.match(customJsSrc, /ag-claude-row-pending-pill/, 'Expanded & pinned sidebar rows render pending approval pill');
+  assert.match(customCssSrc, /@keyframes agPendingBreath/, 'GPU opacity-only amber breath animation for pending approval');
+
+  // 3. Telemetry pure-arithmetic savings, P50/P90, same-model cacheBust & cross-dimensional filters
+  const telMod = await import(
+    pathToFileURL(path.join(REPO, 'plugin', 'server', 'telemetry-analytics.mjs')).href
+  );
+  assert.equal(telMod.TELEMETRY_LEDGER_SCHEMA, 2);
+  const savedCarbon = telMod.estimateCacheSavedUsd('gemini-4-carbon-high', 10000, 1_000_000, 1796200000);
+  assert.ok(savedCarbon > 1.0, `Expected > $1 saved per 1M cached tokens on Carbon, got ${savedCarbon}`);
+  assert.equal(telMod.computePercentile([1, 2, 3, 4, 10], 50), 3);
+  assert.ok(telMod.computePercentile([1, 2, 3, 4, 10], 90) >= 4);
+
+  const telAnalyticalSrc = fs.readFileSync(path.join(REPO, 'plugin', 'server', 'telemetry-analytics.mjs'), 'utf8');
+  const telEngineVendorSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'core', 'telemetry-engine.mjs'), 'utf8');
+  assert.equal(telAnalyticalSrc, telEngineVendorSrc, 'telemetry-analytics.mjs and vendor telemetry-engine.mjs stay byte-identical');
+  assert.match(telAnalyticalSrc, /sameCtxWindow\s*&&\s*sameModel/, 'cacheBust excludes intentional cross-model switches');
+
+  const appHtmlSrc = fs.readFileSync(path.join(REPO, 'plugin', 'ui', 'app.html'), 'utf8');
+  const fxSrc = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite-fx.js'), 'utf8');
+  assert.match(appHtmlSrc, /id="btn-tel-currency"/, 'Workbench telemetry toolbar exposes $/¥ currency toggle');
+  assert.match(appHtmlSrc, /data-wb-filter-model=/, 'Workbench model leaderboard supports click-to-filter');
+  assert.match(appHtmlSrc, /data-wb-filter-ws=/, 'Workbench workspace leaderboard supports click-to-filter');
+  assert.match(fxSrc, /telCapsuleSlots/, 'Topbar telemetry capsule supports slot density customization');
+  assert.match(fxSrc, /ag-ps-cache-bust/, 'Step table highlights cache bust events');
+
+  // 4. URL dynamic credential redaction (nested keys, double-encoding, OAuth hash, BasicAuth) & Chrome Pick Element
+  const { redactSensitiveUrlParams, sanitizeObservationTree } = await import(
+    pathToFileURL(path.join(REPO, 'plugin-cua', 'server', 'safety-policy.mjs')).href
+  );
+  const dirtyUrl =
+    'https://alice:hunter2@app.example.com/path;jsessionid=999888?keep=1&data[access_token]=tok_123&auth.secret=sec_456&%2574oken=double_enc&x=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig#/cb?code=oauth_789&ok=2';
+  const cleanUrl = redactSensitiveUrlParams(dirtyUrl);
+  assert.equal(cleanUrl.includes('hunter2'), false, 'BasicAuth password redacted');
+  assert.equal(cleanUrl.includes('999888'), false, 'Matrix jsessionid redacted');
+  assert.equal(cleanUrl.includes('tok_123'), false, 'Bracket nested data[access_token] redacted');
+  assert.equal(cleanUrl.includes('sec_456'), false, 'Dot nested auth.secret redacted');
+  assert.equal(cleanUrl.includes('double_enc'), false, 'Double percent-encoded token key redacted');
+  assert.equal(cleanUrl.includes('eyJhbGci'), false, 'JWT value redacted regardless of param key');
+  assert.equal(cleanUrl.includes('oauth_789'), false, 'SPA hash route query code redacted');
+  assert.equal(cleanUrl.includes('keep=1'), true, 'Benign query param preserved');
+  assert.equal(cleanUrl.includes('ok=2'), true, 'Benign hash route param preserved');
+  assert.equal(redactSensitiveUrlParams(cleanUrl), cleanUrl, 'URL redaction must be strictly idempotent');
+
+  const obsSanitized = sanitizeObservationTree({
+    url: 'https://example.com/view?token=my_secret_123&tab=overview',
+    elements: [{ ref: '@e1', role: 'link', name: 'Open', href: 'https://example.com/go?api_key=ak_999' }]
+  });
+  assert.equal(obsSanitized.url, 'https://example.com/view?token=[REDACTED]&tab=overview');
+  assert.equal(JSON.stringify(obsSanitized).includes('ak_999'), false);
+
+  const contentAgentSrc = fs.readFileSync(path.join(REPO, 'extensions', 'chrome-cua-bridge', 'content-agent.js'), 'utf8');
+  const bgSrc = fs.readFileSync(path.join(REPO, 'extensions', 'chrome-cua-bridge', 'background.js'), 'utf8');
+  const popupHtmlSrc = fs.readFileSync(path.join(REPO, 'extensions', 'chrome-cua-bridge', 'popup.html'), 'utf8');
+  assert.match(popupHtmlSrc, /id="btn-pick-element"/, 'Popup exposes Pick Element button');
+  assert.match(contentAgentSrc, /startElementPicker/, 'Content agent exposes zero-idle startElementPicker');
+  assert.match(contentAgentSrc, /pickerEscCooldownUntil/, 'Esc repeat frames after exiting picker are isolated from CUA emergency brake');
+  assert.match(bgSrc, /BADGE_ACTING_TEXT\s*=\s*'ACT'/, 'Background service worker sets dynamic ACT badge during browser_act');
+});
+

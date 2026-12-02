@@ -440,6 +440,132 @@ body.dark .ag-ps-inline-warn {
   font-weight: 600;
 }
 
+/* ---- 5b. Composer Draft Enhancer ("🪄 润色" + "↩ 撤回") ---- */
+@keyframes agPsEnhancePulse {
+  0%, 100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 0.48;
+  }
+}
+
+.ag-ps-enhance-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 4px;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+#antigravity\.agentSidePanelInputBox .ag-ps-enhance-btn,
+#antigravity\.agentSidePanelInputBox .ag-ps-enhance-undo,
+.ag-ps-enhance-btn,
+.ag-ps-enhance-undo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3.5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--foreground, #141413) 12%, transparent);
+  background-color: color-mix(in srgb, var(--muted, #F6F6F4) 76%, transparent);
+  color: var(--muted-foreground, #6B6964) !important;
+  font-family: var(--font-sans, system-ui, -apple-system, sans-serif) !important;
+  font-size: 11.5px !important;
+  font-weight: 500 !important;
+  line-height: 1 !important;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 130ms ease,
+              border-color 130ms ease,
+              color 130ms ease,
+              transform 120ms cubic-bezier(0.22, 1, 0.36, 1),
+              opacity 130ms ease;
+}
+
+.ag-ps-enhance-undo[hidden] {
+  display: none !important;
+}
+
+#antigravity\.agentSidePanelInputBox .ag-ps-enhance-undo,
+.ag-ps-enhance-undo {
+  padding: 0 7px;
+  border-style: dashed;
+  color: var(--primary, #2563EB) !important;
+  border-color: color-mix(in srgb, var(--primary, #2563EB) 34%, transparent);
+  background-color: color-mix(in srgb, var(--primary, #2563EB) 8%, transparent);
+}
+
+#antigravity\.agentSidePanelInputBox .ag-ps-enhance-btn:hover,
+#antigravity\.agentSidePanelInputBox .ag-ps-enhance-btn:focus-visible,
+.ag-ps-enhance-btn:hover,
+.ag-ps-enhance-btn:focus-visible {
+  background-color: color-mix(in srgb, var(--primary, #2563EB) 10%, var(--muted, #F6F6F4));
+  border-color: color-mix(in srgb, var(--primary, #2563EB) 38%, transparent);
+  color: var(--foreground, #141413) !important;
+  outline: none;
+}
+
+#antigravity\.agentSidePanelInputBox .ag-ps-enhance-undo:hover,
+#antigravity\.agentSidePanelInputBox .ag-ps-enhance-undo:focus-visible,
+.ag-ps-enhance-undo:hover,
+.ag-ps-enhance-undo:focus-visible {
+  background-color: color-mix(in srgb, var(--primary, #2563EB) 15%, transparent);
+  border-color: color-mix(in srgb, var(--primary, #2563EB) 55%, transparent);
+  outline: none;
+}
+
+.ag-ps-enhance-btn:focus:not(:focus-visible),
+.ag-ps-enhance-undo:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.ag-ps-enhance-btn:focus-visible,
+.ag-ps-enhance-undo:focus-visible {
+  box-shadow: 0 0 0 1.5px var(--primary, #2563EB);
+}
+
+.ag-ps-enhance-btn:active,
+.ag-ps-enhance-undo:active {
+  transform: scale(0.96);
+}
+
+#antigravity\.agentSidePanelInputBox .ag-ps-enhance-btn[data-loading="1"],
+.ag-ps-enhance-btn[data-loading="1"] {
+  color: var(--primary, #2563EB) !important;
+  border-color: color-mix(in srgb, var(--primary, #2563EB) 42%, transparent);
+  background-color: color-mix(in srgb, var(--primary, #2563EB) 11%, transparent);
+  animation: agPsEnhancePulse 1.25s ease-in-out infinite;
+}
+
+.ag-ps-enhance-ico {
+  font-size: 12px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.ag-ps-enhance-wrap[data-compact="1"] .ag-ps-enhance-btn:not([data-loading="1"]) {
+  padding: 0 6.5px;
+}
+
+.ag-ps-enhance-wrap[data-compact="1"] .ag-ps-enhance-btn:not([data-loading="1"]) .ag-ps-enhance-label {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  #antigravity\.agentSidePanelInputBox .ag-ps-enhance-btn:not([data-loading="1"]),
+  .ag-ps-enhance-btn:not([data-loading="1"]) {
+    padding: 0 6.5px;
+  }
+
+  .ag-ps-enhance-btn:not([data-loading="1"]) .ag-ps-enhance-label {
+    display: none;
+  }
+}
+
 /* ---- 6. Reduced Motion Guard ---- */
 @media (prefers-reduced-motion: reduce) {
   #ag-ps-img-menu,
@@ -448,7 +574,9 @@ body.dark .ag-ps-inline-warn {
   .ag-ps-turn-actions,
   .ag-ps-turn-act-btn,
   .ag-ps-inline-btn,
-  .ag-ps-wf-seg-btn {
+  .ag-ps-wf-seg-btn,
+  .ag-ps-enhance-btn,
+  .ag-ps-enhance-undo {
     animation: none !important;
     transition: none !important;
   }

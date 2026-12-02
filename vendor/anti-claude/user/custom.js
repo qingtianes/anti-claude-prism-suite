@@ -5,9 +5,9 @@
  * 2. Adds smooth 190ms collapse transition when React unmounts finished `tool-group-collapsible` panels.
  * 3. Attaches orbiting official-blue dots + live `1s / 2s...` elapsed timer exclusively to the actively executing step row.
  *
- * Feature switches (user/config.json -> "modules", all default true):
- *   claudeUxStepUnfold, claudeUxCollapseAnimation, claudeUxRunningTimer,
- *   claudeUxContextRing, claudeUxModelMenu
+ * Feature switches (user/config.json -> "modules", all default true unless noted):
+ *   claudeUxStepUnfold, claudeUxTurnEndFold (default false), claudeUxCollapseAnimation,
+ *   claudeUxRunningTimer, claudeUxContextRing, claudeUxModelMenu
  */
 (function () {
   const CFG_ROOT = (typeof ctx !== 'undefined' && ctx && (ctx.config || ctx)) || {};
@@ -68,6 +68,7 @@
   const FEAT = {
     i18n: effectiveModBool('i18n', false),
     stepUnfold: effectiveModBool('claudeUxStepUnfold', true),
+    turnEndFold: effectiveModBool('claudeUxTurnEndFold', false),
     collapseAnim: effectiveModBool('claudeUxCollapseAnimation', true),
     runningTimer: effectiveModBool('claudeUxRunningTimer', true),
     contextRing: effectiveModBool('claudeUxContextRing', true),
@@ -829,6 +830,21 @@
     }
   }
 
+  function syncArchivedChatBannerRestoreBtn() {
+    const scope = document.querySelector('[data-main-content-body]') || document;
+    const btns = scope.querySelectorAll(
+      'div.rounded-2xl.bg-muted > button:not([data-ag-archived-restore-btn]), div.bg-muted button.agy-button-xs:not([data-ag-archived-restore-btn])'
+    );
+    for (const btn of btns) {
+      const label = String(btn.textContent || '').trim();
+      if (label !== 'Restore' && label !== '恢复' && label !== 'Unarchive' && label !== '取消归档') continue;
+      const p = btn.parentElement;
+      const pText = String((p && p.textContent) || '');
+      if (!/This chat is archived|此对话已归档/i.test(pText)) continue;
+      btn.setAttribute('data-ag-archived-restore-btn', '1');
+    }
+  }
+
   let lastSyncTs = 0;
   let pendingSyncHasNonChatMut = true;
   /* ---- v2.37+ Native Custom Theme / Plugin Theme Auto-Yield ----
@@ -965,6 +981,276 @@
     if (document.documentElement) document.documentElement.removeAttribute('data-ag-native-theme');
   }
 
+  const turnProcExpandedKeys = new Set();
+  const TURN_PROC_KEYS_MAX = 120;
+  const SVG_PROC_CHEVRON =
+    '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>';
+
+  function rememberTurnProcExpanded(key, expanded) {
+    if (!key) return;
+    if (turnProcExpandedKeys.has(key)) turnProcExpandedKeys.delete(key);
+    if (expanded) {
+      turnProcExpandedKeys.add(key);
+      if (turnProcExpandedKeys.size > TURN_PROC_KEYS_MAX) {
+        turnProcExpandedKeys.delete(turnProcExpandedKeys.keys().next().value);
+      }
+    }
+  }
+
+  function clearTurnProcFold(turnEl) {
+    if (!turnEl) return;
+    delete turnEl._agFinalAnswerEl;
+    turnEl.querySelectorAll('[data-ag-proc-hidden]').forEach((el) => el.removeAttribute('data-ag-proc-hidden'));
+    turnEl.querySelectorAll('.ag-turn-proc-bar').forEach((el) => el.remove());
+  }
+
+  function clearAllTurnProcFolds() {
+    document.querySelectorAll('[data-testid="agent-response"]').forEach((el) => {
+      delete el._agFinalAnswerEl;
+    });
+    document.querySelectorAll('[data-ag-proc-hidden]').forEach((el) => el.removeAttribute('data-ag-proc-hidden'));
+    document.querySelectorAll('.ag-turn-proc-bar').forEach((el) => el.remove());
+  }
+
+  let pendingTurnCopyOverride = null;
+  let restoreTurnCopyClipboardHook = null;
+
+  function ensureTurnCopyClipboardHook() {
+    if (restoreTurnCopyClipboardHook) return true;
+    const cb = typeof navigator !== 'undefined' ? navigator.clipboard : null;
+    if (!cb || typeof cb.writeText !== 'function') return false;
+    const origWriteText = cb.writeText;
+    const hadOwn = Object.prototype.hasOwnProperty.call(cb, 'writeText');
+    const origDesc = hadOwn ? Object.getOwnPropertyDescriptor(cb, 'writeText') : null;
+    const wrapped = function (text) {
+      const ov = pendingTurnCopyOverride;
+      if (ov && Date.now() <= ov.expiresAt) {
+        pendingTurnCopyOverride = null;
+        return origWriteText.call(this, ov.text);
+      }
+      if (ov) pendingTurnCopyOverride = null;
+      return origWriteText.call(this, text);
+    };
+    try {
+      Object.defineProperty(cb, 'writeText', {
+        value: wrapped,
+        writable: true,
+        configurable: true
+      });
+    } catch {
+      try {
+        cb.writeText = wrapped;
+      } catch {
+        return false;
+      }
+    }
+    restoreTurnCopyClipboardHook = () => {
+      try {
+        if (hadOwn && origDesc) {
+          Object.defineProperty(cb, 'writeText', origDesc);
+        } else {
+          delete cb.writeText;
+          if (cb.writeText !== origWriteText) {
+            cb.writeText = origWriteText;
+          }
+        }
+      } catch {}
+    };
+    return true;
+  }
+
+  function extractTurnFinalAnswerMarkdown(finalEl) {
+    if (!finalEl) return '';
+    const candidates = [finalEl, ...finalEl.querySelectorAll('[data-markdown-root], .prose')];
+    for (const node of candidates) {
+      if (!node) continue;
+      let fk = null;
+      try {
+        fk = Object.keys(node).find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
+      } catch {}
+      let f = fk ? node[fk] : null;
+      for (let hops = 0; f && hops < 10; hops++, f = f.return) {
+        const md = f.memoizedProps && f.memoizedProps.markdown;
+        if (typeof md === 'string' && md.trim()) return md.trim();
+      }
+    }
+    return (finalEl.textContent || '').trim();
+  }
+
+  function findTurnForToolbarCopyButton(btn) {
+    if (!btn || typeof btn.closest !== 'function') return null;
+    const toolbar = btn.closest('[data-testid="cascade-system-message-toolbar"]');
+    if (!toolbar) return null;
+    const tipId = String(btn.getAttribute('data-tooltip-id') || '').toLowerCase();
+    const aria = String(btn.getAttribute('aria-label') || btn.getAttribute('title') || '').trim();
+    const isCopy = tipId.startsWith('copy-') || /^(copy|复制)$/i.test(aria);
+    if (!isCopy) return null;
+    let cur = toolbar.parentElement;
+    for (let depth = 0; cur && depth < 6; depth++, cur = cur.parentElement) {
+      const turns = cur.querySelectorAll('[data-testid="agent-response"]');
+      if (turns.length > 0) return turns[turns.length - 1];
+    }
+    return null;
+  }
+
+  function onTurnCopyClickCapture(e) {
+    if (disposed || !FEAT.turnEndFold || FEAT.stepUnfold) return;
+    const target = e.target && e.target.nodeType === 1 ? e.target : e.target && e.target.parentElement;
+    const btn = target && typeof target.closest === 'function' ? target.closest('button') : null;
+    if (!btn) return;
+    const turnEl = findTurnForToolbarCopyButton(btn);
+    if (!turnEl || !turnEl._agFinalAnswerEl) return;
+    const bar = turnEl.querySelector('.ag-turn-proc-bar');
+    if (!bar || bar.getAttribute('aria-expanded') !== 'false') return;
+    const md = extractTurnFinalAnswerMarkdown(turnEl._agFinalAnswerEl);
+    if (!md) return;
+    if (ensureTurnCopyClipboardHook()) {
+      pendingTurnCopyOverride = { text: md, expiresAt: Date.now() + 500 };
+    }
+  }
+
+  document.addEventListener('click', onTurnCopyClickCapture, true);
+
+  function onTurnProcBarClick(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    const bar = e.currentTarget;
+    const key = bar && bar._agTurnKey;
+    const turnEl = bar && bar._agTurnEl;
+    if (!key || !turnEl) return;
+    const nextExpanded = !turnProcExpandedKeys.has(key);
+    rememberTurnProcExpanded(key, nextExpanded);
+    const workedBtn = turnEl.querySelector('button[data-testid="worked-for-collapsible"]');
+    if (workedBtn) {
+      userToggled.add(workedBtn);
+      const isWorkedOpen = workedBtn.getAttribute('aria-expanded') === 'true';
+      if (nextExpanded && !isWorkedOpen) workedBtn.click();
+      else if (!nextExpanded && isWorkedOpen) workedBtn.click();
+    }
+    syncCodexTurnFolding(collectPanes());
+  }
+
+  function isTurnBlockVisibleAnswer(el) {
+    if (!el) return false;
+    if (el.querySelector('button[data-testid="worked-for-collapsible"]')) return false;
+    const txt = (el.textContent || '').trim();
+    if (txt.length > 0) return true;
+    return Boolean(el.querySelector('pre, table, img, [data-markdown-root], [data-testid="planner-response-text"]'));
+  }
+
+  function syncSingleTurnProcFold(turnEl, isTurnBusy) {
+    if (!turnEl) return;
+    const h6 = turnEl.querySelector(':scope > h6.sr-only, :scope > h6');
+    const origMap = window.__ag_orig_text_map;
+    const rawH6 =
+      (origMap && h6 && h6.firstChild && origMap.get(h6.firstChild) && origMap.get(h6.firstChild).origRaw) ||
+      (h6 && h6.textContent) ||
+      '';
+    if (isTurnBusy || AGENT_WORKING_H6_RE.test(rawH6.trim())) {
+      clearTurnProcFold(turnEl);
+      return;
+    }
+    const body = h6 ? h6.nextElementSibling : null;
+    if (!body) {
+      clearTurnProcFold(turnEl);
+      return;
+    }
+    const blocks = Array.from(body.children).filter((el) => !el.classList.contains('ag-turn-proc-bar'));
+    let lastWorkedIdx = -1;
+    for (let j = 0; j < blocks.length; j++) {
+      if (
+        blocks[j].querySelector(
+          'button[data-testid="worked-for-collapsible"], [data-testid="tool-group-collapsible"], [data-testid="ephemeral-tool-status"]'
+        )
+      ) {
+        lastWorkedIdx = j;
+      }
+    }
+    if (lastWorkedIdx === -1) {
+      clearTurnProcFold(turnEl);
+      return;
+    }
+    let lastAnswerIdx = -1;
+    for (let j = blocks.length - 1; j > lastWorkedIdx; j--) {
+      if (isTurnBlockVisibleAnswer(blocks[j])) {
+        lastAnswerIdx = j;
+        break;
+      }
+    }
+    if (lastAnswerIdx <= lastWorkedIdx) {
+      clearTurnProcFold(turnEl);
+      return;
+    }
+
+    const workedBtn = blocks[lastWorkedIdx].querySelector('button[data-testid="worked-for-collapsible"]');
+    const workedText = workedBtn ? workedBtn.textContent.replace(/\s+/g, ' ').trim() : '';
+    const labelBase = workedText || L('过程详情', 'Process');
+    const finalHead = (blocks[lastAnswerIdx].textContent || '').trim().slice(0, 64);
+    const key = `${labelBase}|${finalHead}`;
+    const expanded = turnProcExpandedKeys.has(key);
+    turnEl._agFinalAnswerEl = blocks[lastAnswerIdx];
+
+    for (let j = 0; j < blocks.length; j++) {
+      if (j < lastAnswerIdx) {
+        const val = expanded ? 'false' : 'true';
+        if (blocks[j].getAttribute('data-ag-proc-hidden') !== val) {
+          blocks[j].setAttribute('data-ag-proc-hidden', val);
+        }
+      } else if (blocks[j].hasAttribute('data-ag-proc-hidden')) {
+        blocks[j].removeAttribute('data-ag-proc-hidden');
+      }
+    }
+
+    let bar = body.querySelector(':scope > .ag-turn-proc-bar');
+    if (!bar) {
+      bar = document.createElement('button');
+      bar.type = 'button';
+      bar.className = 'ag-turn-proc-bar';
+      bar.setAttribute('data-ag-i18n-ignore', '1');
+      bar.addEventListener('click', onTurnProcBarClick);
+      body.insertBefore(bar, body.firstChild);
+    }
+    bar._agTurnKey = key;
+    bar._agTurnEl = turnEl;
+    const nextExpStr = expanded ? 'true' : 'false';
+    if (bar.getAttribute('aria-expanded') !== nextExpStr) {
+      bar.setAttribute('aria-expanded', nextExpStr);
+    }
+    const desiredText = expanded
+      ? `${labelBase} · ${L('收起过程', 'Hide process')}`
+      : `${labelBase} · ${L('查看过程', 'Show process')}`;
+    let span = bar.querySelector('span');
+    if (!span) {
+      bar.innerHTML = `${SVG_PROC_CHEVRON}<span></span>`;
+      span = bar.querySelector('span');
+    }
+    if (span && span.textContent !== desiredText) {
+      span.textContent = desiredText;
+    }
+  }
+
+  function syncCodexTurnFolding(panes) {
+    if (disposed || !FEAT.turnEndFold || FEAT.stepUnfold) {
+      clearAllTurnProcFolds();
+      return;
+    }
+    const seen = new Set();
+    for (const p of panes || []) {
+      if (!p || !p.root) continue;
+      const paneBusy =
+        Boolean(p.inputBox && p.inputBox.querySelector('button[data-testid="input-cancel-button"]')) ||
+        paneHasWorkingHeading(p.root);
+      const turns = p.root.querySelectorAll('[data-testid="agent-response"]');
+      for (let i = 0; i < turns.length; i++) {
+        seen.add(turns[i]);
+        syncSingleTurnProcFold(turns[i], paneBusy && i === turns.length - 1);
+      }
+    }
+    for (const t of document.querySelectorAll('[data-testid="agent-response"]')) {
+      if (!seen.has(t)) syncSingleTurnProcFold(t, false);
+    }
+  }
+
   function syncStepStream(fromObserver = false) {
     rafPending = false;
     if (disposed) return;
@@ -994,6 +1280,7 @@
     syncStepRowsHasToolsAttr();
     if (FEAT.collapseAnim) captureOpenToolPanels();
     const panes = collectPanes();
+    syncCodexTurnFolding(panes);
     syncRunningToolIndicators(panes);
     if (!fromObserver || lastSyncTs - lastPillSyncTs >= 240) {
       if (pillTrailingTimer) {
@@ -1023,6 +1310,7 @@
     if (runFullChrome) {
       syncNativeCustomThemeYield();
       syncBrowserHoleFlags();
+      syncArchivedChatBannerRestoreBtn();
       syncSidebarEnhancements();
       syncProjectsWorkspace();
       reconcileSettingsPanel();
@@ -5590,6 +5878,8 @@
     '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.3"/><path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/></svg>';
   const RECENT_ARCHIVE_SVG =
     '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="2.8" rx="0.8"/><path d="M3.2 5.8v6.4a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1V5.8"/><path d="M6.4 8.8h3.2"/></svg>';
+  const RECENT_UNARCHIVE_SVG =
+    '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="2.8" rx="0.8"/><path d="M3.2 5.8v6.4a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1V5.8"/><path d="M8 11.2V7.2"/><path d="M6.3 8.8L8 7.1l1.7 1.7"/></svg>';
   const RECENT_TRASH_SVG =
     '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6 4.5V3.3a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.2"/><path d="M4.2 4.5l.7 8.1a1 1 0 0 0 1 .9h4.2a1 1 0 0 0 1-.9l.7-8.1"/></svg>';
 
@@ -5598,6 +5888,7 @@
   let sidebarSyncTimer = 0;
   let cachedSidebarActionsCtx = null;
   let recentExpanded = false;
+  let recentShowArchived = false;
   let recentPageLimit = 50;
   let recentLastSig = '';
   let recentRenamingId = '';
@@ -6138,9 +6429,32 @@
     return hasIndexKey(idxPinned, id);
   }
 
+  function isSummaryArchived(id, summary, state) {
+    if (summary && summary.annotations && summary.annotations.archived) return true;
+    const idxArchived =
+      state && state.trajectorySummaries && state.trajectorySummaries.indexes && state.trajectorySummaries.indexes.archived;
+    return hasIndexKey(idxArchived, id);
+  }
+
+  function isSidebarArchivedSummary(id, summary, state) {
+    if (!id || !summary) return false;
+    if (!isSummaryArchived(id, summary, state)) return false;
+    if (summary.trajectoryMetadata && summary.trajectoryMetadata.parentConversationId) return false;
+    if (summary.trajectoryMetadata && summary.trajectoryMetadata.isBattleModeFork) return false;
+    if (
+      summary.trajectoryMetadata &&
+      summary.trajectoryMetadata.sourceMetadata &&
+      summary.trajectoryMetadata.sourceMetadata.hideFromConversationList
+    ) {
+      return false;
+    }
+    if (SIDEBAR_IGNORED_TYPES.has(summary.trajectoryType)) return false;
+    return true;
+  }
+
   function isSidebarVisibleSummary(id, summary, state) {
     if (!id || !summary) return false;
-    if (summary.annotations && summary.annotations.archived) return false;
+    if (isSummaryArchived(id, summary, state)) return false;
     if (summary.trajectoryMetadata && summary.trajectoryMetadata.parentConversationId) return false;
     if (summary.trajectoryMetadata && summary.trajectoryMetadata.isBattleModeFork) return false;
     if (
@@ -6342,7 +6656,15 @@
     return '';
   }
 
+  function clearAllRowPendingPills() {
+    document.querySelectorAll('.ag-claude-row-pending-pill[data-ag-native-row="1"]').forEach((el) => el.remove());
+    document.querySelectorAll('[data-ag-pending-subkind]').forEach((el) => {
+      el.removeAttribute('data-ag-pending-subkind');
+    });
+  }
+
   function clearAllFolderBadges() {
+    clearAllRowPendingPills();
     document.querySelectorAll('.ag-claude-folder-badges').forEach((el) => el.remove());
     document.querySelectorAll('button[data-testid="project-header"][data-ag-folder-tip]').forEach((btn) => {
       const orig = btn.getAttribute('data-ag-orig-folder-title');
@@ -6351,6 +6673,104 @@
       if (orig) btn.setAttribute('title', orig);
       else btn.removeAttribute('title');
     });
+  }
+
+  const SIDEBAR_ROW_UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+  const SIDEBAR_ROW_HREF_RE = /\/(?:c|conversations?|cascades?|chats?|sessions?)\/([A-Za-z0-9._:-]{4,128})/i;
+
+  function resolveSidebarRowConversationId(row) {
+    if (!row || row.nodeType !== 1) return '';
+    const direct = (
+      row.getAttribute('data-cascade-id') ||
+      row.getAttribute('data-conversation-id') ||
+      row.getAttribute('data-session-id') ||
+      row.getAttribute('data-sidebar-row-id') ||
+      ''
+    ).trim();
+    if (direct) return direct;
+
+    const link = row.tagName === 'A' ? row : row.querySelector('a[href]');
+    if (link) {
+      const href = String(link.getAttribute('href') || '').trim();
+      if (href) {
+        const seg = href.match(SIDEBAR_ROW_HREF_RE);
+        if (seg && seg[1]) return seg[1];
+        const uuid = href.match(SIDEBAR_ROW_UUID_RE);
+        if (uuid && uuid[0]) return uuid[0];
+      }
+    }
+
+    for (let f = activeReactFiber(row), d = 0; f && d < 12; f = f.return, d++) {
+      const p = f.memoizedProps;
+      if (!p || typeof p !== 'object') continue;
+      const cand =
+        p.cascadeId ||
+        p.conversationId ||
+        (typeof p.id === 'string' && SIDEBAR_ROW_UUID_RE.test(p.id) ? p.id : '') ||
+        (p.conversation && (p.conversation.cascadeId || p.conversation.id)) ||
+        (p.summary && (p.summary.cascadeId || p.summary.id)) ||
+        '';
+      if (typeof cand === 'string' && cand.trim()) return cand.trim();
+    }
+    return '';
+  }
+
+  function syncSidebarRowPendingPills(bindings, state, activeId, hasFocus) {
+    if (!FEAT.folderStatus || !bindings || !bindings.sidebar) {
+      clearAllRowPendingPills();
+      return;
+    }
+    const summaries = (state && state.trajectorySummaries && state.trajectorySummaries.summaries) || {};
+    const rows = bindings.sidebar.querySelectorAll('[data-testid="conversation-row-sidebar"], .agy-sidebar-row');
+    const pendingLabel = L('待确认', 'Pending');
+
+    for (const row of rows) {
+      if (row.closest('[data-ag-sb-hide-proj="1"]')) {
+        if (row.hasAttribute('data-ag-pending-subkind')) row.removeAttribute('data-ag-pending-subkind');
+        const hiddenPill = row.querySelector(':scope > .ag-claude-row-pending-pill');
+        if (hiddenPill) hiddenPill.remove();
+        continue;
+      }
+
+      const cid = resolveSidebarRowConversationId(row);
+      const cls = cid ? classifySidebarConversation(cid, summaries[cid], state, activeId, hasFocus) : null;
+      const isSelectedComposerFocused = Boolean(
+        hasFocus &&
+        (cid === activeId ||
+          (row.getAttribute('data-selected') === 'true' &&
+            document.activeElement &&
+            document.activeElement.closest &&
+            document.activeElement.closest('[id="antigravity.agentSidePanelInputBox"]')))
+      );
+
+      if (cls && cls.kind === 'pending' && !isSelectedComposerFocused) {
+        const subkind = cls.subkind || 'bell';
+        if (row.getAttribute('data-ag-pending-subkind') !== subkind) {
+          row.setAttribute('data-ag-pending-subkind', subkind);
+        }
+        let pill = row.querySelector(':scope > .ag-claude-row-pending-pill');
+        const sig = `${subkind}:${pendingLabel}`;
+        if (!pill) {
+          pill = document.createElement('span');
+          pill.className = 'ag-claude-row-pending-pill';
+          pill.setAttribute('data-ag-native-row', '1');
+          pill.setAttribute('data-ag-i18n-ignore', '1');
+          pill.setAttribute('aria-hidden', 'true');
+          row.appendChild(pill);
+        }
+        if (pill.getAttribute('data-ag-sig') !== sig) {
+          pill.setAttribute('data-ag-sig', sig);
+          pill.setAttribute('data-subkind', subkind);
+          pill.innerHTML = `${pendingGlyphSvg(subkind)}<span class="ag-claude-row-pending-text">${escapeHtml(pendingLabel)}</span>`;
+        }
+      } else {
+        if (row.hasAttribute('data-ag-pending-subkind')) {
+          row.removeAttribute('data-ag-pending-subkind');
+        }
+        const oldPill = row.querySelector(':scope > .ag-claude-row-pending-pill');
+        if (oldPill) oldPill.remove();
+      }
+    }
   }
 
   function syncFolderStatusBadges(bindings, state, activeId, hasFocus) {
@@ -6694,9 +7114,10 @@
         }
         if (act === 'pin') {
           const nextPinned = !cur.pinned;
+          const patch = cur.archived && nextPinned ? { pinned: true, archived: false } : { pinned: nextPinned };
           const after = cur.onAfterMutate;
           closeRecentRowMenu();
-          mutateRecentConversationAnnotation(cur.id, { pinned: nextPinned }, bindings).then((ok) => {
+          mutateRecentConversationAnnotation(cur.id, patch, bindings).then((ok) => {
             if (ok && after) after();
           });
           return;
@@ -6714,10 +7135,19 @@
           return;
         }
         if (act === 'archive') {
+          const nextArchived = !cur.archived;
           const after = cur.onAfterMutate;
           closeRecentRowMenu();
-          mutateRecentConversationAnnotation(cur.id, { archived: true }, bindings).then((ok) => {
-            if (ok && after) after();
+          mutateRecentConversationAnnotation(cur.id, { archived: nextArchived }, bindings).then((ok) => {
+            if (ok) {
+              showProjectsFloatingNotice(
+                nextArchived
+                  ? L('对话已归档（可点「最近对话」旁归档按钮查看）', 'Conversation archived')
+                  : L('对话已取消归档', 'Conversation unarchived'),
+                1900
+              );
+              if (after) after();
+            }
           });
           return;
         }
@@ -6750,13 +7180,15 @@
         ? `<button type="button" class="ag-rm-item" data-ag-rm-act="rename"${canMutate ? '' : ' disabled'}>${RECENT_RENAME_SVG}<span class="ag-rm-label">${escapeHtml(L('重命名', 'Rename'))}</span></button>`
         : '';
     const copyPart = `<button type="button" class="ag-rm-item" data-ag-rm-act="copy-id"${st.id ? '' : ' disabled'}>${RECENT_COPY_SVG}<span class="ag-rm-label">${escapeHtml(L('复制会话 ID', 'Copy Conversation ID'))}</span></button>`;
+    const archiveIcon = st.archived ? RECENT_UNARCHIVE_SVG : RECENT_ARCHIVE_SVG;
+    const archiveLabel = st.archived ? L('取消归档', 'Unarchive') : L('归档', 'Archive');
     const delLabel = st.confirmDelete ? L('确认删除？', 'Confirm delete?') : L('删除', 'Delete');
     menu.innerHTML =
       projPart +
       `<button type="button" class="ag-rm-item" data-ag-rm-act="pin"${canMutate ? '' : ' disabled'}>${RECENT_PIN_SVG}<span class="ag-rm-label">${escapeHtml(pinLabel)}</span></button>` +
       renamePart +
       copyPart +
-      `<button type="button" class="ag-rm-item" data-ag-rm-act="archive"${canMutate ? '' : ' disabled'}>${RECENT_ARCHIVE_SVG}<span class="ag-rm-label">${escapeHtml(L('归档', 'Archive'))}</span></button>` +
+      `<button type="button" class="ag-rm-item" data-ag-rm-act="archive"${canMutate ? '' : ' disabled'}>${archiveIcon}<span class="ag-rm-label">${escapeHtml(archiveLabel)}</span></button>` +
       `<div class="ag-rm-sep"></div>` +
       `<button type="button" class="ag-rm-item ag-rm-danger" data-ag-rm-act="delete" data-confirm="${st.confirmDelete ? '1' : '0'}"${canMutate ? '' : ' disabled'}>${RECENT_TRASH_SVG}<span class="ag-rm-label">${escapeHtml(delLabel)}</span></button>`;
 
@@ -6789,6 +7221,7 @@
       projectId: item.projectId || '',
       projectName: item.project || '',
       pinned: Boolean(item.pinned),
+      archived: Boolean(item.archived),
       allowRename: opts.allowRename !== false,
       onAfterMutate: typeof opts.onAfterMutate === 'function' ? opts.onAfterMutate : null,
       x,
@@ -6801,6 +7234,7 @@
   function removeRecentSection() {
     closeRecentRowMenu();
     recentRenamingId = '';
+    recentShowArchived = false;
     const el = document.getElementById('ag-claude-recent-section');
     if (el) el.remove();
     recentLastSig = '';
@@ -6815,9 +7249,30 @@
     const { host: sbParent, container: sbGrand } = getSidebarListHost(bindings.sidebar);
     if (!sbParent || !sbGrand) return;
 
+    /* Only iterate primary desktop `summaries`; `externalSummaries` holds headless CLI (`agy`) runs excluded from the sidebar */
     const summaries = (state && state.trajectorySummaries && state.trajectorySummaries.summaries) || {};
-    const list = [];
+    const recentList = [];
+    const archivedList = [];
     for (const [id, summary] of Object.entries(summaries)) {
+      if (!summary) continue;
+      if (isSidebarArchivedSummary(id, summary, state)) {
+        const rawArchTitle = (summary.annotations && summary.annotations.title) || summary.summary;
+        const archTitle = rawArchTitle ? String(rawArchTitle) : L('新对话', 'New conversation');
+        const archUpdatedAt = Math.max(protoSeconds(summary.lastModifiedTime), protoSeconds(summary.createdTime));
+        const archProj = resolveSummaryProjectInfo(summary, bindings.projectLabels, state);
+        archivedList.push({
+          id,
+          title: archTitle,
+          project: archProj.name,
+          projectId: archProj.id,
+          updatedAt: archUpdatedAt,
+          status: null,
+          priority: 1,
+          archived: true,
+          pinned: Boolean(summary.annotations && summary.annotations.pinned)
+        });
+        continue;
+      }
       if (!isSidebarVisibleSummary(id, summary, state)) continue;
       if (isSummaryPinned(id, summary, state)) continue;
       const status = classifySidebarConversation(id, summary, state, activeId, hasFocus);
@@ -6832,17 +7287,21 @@
       const updatedAt = Math.max(protoSeconds(summary.lastModifiedTime), protoSeconds(summary.createdTime));
       const priority = status && status.kind === 'pending' ? 3 : status && status.kind === 'running' ? 2 : 1;
       const projInfo = resolveSummaryProjectInfo(summary, bindings.projectLabels, state);
-      list.push({
+      recentList.push({
         id,
         title,
         project: projInfo.name,
         projectId: projInfo.id,
         updatedAt,
         status,
-        priority
+        priority,
+        archived: false,
+        pinned: false
       });
     }
-    if (!list.length && !isUnified) {
+    const archivedTotal = archivedList.length;
+    const list = recentShowArchived ? archivedList : recentList;
+    if (!list.length && !isUnified && !recentShowArchived && !archivedTotal) {
       removeRecentSection();
       return;
     }
@@ -6870,6 +7329,45 @@
       sec.setAttribute('data-ag-i18n-ignore', '1');
       sec.setAttribute('aria-label', L('最近对话', 'Recents'));
       sec.addEventListener('click', (ev) => {
+        const archToggle = ev.target && ev.target.closest && ev.target.closest('[data-ag-recent-archived-toggle]');
+        if (archToggle) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeRecentRowMenu();
+          recentRenamingId = '';
+          recentShowArchived = !recentShowArchived;
+          recentPageLimit = 50;
+          if (recentShowArchived) {
+            if (sec.getAttribute('data-mode') === 'unified' && unifiedRecentCollapsed) {
+              unifiedRecentCollapsed = false;
+              try {
+                localStorage.setItem('ag_claude_ux_unified_recents_collapsed', '0');
+              } catch {}
+              persistUiPrefsToDaemon();
+            } else if (sec.getAttribute('data-mode') !== 'unified' && recentCollapsed) {
+              recentCollapsed = false;
+              try {
+                localStorage.setItem('ag_claude_ux_recent_collapsed', '0');
+              } catch {}
+              persistUiPrefsToDaemon();
+            }
+          }
+          recentLastSig = '';
+          syncSidebarEnhancements();
+          return;
+        }
+        const backBtn = ev.target && ev.target.closest && ev.target.closest('[data-ag-recent-back]');
+        if (backBtn) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeRecentRowMenu();
+          recentRenamingId = '';
+          recentShowArchived = false;
+          recentPageLimit = 50;
+          recentLastSig = '';
+          syncSidebarEnhancements();
+          return;
+        }
         const newBtn = ev.target && ev.target.closest && ev.target.closest('[data-ag-recent-new]');
         if (newBtn) {
           ev.preventDefault();
@@ -6905,6 +7403,17 @@
           }
           recentLastSig = '';
           syncSidebarEnhancements();
+          return;
+        }
+        const unarchBtn = ev.target && ev.target.closest && ev.target.closest('[data-ag-recent-unarchive]');
+        if (unarchBtn) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeRecentRowMenu();
+          const cid = unarchBtn.getAttribute('data-ag-recent-unarchive');
+          mutateRecentConversationAnnotation(cid, { archived: false }, findSidebarBindings() || bindings).then((ok) => {
+            if (ok) showProjectsFloatingNotice(L('对话已取消归档', 'Conversation unarchived'), 1800);
+          });
           return;
         }
         const pinBtn = ev.target && ev.target.closest && ev.target.closest('[data-ag-recent-pin]');
@@ -6945,7 +7454,7 @@
         if (
           ev.target &&
           ev.target.closest &&
-          ev.target.closest('[data-ag-recent-pin], [data-ag-recent-menu], [data-ag-recent-rename-input]')
+          ev.target.closest('[data-ag-recent-pin], [data-ag-recent-unarchive], [data-ag-recent-menu], [data-ag-recent-rename-input]')
         ) {
           ev.preventDefault();
           return;
@@ -7026,22 +7535,43 @@
       sec.setAttribute('data-mode', mode);
       recentLastSig = '';
     }
+    const archAttr = recentShowArchived ? 'true' : 'false';
+    if (sec.getAttribute('data-archived') !== archAttr) {
+      sec.setAttribute('data-archived', archAttr);
+      recentLastSig = '';
+    }
 
     if (recentRenamingId && sec.querySelector('[data-ag-recent-rename-input]')) {
       return;
     }
 
     const isCollapsed = isUnified ? unifiedRecentCollapsed : recentCollapsed;
-    const sig = `${mode}|${FEAT.i18n ? 1 : 0}|${isCollapsed ? 1 : 0}|${isUnified ? recentPageLimit : recentExpanded ? 1 : 0}|${recentRenamingId}|${activeId}|${nowBucket}|${total}|${items
-      .map((it) => `${it.id}:${it.title}:${it.project}:${it.status ? `${it.status.kind}-${it.status.subkind}` : 'idle'}:${Math.floor(it.updatedAt / 60)}`)
+    const sig = `${mode}|${recentShowArchived ? 1 : 0}|${archivedTotal}|${FEAT.i18n ? 1 : 0}|${isCollapsed ? 1 : 0}|${isUnified ? recentPageLimit : recentExpanded ? 1 : 0}|${recentRenamingId}|${activeId}|${nowBucket}|${total}|${items
+      .map((it) => `${it.id}:${it.archived ? 1 : 0}:${it.title}:${it.project}:${it.status ? `${it.status.kind}-${it.status.subkind}` : 'idle'}:${Math.floor(it.updatedAt / 60)}`)
       .join(';')}`;
     if (sig === recentLastSig) return;
     recentLastSig = sig;
-    sec.setAttribute('aria-label', L('最近对话', 'Recents'));
+    const ariaName = recentShowArchived ? L('已归档对话', 'Archived') : L('最近对话', 'Recents');
+    sec.setAttribute('aria-label', ariaName);
 
+    const sectionLabel = recentShowArchived
+      ? archivedTotal > 0
+        ? FEAT.i18n
+          ? `已归档对话（${archivedTotal}）`
+          : `Archived (${archivedTotal})`
+        : L('已归档对话', 'Archived')
+      : L('最近对话', 'Recents');
+    const archBtnTip = recentShowArchived
+      ? L('返回最近对话', 'Back to Recents')
+      : archivedTotal > 0
+        ? FEAT.i18n
+          ? `查看已归档对话（${archivedTotal}）`
+          : `Archived conversations (${archivedTotal})`
+        : L('查看已归档对话', 'Archived conversations');
+    const archToggleHtml = `<button type="button" class="ag-recent-new-btn ag-recent-archive-toggle" data-ag-recent-archived-toggle data-active="${recentShowArchived ? 'true' : 'false'}" aria-pressed="${recentShowArchived ? 'true' : 'false'}" title="${escapeHtml(archBtnTip)}" aria-label="${escapeHtml(archBtnTip)}">${RECENT_ARCHIVE_SVG}</button>`;
     const headerHtml = isUnified
-      ? `<div class="ag-recent-hdr-bar"><button type="button" class="ag-recent-hdr" data-ag-recent-toggle aria-expanded="${!isCollapsed}"><span>${L('最近对话', 'Recents')}</span><span class="ag-recent-chevron">▾</span></button><button type="button" class="ag-recent-new-btn" data-ag-recent-new title="${escapeHtml(L('新建对话', 'New conversation'))}" aria-label="${escapeHtml(L('新建对话', 'New conversation'))}">${RECENT_PLUS_SVG}</button></div>`
-      : `<button type="button" class="ag-recent-hdr" data-ag-recent-toggle aria-expanded="${!isCollapsed}"><span>${L('最近对话', 'Recents')}</span><span class="ag-recent-chevron">▾</span></button>`;
+      ? `<div class="ag-recent-hdr-bar"><button type="button" class="ag-recent-hdr" data-ag-recent-toggle aria-expanded="${!isCollapsed}"><span>${escapeHtml(sectionLabel)}</span><span class="ag-recent-chevron">▾</span></button><div class="ag-recent-hdr-actions">${archToggleHtml}<button type="button" class="ag-recent-new-btn" data-ag-recent-new title="${escapeHtml(L('新建对话', 'New conversation'))}" aria-label="${escapeHtml(L('新建对话', 'New conversation'))}">${RECENT_PLUS_SVG}</button></div></div>`
+      : `<div class="ag-recent-hdr-bar"><button type="button" class="ag-recent-hdr" data-ag-recent-toggle aria-expanded="${!isCollapsed}"><span>${escapeHtml(sectionLabel)}</span><span class="ag-recent-chevron">▾</span></button><div class="ag-recent-hdr-actions">${archToggleHtml}</div></div>`;
 
     const moreHtml = isUnified
       ? total > items.length
@@ -7061,8 +7591,11 @@
               const isAct = it.id === activeId;
               const isRenaming = isUnified && recentRenamingId === it.id;
               const age = formatRelativeAge(it.updatedAt, nowSec);
+              const isBgPending = Boolean(it.status && it.status.kind === 'pending' && !(isAct && hasFocus));
               let sideHtml = `<span>${escapeHtml(age)}</span>`;
-              if (it.status && it.status.kind === 'pending') {
+              if (isBgPending) {
+                sideHtml = `<span class="ag-claude-row-pending-pill" data-subkind="${escapeHtml(it.status.subkind || 'bell')}" data-ag-i18n-ignore="1">${pendingGlyphSvg(it.status.subkind)}<span class="ag-claude-row-pending-text">${escapeHtml(L('待确认', 'Pending'))}</span></span>`;
+              } else if (it.status && it.status.kind === 'pending') {
                 sideHtml = `<span class="ag-claude-folder-badge" data-kind="pending">${pendingGlyphSvg(it.status.subkind)}</span>`;
               } else if (it.status && it.status.kind === 'running') {
                 sideHtml = '<span class="ag-folder-orbit"></span>';
@@ -7070,17 +7603,22 @@
                 sideHtml = `<span class="ag-claude-unread-dot"></span>${age ? `<span>${escapeHtml(age)}</span>` : ''}`;
               }
               const tip = it.project ? `${it.title}\n${L('所属项目：', 'Project: ')}${it.project}` : it.title;
+              const primaryActBtn = it.archived
+                ? `<button type="button" class="ag-recent-act-btn" data-ag-recent-unarchive="${escapeHtml(it.id)}" title="${escapeHtml(L('取消归档', 'Unarchive'))}" aria-label="${escapeHtml(L('取消归档', 'Unarchive'))}">${RECENT_UNARCHIVE_SVG}</button>`
+                : `<button type="button" class="ag-recent-act-btn" data-ag-recent-pin="${escapeHtml(it.id)}" title="${escapeHtml(L('置顶对话', 'Pin'))}" aria-label="${escapeHtml(L('置顶对话', 'Pin'))}">${RECENT_PIN_SVG}</button>`;
               const actionsHtml =
-                isUnified && !isRenaming
-                  ? `<div class="ag-recent-actions"><button type="button" class="ag-recent-act-btn" data-ag-recent-pin="${escapeHtml(it.id)}" title="${escapeHtml(L('置顶对话', 'Pin'))}" aria-label="${escapeHtml(L('置顶对话', 'Pin'))}">${RECENT_PIN_SVG}</button><button type="button" class="ag-recent-act-btn" data-ag-recent-menu="${escapeHtml(it.id)}" title="${escapeHtml(L('更多选项', 'More options'))}" aria-label="${escapeHtml(L('更多选项', 'More options'))}">${RECENT_MORE_SVG}</button></div>`
+                (isUnified || recentShowArchived) && !isRenaming
+                  ? `<div class="ag-recent-actions">${primaryActBtn}<button type="button" class="ag-recent-act-btn" data-ag-recent-menu="${escapeHtml(it.id)}" title="${escapeHtml(L('更多选项', 'More options'))}" aria-label="${escapeHtml(L('更多选项', 'More options'))}">${RECENT_MORE_SVG}</button></div>`
                   : '';
               const mainInner = isRenaming
                 ? `<input type="text" class="ag-recent-rename-input" data-ag-recent-rename-input="${escapeHtml(it.id)}" data-orig-title="${escapeHtml(it.title)}" value="${escapeHtml(it.title)}" />`
                 : `<div class="ag-recent-title">${escapeHtml(it.title)}</div>`;
-              return `<div class="ag-recent-row" role="button" tabindex="0"${isRenaming ? '' : ' draggable="true"'} data-ag-recent-id="${escapeHtml(it.id)}" data-ag-recent-title="${escapeHtml(it.title)}" data-active="${isAct ? 'true' : 'false'}"${it.project ? ` data-has-project="true"` : ''}${isRenaming ? ' data-renaming="true"' : ''} title="${escapeHtml(tip)}"><div class="ag-recent-main">${mainInner}</div>${isRenaming ? '' : `<div class="ag-recent-side">${sideHtml}</div>${actionsHtml}`}</div>`;
+              return `<div class="ag-recent-row" role="button" tabindex="0"${isRenaming ? '' : ' draggable="true"'} data-ag-recent-id="${escapeHtml(it.id)}" data-ag-recent-title="${escapeHtml(it.title)}" data-active="${isAct ? 'true' : 'false'}"${isBgPending ? ` data-ag-pending-subkind="${escapeHtml(it.status.subkind || 'bell')}"` : ''}${it.archived ? ' data-archived="true"' : ''}${it.project ? ` data-has-project="true"` : ''}${isRenaming ? ' data-renaming="true"' : ''} title="${escapeHtml(tip)}"><div class="ag-recent-main">${mainInner}</div>${isRenaming ? '' : `<div class="ag-recent-side">${sideHtml}</div>${actionsHtml}`}</div>`;
             })
             .join('')}</div>` + moreHtml
-        : `<div class="ag-recent-empty">${escapeHtml(L('暂无最近对话', 'No recent conversations'))}</div>`;
+        : recentShowArchived
+          ? `<div class="ag-recent-empty"><span>${escapeHtml(L('暂无已归档对话', 'No archived conversations'))}</span><button type="button" class="ag-recent-empty-back" data-ag-recent-back>${escapeHtml(L('返回最近对话', 'Back to Recents'))}</button></div>`
+          : `<div class="ag-recent-empty">${escapeHtml(L('暂无最近对话', 'No recent conversations'))}</div>`;
 
     sec.innerHTML = `${headerHtml}${rowsHtml}`;
   }
@@ -7138,6 +7676,7 @@
     const activeId = getActiveCascadeId();
     const hasFocus = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
     syncFolderStatusBadges(bindings, state, activeId, hasFocus);
+    syncSidebarRowPendingPills(bindings, state, activeId, hasFocus);
     syncRecentSection(bindings, state, activeId, hasFocus);
     if (FEAT.projects && projectsQuickDrawerOpen) syncProjectsQuickDrawer();
   }
@@ -7903,6 +8442,14 @@
           'Keeps mid-turn narration and tool summaries inline instead of collapsing them at turn end'
         ],
         [
+          'claudeUxTurnEndFold',
+          'turnEndFold',
+          '回合结束收起全部过程（Codex 模式）',
+          'Collapse Process on Turn End (Codex Mode)',
+          '执行中保留实时汇报与步骤流；回合结束后自动将最终回答前的思考、旁白与工具栏收起为单行开关，折叠态点复制仅复制最终结论（开启后自动关闭「自动展开回合步骤折叠」）',
+          'Keeps live narration and steps visible while working; collapses preceding thinking, narration, and tool wrappers into a single toggle once the final answer arrives, and copies only the final answer while folded (automatically disables Auto-Expand Turn Steps)'
+        ],
+        [
           'claudeUxRunningTimer',
           'runningTimer',
           '运行中官方蓝旋转点与实时读秒',
@@ -8161,8 +8708,16 @@
           window.__ag_render_metrics(window.__ag_last_metrics);
         } catch {}
       }
-    } else if (featKey === 'stepUnfold' && !on) {
-      document.querySelectorAll('[data-ag-inline-stream]').forEach((el) => el.removeAttribute('data-ag-inline-stream'));
+    } else if (featKey === 'stepUnfold') {
+      if (on) {
+        clearAllTurnProcFolds();
+      } else {
+        document.querySelectorAll('[data-ag-inline-stream]').forEach((el) => el.removeAttribute('data-ag-inline-stream'));
+        syncCodexTurnFolding(collectPanes());
+      }
+    } else if (featKey === 'turnEndFold') {
+      if (!on) clearAllTurnProcFolds();
+      else syncCodexTurnFolding(collectPanes());
     } else if (featKey === 'runningTimer' && !on) {
       document.querySelectorAll('.ag-orbit-dots, .ag-elapsed-timer').forEach((n) => n.remove());
     } else if (featKey === 'inlineUndo' && !on) {
@@ -8243,8 +8798,18 @@
   }
 
   function setModuleOverride(modKey, featKey, nextBool) {
-    localModOverrides[modKey] = Boolean(nextBool);
-    FEAT[featKey] = Boolean(nextBool);
+    const val = Boolean(nextBool);
+    localModOverrides[modKey] = val;
+    FEAT[featKey] = val;
+    if (featKey === 'turnEndFold' && val && FEAT.stepUnfold) {
+      localModOverrides.claudeUxStepUnfold = false;
+      FEAT.stepUnfold = false;
+      applyImmediateFeatureEffects('stepUnfold', false);
+    } else if (featKey === 'stepUnfold' && val && FEAT.turnEndFold) {
+      localModOverrides.claudeUxTurnEndFold = false;
+      FEAT.turnEndFold = false;
+      applyImmediateFeatureEffects('turnEndFold', false);
+    }
     persistUiPrefsToDaemon();
     applyImmediateFeatureEffects(featKey, FEAT[featKey]);
     syncSettingsSwitchesUi();
@@ -13131,9 +13696,70 @@
   function parseVirtualTranslateY(el) {
     if (!el) return 0;
     const tf = String((el.style && el.style.transform) || '');
-    const m = tf.match(/translateY\(([-\d.]+)px\)/i);
-    if (m) return Number(m[1]) || 0;
+    const m =
+      tf.match(/translateY\(([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)px\)/i) ||
+      tf.match(/translate3d\([^,]+,\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)px\s*,/i);
+    if (m) {
+      const v = Number(m[1]);
+      if (!Number.isFinite(v) || Math.abs(v) < 0.01) return 0;
+      return v;
+    }
     return 0;
+  }
+
+  function estimateKeptSliceHeight(indexed, limitIdx) {
+    let total = 0;
+    let count = 0;
+    for (const { idx, el } of indexed) {
+      if (limitIdx !== undefined && idx >= limitIdx) break;
+      count += 1;
+      const rectH =
+        (el.getBoundingClientRect && Math.ceil(el.getBoundingClientRect().height)) ||
+        el.offsetHeight ||
+        0;
+      if (rectH > 0) {
+        total += rectH;
+      } else if (el.querySelector('[data-testid="section-header"]')) {
+        total += 24;
+      } else if (el.querySelector('[data-testid="conversation-row-sidebar"], [data-sidebar-row-id]')) {
+        total += 33;
+      } else {
+        total += 14;
+      }
+    }
+    if (limitIdx !== undefined && limitIdx > count) {
+      total += (limitIdx - count) * 33;
+    }
+    return Math.max(24, total);
+  }
+
+  function hasAnyVisiblePinnedInStore() {
+    if (!sidebarStoreRef || typeof sidebarStoreRef.getState !== 'function') return false;
+    const st = sidebarStoreRef.getState();
+    const ts = st && st.trajectorySummaries;
+    if (!ts) return false;
+    const summaries = ts.summaries || {};
+    const idxPinned = ts.indexes && ts.indexes.pinned;
+    if (idxPinned) {
+      const keys =
+        idxPinned instanceof Set || idxPinned instanceof Map
+          ? idxPinned.keys()
+          : Array.isArray(idxPinned)
+            ? idxPinned
+            : typeof idxPinned === 'object'
+              ? Object.keys(idxPinned)
+              : [];
+      for (const id of keys) {
+        const sum = summaries[id];
+        if (sum && isSidebarVisibleSummary(id, sum, st)) return true;
+      }
+    }
+    for (const [id, sum] of Object.entries(summaries)) {
+      if (sum && sum.annotations && sum.annotations.pinned && isSidebarVisibleSummary(id, sum, st)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function clearSidebarHideNativeProjects() {
@@ -13189,6 +13815,18 @@
     const list = scrollBox && scrollBox.firstElementChild;
     if (!scrollBox || !sbParent || !list) return;
 
+    /* If native Antigravity is explicitly in `Only Archived` mode (`Projects (Archived)` / `Conversations (Archived)`),
+       do not clip or hide the native list so its archived entries and `Display Options` toggle remain accessible. */
+    const NATIVE_ARCHIVED_HDR_RE = /\(archived\)|（已归档）|\(已归档\)/i;
+    for (const sh of list.querySelectorAll("[data-testid=\"section-header\"]")) {
+      const dt = String(sh.getAttribute("data-title") || "").trim();
+      const tx = String(sh.textContent || "").trim();
+      if (NATIVE_ARCHIVED_HDR_RE.test(dt) || NATIVE_ARCHIVED_HDR_RE.test(tx)) {
+        clearSidebarHideNativeProjects();
+        return;
+      }
+    }
+
     /* Guard against hiding native sidebar lists when Unified Recents failed to mount on a live React host */
     const hasReactHost = Boolean(
       document.getElementById('root') ||
@@ -13221,9 +13859,9 @@
     if (!indexed.length) return;
     indexed.sort((a, b) => a.idx - b.idx);
 
-    /* Sections that stay native above the cut: Pinned and (v2.34+) Coordinators, which the native list
+    /* Sections that stay native above the cut: Pinned and (v2.34+) Coordinators/Agents, which the native list
        renders BEFORE Pinned. Match by testid / data-title first so localized header text cannot misfire. */
-    const KEPT_HDR_RE = /^(pinned|置顶对话|coordinators|协调器|编排器)$/i;
+    const KEPT_HDR_RE = /^(pinned|pinned conversations|置顶|置顶对话|已置顶|agents|coordinators|协调器|编排器|智能体)$/i;
     const isKeptSectionHeader = (sh) =>
       Boolean(
         sh &&
@@ -13239,18 +13877,38 @@
       });
     }
 
+    const hasPinnedHdr = indexed.some((x) => {
+      const sh = x.el.querySelector('[data-testid="section-header"]');
+      return isKeptSectionHeader(sh);
+    });
+
+    if (!cutItem && hasPinnedHdr && list.dataset.agCutIdx === '0') {
+      delete list.dataset.agCutIdx;
+      delete list.dataset.agPinnedH;
+    }
+
     if (cutItem) {
-      const pinnedH = cutItem.idx === 0 ? 0 : Math.max(0, Math.round(parseVirtualTranslateY(cutItem.el)));
+      let pinnedH = 0;
+      if (cutItem.idx > 0) {
+        const rawY = Math.max(0, Math.ceil(parseVirtualTranslateY(cutItem.el)));
+        if (rawY > 0) {
+          pinnedH = rawY;
+        } else {
+          /* Deadlock recovery: when `sbParent` was collapsed to `data-ag-sb-unified="empty"` (`display: none`),
+             TanStack Virtual measured newly mounted Pinned items at 0px (`offsetHeight === 0`), leaving `cutItem`
+             at `translateY(0px)` or `position: sticky; top: 0px`. Lift `display: none` immediately so ResizeObserver
+             re-measures real heights, and seed `pinnedH` deterministically until `translateY` settles next frame. */
+          if (sbParent.getAttribute('data-ag-sb-unified') !== 'pinned') {
+            sbParent.setAttribute('data-ag-sb-unified', 'pinned');
+          }
+          pinnedH = estimateKeptSliceHeight(indexed, cutItem.idx);
+        }
+      }
       const nextCut = String(cutItem.idx);
       const nextPinnedH = String(pinnedH);
       if (list.dataset.agCutIdx !== nextCut) list.dataset.agCutIdx = nextCut;
       if (list.dataset.agPinnedH !== nextPinnedH) list.dataset.agPinnedH = nextPinnedH;
     }
-
-    const hasPinnedHdr = indexed.some((x) => {
-      const sh = x.el.querySelector('[data-testid="section-header"]');
-      return isKeptSectionHeader(sh);
-    });
 
     if (list.dataset.agCutIdx === undefined && !hasPinnedHdr) {
       /* Structure did not match any known section header — do NOT lock scrollTop or hide native list */
@@ -13273,18 +13931,26 @@
       sidebarListLayoutTarget = list;
       sidebarListLayoutMo = new MutationObserver((muts) => {
         if (disposed || !FEAT.hideSidebarProjects) return;
+        let needTooltips = false;
+        let needLayoutSync = false;
         for (const m of muts) {
-          if (m.attributeName === 'data-subtext') {
-            syncPinnedSidebarRowTooltips(scrollBox);
-            return;
+          if (m.type === 'childList') {
+            if (m.target === list) needLayoutSync = true;
+          } else if (m.attributeName === 'data-subtext') {
+            needTooltips = true;
+          } else if (m.attributeName === 'style' && m.target && m.target.parentElement === list) {
+            needLayoutSync = true;
           }
-          if (m.attributeName === 'style' && m.target && m.target.parentElement === list) {
-            syncSidebarHideNativeProjects();
-            return;
-          }
+          if (needTooltips && needLayoutSync) break;
+        }
+        if (needLayoutSync) {
+          syncSidebarHideNativeProjects();
+        } else if (needTooltips) {
+          syncPinnedSidebarRowTooltips(scrollBox);
         }
       });
       sidebarListLayoutMo.observe(list, {
+        childList: true,
         subtree: true,
         attributes: true,
         attributeFilter: ['style', 'data-subtext']
@@ -13298,11 +13964,19 @@
 
     if (list.dataset.agCutIdx === undefined) {
       // Only pinned section exists in virtual list (no native Projects/Conversations headers rendered)
+      if (sbParent.getAttribute('data-ag-sb-unified') !== 'pinned') {
+        sbParent.setAttribute('data-ag-sb-unified', 'pinned');
+      }
       const last = indexed[indexed.length - 1];
-      const estH = Math.max(0, Math.round(parseVirtualTranslateY(last.el) + ((last.el.getBoundingClientRect && last.el.getBoundingClientRect().height) || 33) + 12));
-      const nextUni = estH > 0 ? 'pinned' : 'empty';
+      const lastY = parseVirtualTranslateY(last.el);
+      const estH =
+        lastY <= 0 && indexed.length > 1
+          ? estimateKeptSliceHeight(indexed) + 12
+          : Math.max(
+              24,
+              Math.ceil(lastY + ((last.el.getBoundingClientRect && last.el.getBoundingClientRect().height) || 33) + 12)
+            );
       const nextPx = `${estH}px`;
-      if (sbParent.getAttribute('data-ag-sb-unified') !== nextUni) sbParent.setAttribute('data-ag-sb-unified', nextUni);
       if (sbParent.style.getPropertyValue('--ag-sb-pinned-height') !== nextPx) sbParent.style.setProperty('--ag-sb-pinned-height', nextPx);
       for (const { el } of indexed) {
         if (el.hasAttribute('data-ag-sb-hide-proj')) el.removeAttribute('data-ag-sb-hide-proj');
@@ -13321,7 +13995,7 @@
         const rowEl = el.querySelector('[data-testid="conversation-row-sidebar"][data-pinned="true"]');
         if (rowEl) {
           if (idx > maxPinnedIdx) maxPinnedIdx = idx;
-          const b = Math.round(parseVirtualTranslateY(el) + ((el.getBoundingClientRect && el.getBoundingClientRect().height) || 33));
+          const b = Math.ceil(parseVirtualTranslateY(el) + ((el.getBoundingClientRect && el.getBoundingClientRect().height) || 33));
           if (b > maxPinnedBottom) maxPinnedBottom = b;
         }
       }
@@ -13332,7 +14006,8 @@
         list.dataset.agPinnedH = String(pinnedH);
       }
     }
-    const nextUni = pinnedH > 0 ? 'pinned' : 'empty';
+    const hasKeptItems = cutIdx > 0 || hasPinnedHdr || hasAnyVisiblePinnedInStore();
+    const nextUni = pinnedH > 0 || hasKeptItems ? 'pinned' : 'empty';
     const nextPx = `${pinnedH}px`;
     if (sbParent.getAttribute('data-ag-sb-unified') !== nextUni) sbParent.setAttribute('data-ag-sb-unified', nextUni);
     if (sbParent.style.getPropertyValue('--ag-sb-pinned-height') !== nextPx) sbParent.style.setProperty('--ag-sb-pinned-height', nextPx);
@@ -15755,7 +16430,7 @@
   }
 
   const OWN_SEL =
-    '.ag-collapse-ghost, .ag-orbit-dots, .ag-elapsed-timer, #ag-claude-ctx-ring, #ag-claude-quota-popover, #ag-claude-model-popover, #ag-claude-model-subpop, #ag-claude-model-tripop, .ag-claude-inline-editor, .ag-claude-folder-badges, #ag-claude-recent-section, #ag-recent-row-menu, #ag-project-action-menu, #ag-claude-ux-settings-nav, #ag-claude-ux-settings-panel, #ag-settings-stats-wrap, .ag-settings-subhdr-chev, #ag-claude-projects-nav-btn, #ag-claude-projects-drawer, #ag-claude-projects-view, #ag-claude-project-modal, .ag-code-fold-toggle, .ag-code-fold-bar, #ag-claude-ov-sections';
+    '.ag-collapse-ghost, .ag-orbit-dots, .ag-elapsed-timer, .ag-turn-proc-bar, #ag-claude-ctx-ring, #ag-claude-quota-popover, #ag-claude-model-popover, #ag-claude-model-subpop, #ag-claude-model-tripop, .ag-claude-inline-editor, .ag-claude-folder-badges, .ag-claude-row-pending-pill, #ag-claude-recent-section, #ag-recent-row-menu, #ag-project-action-menu, #ag-claude-ux-settings-nav, #ag-claude-ux-settings-panel, #ag-settings-stats-wrap, .ag-settings-subhdr-chev, #ag-claude-projects-nav-btn, #ag-claude-projects-drawer, #ag-claude-projects-view, #ag-claude-project-modal, .ag-code-fold-toggle, .ag-code-fold-bar, #ag-claude-ov-sections';
   const CLASS_WATCH_SEL =
     '[id="antigravity.agentSidePanelInputBox"], [data-testid="tool-group-collapsible"], [data-testid="worked-for-collapsible"], [data-testid="progress-updates-collapsible"], [data-testid="ephemeral-tool-status"]';
 
@@ -15917,6 +16592,13 @@
     try {
       teardownCodeBlocks();
     } catch {}
+    clearAllTurnProcFolds();
+    pendingTurnCopyOverride = null;
+    if (restoreTurnCopyClipboardHook) {
+      restoreTurnCopyClipboardHook();
+      restoreTurnCopyClipboardHook = null;
+    }
+    document.removeEventListener('click', onTurnCopyClickCapture, true);
     for (const id of pendingRafs) {
       if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id);
     }
@@ -15940,6 +16622,9 @@
     }
     taggedBrowserHoleBodies.clear();
     document.querySelectorAll('[data-ag-has-tools]').forEach((el) => el.removeAttribute('data-ag-has-tools'));
+    document
+      .querySelectorAll('[data-ag-archived-restore-btn]')
+      .forEach((el) => el.removeAttribute('data-ag-archived-restore-btn'));
     document.removeEventListener('click', onDocClick, true);
     document.removeEventListener('pointerdown', onOutsidePopoverPointerDown, true);
     document.removeEventListener('keydown', onPopoverKeyDown, true);

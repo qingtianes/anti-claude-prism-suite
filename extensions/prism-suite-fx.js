@@ -61,7 +61,9 @@
     switchAutoReturn: false,
     autoDismissOnboarding: false,
     quotaHandoffAlert: true,
-    telemetryCapsuleMode: 'topbar' // 'topbar' | 'both' | 'composer' | 'off'
+    telemetryCapsuleMode: 'topbar', // 'topbar' | 'both' | 'composer' | 'off'
+    telCurrency: 'USD',             // 'USD' | 'CNY'
+    telCapsuleSlots: 'all'          // 'all' | 'compact' | 'minimal'
   };
 
   function resolveComposerBorderFx(prefs) {
@@ -2364,8 +2366,14 @@
         }
       };
       pushIfOverlappingRight(getVisibleOverviewPanel());
+      const openSideScope = document.querySelector(
+        '[data-side-panel-open="true"] [data-side-panel-focus-scope], [data-aux-pane-open="true"] [data-side-panel-focus-scope]'
+      );
+      if (openSideScope) {
+        pushIfOverlappingRight(openSideScope);
+      }
       const floaters = document.querySelectorAll(
-        '#ag-ps-popover[data-open="1"], #ag-ps-outline[data-open="1"], #ag-ps-img-menu'
+        '#ag-ps-popover[data-open="1"], #ag-ps-outline[data-open="1"], #ag-ps-tel-pop[data-open="1"], #ag-ps-img-menu'
       );
       for (let i = 0; i < floaters.length; i++) {
         pushIfOverlappingRight(floaters[i]);
@@ -5020,6 +5028,7 @@
 
         const curTokenUnit = p.tokenUnit === 'kmb' ? 'kmb' : 'wan';
         const curTelMode = ['topbar', 'both', 'composer', 'off'].includes(p.telemetryCapsuleMode) ? p.telemetryCapsuleMode : 'topbar';
+        const curTelSlots = ['all', 'compact', 'minimal'].includes(p.telCapsuleSlots) ? p.telCapsuleSlots : 'all';
         return `
           <div class="ag-ps-toggle-list">
             <div class="ag-ps-toggle-row">
@@ -5034,6 +5043,22 @@
                 <button type="button" class="ag-ps-seg-btn" data-fx-tel-mode="off" data-selected="${curTelMode === 'off' ? '1' : '0'}">关</button>
               </div>
             </div>
+            ${
+              curTelMode === 'topbar' || curTelMode === 'both'
+                ? `<div class="ag-ps-subpanel">
+                    <div class="ag-ps-toggle-row">
+                      <div class="ag-ps-toggle-label" data-ag-ps-tip="全量：运行+速度+首字+缓存+上下文环；紧凑：运行+速度+缓存+上下文环；极简：仅运行+速度+上下文环">
+                        <span class="ag-ps-toggle-sub">顶栏胶囊槽位密度</span>
+                      </div>
+                      <div class="ag-ps-seg-group">
+                        <button type="button" class="ag-ps-seg-btn" data-fx-tel-slots="all" data-selected="${curTelSlots === 'all' ? '1' : '0'}">全量</button>
+                        <button type="button" class="ag-ps-seg-btn" data-fx-tel-slots="compact" data-selected="${curTelSlots === 'compact' ? '1' : '0'}">紧凑</button>
+                        <button type="button" class="ag-ps-seg-btn" data-fx-tel-slots="minimal" data-selected="${curTelSlots === 'minimal' ? '1' : '0'}">极简</button>
+                      </div>
+                    </div>
+                  </div>`
+                : ''
+            }
 
             <div class="ag-ps-toggle-row">
               <div class="ag-ps-toggle-label" data-ag-ps-tip="切换右侧概览、上下文环与用量统计中的 Token 数值单位">
@@ -5180,6 +5205,16 @@
           const val = telModeBtn.getAttribute('data-fx-tel-mode');
           if (val === 'topbar' || val === 'both' || val === 'composer' || val === 'off') {
             bus.setPref('telemetryCapsuleMode', val);
+            return true;
+          }
+          return false;
+        }
+
+        const telSlotsBtn = target.closest('[data-fx-tel-slots]');
+        if (telSlotsBtn) {
+          const val = telSlotsBtn.getAttribute('data-fx-tel-slots');
+          if (val === 'all' || val === 'compact' || val === 'minimal') {
+            bus.setPref('telCapsuleSlots', val);
             return true;
           }
           return false;
@@ -5367,12 +5402,36 @@
       return String(Math.round(v));
     }
 
+    const TEL_CNY_RATE = 7.25;
+
+    function resolveTelCurrency(prefsObj = getPrefs()) {
+      if (prefsObj && (prefsObj.telCurrency === 'CNY' || prefsObj.telCurrency === 'USD')) {
+        return prefsObj.telCurrency;
+      }
+      try {
+        const stored = localStorage.getItem('ag_prism_tel_currency');
+        if (stored === 'CNY' || stored === 'USD') return stored;
+      } catch {}
+      return 'USD';
+    }
+
+    function fmtTelMoney(usd, prefsObj = getPrefs()) {
+      const rawUsd = Math.max(0, Number(usd) || 0);
+      if (resolveTelCurrency(prefsObj) === 'CNY') {
+        const cny = rawUsd * TEL_CNY_RATE;
+        if (cny <= 0) return '¥0.00';
+        if (cny < 0.001) return `¥${cny.toFixed(4)}`;
+        if (cny < 0.01) return `¥${cny.toFixed(3)}`;
+        return `¥${cny.toFixed(2)}`;
+      }
+      if (rawUsd <= 0) return '$0.00';
+      if (rawUsd < 0.001) return `$${rawUsd.toFixed(4)}`;
+      if (rawUsd < 0.01) return `$${rawUsd.toFixed(3)}`;
+      return `$${rawUsd.toFixed(2)}`;
+    }
+
     function fmtTelUsd(v) {
-      const n = Math.max(0, Number(v) || 0);
-      if (n >= 0.1) return `$${n.toFixed(2)}`;
-      if (n >= 0.01) return `$${n.toFixed(3)}`;
-      if (n > 0) return `$${n.toFixed(4)}`;
-      return '$0.00';
+      return fmtTelMoney(v, getPrefs());
     }
 
     function fmtTelTtft(sec, decimals = 1) {
@@ -5444,9 +5503,21 @@
       const r = telCapsuleEl.getBoundingClientRect();
       if (r.width <= 0 || r.height <= 0) return;
       const vw = window.innerWidth || 1280;
-      const w = Math.min(maxWidthPx, vw - 24);
+      let rightBound = vw - 12;
+      try {
+        const openSide = document.querySelector(
+          '[data-side-panel-open="true"] [data-side-panel-focus-scope], [data-aux-pane-open="true"] [data-side-panel-focus-scope]'
+        );
+        if (openSide) {
+          const sr = openSide.getBoundingClientRect();
+          if (sr.width >= 160 && sr.left >= 280 && sr.left < vw - 80) {
+            rightBound = Math.min(rightBound, Math.round(sr.left - 10));
+          }
+        }
+      } catch {}
+      const w = Math.min(maxWidthPx, Math.max(260, rightBound - 16));
       const desiredLeft = Math.round(r.right - w);
-      const clampedLeft = Math.max(12, Math.min(vw - w - 12, desiredLeft));
+      const clampedLeft = Math.max(12, Math.min(rightBound - w, desiredLeft));
       panelEl.style.top = `${Math.round(r.bottom + 8)}px`;
       panelEl.style.left = `${clampedLeft}px`;
     }
@@ -5481,13 +5552,15 @@
 
     function renderMini2x2SvgCharts(stepsAsc, mode) {
       if (!stepsAsc.length) return `<div class="ag-ps-tel-ctx-empty">暂无单步样本</div>`;
+      const p = getPrefs();
+      const curSym = resolveTelCurrency(p) === 'CNY' ? '¥' : '$';
       const outSteps = stepsAsc.filter((s) => (s.outTok === undefined ? true : s.outTok > 0));
       const decodeSampleSteps = outSteps.length ? outSteps : stepsAsc;
       const metrics = [
         { title: '纯吐字速度', unit: 'tok/s', color: '#10b981', src: decodeSampleSteps, get: (s) => Number((s.pureTps || s.effectiveTps || 0).toFixed(1)), fmt: (v) => `${v} tok/s` },
         { title: '首字延迟', unit: 's', color: '#0ea5e9', src: decodeSampleSteps, get: (s) => Number((s.ttftSec || 0).toFixed(3)), fmt: (v) => fmtTelTtft(v, 2) },
         { title: '缓存命中率', unit: '%', color: '#8b5cf6', src: stepsAsc, get: (s) => Number((s.cacheHitPct || 0).toFixed(1)), fmt: (v) => `${v}%` },
-        { title: '单步费用', unit: '$', color: '#f59e0b', src: stepsAsc, get: (s) => Number((s.costUsd || 0).toFixed(5)), fmt: (v) => fmtTelUsd(v) }
+        { title: '单步费用', unit: curSym, color: '#f59e0b', src: stepsAsc, get: (s) => Number((s.costUsd || 0).toFixed(5)), fmt: (v) => fmtTelMoney(v, p) }
       ];
       return `<div class="ag-ps-tel-2x2">${metrics
         .map((m) => {
@@ -5535,6 +5608,7 @@
       if (!ana || !ana.ok) return `<div class="ag-ps-tel-ctx-empty">正在聚合本机账本…</div>`;
       const series = Array.isArray(ana.series) ? ana.series : [];
       if (!series.length) return `<div class="ag-ps-tel-ctx-empty">该时间段暂无消耗记录</div>`;
+      const p = getPrefs();
 
       if (ana.window === 'all') {
         const maxTok = series.reduce((m, d) => Math.max(m, Number(d.totalTokens) || 0), 0);
@@ -5547,7 +5621,8 @@
               const r = tot / maxTok;
               lv = r >= 0.7 ? 4 : r >= 0.4 ? 3 : r >= 0.15 ? 2 : 1;
             }
-            return `<span class="ag-ps-tel-hm-cell" data-lv="${lv}" title="${escapeHtml(`${d.date}: ${fmtTelTok(tot)} ($${d.costUsd || 0})`)}"></span>`;
+            const savedSuffix = (d.cacheSavedUsd || 0) > 0 ? ` · 已省 ${fmtTelMoney(d.cacheSavedUsd, p)}` : '';
+            return `<span class="ag-ps-tel-hm-cell" data-lv="${lv}" title="${escapeHtml(`${d.date}: ${fmtTelTok(tot)} (${fmtTelMoney(d.costUsd || 0, p)}${savedSuffix})`)}"></span>`;
           })
           .join('');
         return `
@@ -5570,13 +5645,13 @@
       const pts = series.map((s, i) => {
         const x = series.length === 1 ? W / 2 : padX + (i / (series.length - 1)) * (W - padX * 2);
         const y = H - padY - ((Number(s.totalTokens) || 0) / maxV) * (H - padY * 2);
-        return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), label: s.label, tok: s.totalTokens, usd: s.costUsd };
+        return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), label: s.label, tok: s.totalTokens, usd: s.costUsd, saved: s.cacheSavedUsd || 0 };
       });
-      const dLine = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ');
+      const dLine = pts.map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt.x},${pt.y}`).join(' ');
       const dArea = `${dLine} L${pts[pts.length - 1].x},${H - 4} L${pts[0].x},${H - 4} Z`;
       const xLabels = [pts[0], pts[Math.floor(pts.length / 2)], pts[pts.length - 1]]
         .filter(Boolean)
-        .map((p) => `<span>${escapeHtml(p.label)}</span>`)
+        .map((pt) => `<span>${escapeHtml(pt.label)}</span>`)
         .join('');
       return `
         <div class="ag-ps-tel-chart-card">
@@ -5587,11 +5662,20 @@
           <svg viewBox="0 0 ${W} ${H}" class="ag-ps-tel-area-svg" aria-hidden="true">
             <path d="${dArea}" fill="var(--primary, #2F75C3)" fill-opacity="0.16"></path>
             <path d="${dLine}" fill="none" stroke="var(--primary, #2F75C3)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
-            ${pts.map((p) => `<circle cx="${p.x}" cy="${p.y}" r="2.2" fill="var(--primary, #2F75C3)"><title>${escapeHtml(`${p.label}: ${fmtTelTok(p.tok)} ($${p.usd})`)}</title></circle>`).join('')}
+            ${pts.map((pt) => `<circle cx="${pt.x}" cy="${pt.y}" r="2.2" fill="var(--primary, #2F75C3)"><title>${escapeHtml(`${pt.label}: ${fmtTelTok(pt.tok)} (${fmtTelMoney(pt.usd, p)}${pt.saved > 0 ? ` · 已省 ${fmtTelMoney(pt.saved, p)}` : ''})`)}</title></circle>`).join('')}
           </svg>
           <div class="ag-ps-tel-axis-row">${xLabels}</div>
         </div>
       `;
+    }
+
+    function formatTtftPercentilesSub(d) {
+      const p50 = Number(d?.p50TtftSec ?? d?.medianTtftSec ?? 0);
+      const p90 = Number(d?.p90TtftSec || 0);
+      if (p90 > 0) {
+        return `P50 ${fmtTelTtft(p50, 1)} · P90 ${fmtTelTtft(p90, 1)}`;
+      }
+      return `P50 ${fmtTelTtft(p50, 1)}`;
     }
 
     function renderTelBentoContent() {
@@ -5601,8 +5685,10 @@
         telBentoEl.innerHTML = `<div class="ag-ps-tel-ctx-empty">正在读取当前对话遥测指标…</div>`;
         return;
       }
+      const p = getPrefs();
       const tpsTone = toneForTps(d.medianDecodeTps);
       const cacheTone = toneForCache(d.sessionCacheHitPct);
+      const ttftSub = formatTtftPercentilesSub(d);
       telBentoEl.innerHTML = `
         <div class="ag-ps-tel-kpi-grid">
           <div class="ag-ps-tel-kpi-card">
@@ -5613,22 +5699,22 @@
           <div class="ag-ps-tel-kpi-card">
             <span class="ag-ps-tel-kpi-lbl">首字延迟</span>
             <strong class="ag-ps-tel-kpi-val">${fmtTelTtft(d.latestTtftSec || d.medianTtftSec || 0, 1)}</strong>
-            <span class="ag-ps-tel-kpi-sub">中位数 ${fmtTelTtft(d.medianTtftSec || 0, 1)}</span>
+            <span class="ag-ps-tel-kpi-sub">${ttftSub}</span>
           </div>
           <div class="ag-ps-tel-kpi-card">
             <span class="ag-ps-tel-kpi-lbl">缓存命中率</span>
             <strong class="ag-ps-tel-kpi-val" data-tone="${cacheTone}">${Number(d.latestCacheHitPct ?? d.sessionCacheHitPct ?? 0).toFixed(1)}<small>%</small></strong>
-            <span class="ag-ps-tel-kpi-sub">会话均值 ${Number(d.sessionCacheHitPct || 0).toFixed(1)}%</span>
+            <span class="ag-ps-tel-kpi-sub" title="会话均值 ${Number(d.sessionCacheHitPct || 0).toFixed(1)}% · 已省 ${fmtTelMoney(d.sessionCacheSavedUsd, p)}">已省 ${fmtTelMoney(d.sessionCacheSavedUsd, p)}</span>
           </div>
           <div class="ag-ps-tel-kpi-card">
             <span class="ag-ps-tel-kpi-lbl">等效费用</span>
-            <strong class="ag-ps-tel-kpi-val">${fmtTelUsd(d.latestCostUsd)}</strong>
-            <span class="ag-ps-tel-kpi-sub">本会话 ${fmtTelUsd(d.sessionCostUsd)}</span>
+            <strong class="ag-ps-tel-kpi-val">${fmtTelMoney(d.latestCostUsd, p)}</strong>
+            <span class="ag-ps-tel-kpi-sub">本会话 ${fmtTelMoney(d.sessionCostUsd, p)}</span>
           </div>
         </div>
         ${buildContextBarHtml(d.context, 'bento')}
         <div class="ag-ps-tel-bento-foot">
-          <span>点击胶囊查看单步明细与曲线</span>
+          <span>${(d.cacheBustCount || 0) > 0 ? `⚡ ${d.cacheBustCount} 次缓存重置 · 点击查看明细` : '点击胶囊查看单步明细与曲线'}</span>
           <button type="button" class="ag-ps-tel-link-btn" data-tel-open-wb="live">工作台宽屏 ↗</button>
         </div>
       `;
@@ -5638,6 +5724,8 @@
       if (!telPopEl) return;
       const d = telLiveCache.data;
       const ana = telAnaCache.data;
+      const p = getPrefs();
+      const curCurrency = resolveTelCurrency(p);
       const isLive = telUiState.popTab !== 'analytics';
 
       const subList = Array.isArray(d?.subagents) ? d.subagents : [];
@@ -5667,13 +5755,16 @@
               .slice(0, 24)
               .map((s) => {
                 const tpsVal = Math.round(s.pureTps || s.effectiveTps || 0);
+                const bustBadge = s.cacheBust === true
+                  ? ` <span class="ag-ps-cache-bust" title="短时间内缓存命中率骤降 ${Number(s.cacheDropPct || 0).toFixed(1)}%">⚡重置</span>`
+                  : '';
                 return `<tr>
                   <td>${escapeHtml(s.timeLabel)}</td>
                   <td class="ag-ps-tel-td-mod" title="${escapeHtml(s.modelDisplay)}">${escapeHtml(s.modelShort)}</td>
                   <td data-tone="${toneForTps(tpsVal)}"><strong>${tpsVal}</strong> tok/s</td>
                   <td>${Number(s.ttftSec || 0).toFixed(1)}s</td>
-                  <td data-tone="${toneForCache(s.cacheHitPct)}">${Number(s.cacheHitPct || 0).toFixed(1)}%</td>
-                  <td>${fmtTelUsd(s.costUsd)}</td>
+                  <td data-tone="${toneForCache(s.cacheHitPct)}">${Number(s.cacheHitPct || 0).toFixed(1)}%${bustBadge}</td>
+                  <td>${fmtTelMoney(s.costUsd, p)}</td>
                 </tr>`;
               })
               .join('');
@@ -5687,28 +5778,37 @@
             `;
           }
 
+          const ttftSub = formatTtftPercentilesSub(d);
+          const bustHintHtml = (d.cacheBustCount || 0) > 0
+            ? `<span class="ag-ps-cache-bust-hint" title="当前会话检测到 ${d.cacheBustCount} 次短时间内缓存命中率骤降">⚡ ${d.cacheBustCount} 次缓存重置</span>`
+            : '';
+
           bodyHtml = `
             <div class="ag-ps-tel-kpi-grid">
               <div class="ag-ps-tel-kpi-card">
                 <span class="ag-ps-tel-kpi-lbl">纯吐字中位</span>
                 <strong class="ag-ps-tel-kpi-val" data-tone="${toneForTps(d.medianDecodeTps)}">${Math.round(d.medianDecodeTps || 0)} <small>tok/s</small></strong>
+                <span class="ag-ps-tel-kpi-sub">本步 ${Math.round(d.latestDecodeTps || 0)} tok/s</span>
               </div>
               <div class="ag-ps-tel-kpi-card">
-                <span class="ag-ps-tel-kpi-lbl">首字中位</span>
-                <strong class="ag-ps-tel-kpi-val">${Number(d.medianTtftSec || 0).toFixed(1)}<small>s</small></strong>
+                <span class="ag-ps-tel-kpi-lbl">首字延迟</span>
+                <strong class="ag-ps-tel-kpi-val">${fmtTelTtft(d.latestTtftSec || d.medianTtftSec || 0, 1)}</strong>
+                <span class="ag-ps-tel-kpi-sub">${ttftSub}</span>
               </div>
               <div class="ag-ps-tel-kpi-card">
                 <span class="ag-ps-tel-kpi-lbl">会话缓存</span>
                 <strong class="ag-ps-tel-kpi-val" data-tone="${toneForCache(d.sessionCacheHitPct)}">${Number(d.sessionCacheHitPct || 0).toFixed(1)}<small>%</small></strong>
+                <span class="ag-ps-tel-kpi-sub">已省 ${fmtTelMoney(d.sessionCacheSavedUsd, p)}</span>
               </div>
               <div class="ag-ps-tel-kpi-card">
                 <span class="ag-ps-tel-kpi-lbl">会话等效费用</span>
-                <strong class="ag-ps-tel-kpi-val">${fmtTelUsd(d.sessionCostUsd)}</strong>
+                <strong class="ag-ps-tel-kpi-val">${fmtTelMoney(d.sessionCostUsd, p)}</strong>
+                <span class="ag-ps-tel-kpi-sub">本步 ${fmtTelMoney(d.latestCostUsd, p)}</span>
               </div>
             </div>
             ${buildContextBarHtml(d.context, 'pop')}
             <div class="ag-ps-tel-sec-bar">
-              <span class="ag-ps-tel-sec-title">调用明细 (${filteredSteps.length})</span>
+              <span class="ag-ps-tel-sec-title">调用明细 (${filteredSteps.length})${bustHintHtml}</span>
               <div class="ag-ps-tel-sec-ctrls">
                 ${
                   models.length > 1
@@ -5736,7 +5836,7 @@
           { id: '30d', lbl: '30天' },
           { id: 'all', lbl: '26周' }
         ];
-        const tot = ana?.totals || { totalTokens: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, cacheHitPct: 0, avgDecodeTps: 0 };
+        const tot = ana?.totals || { totalTokens: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, cacheSavedUsd: 0, cacheHitPct: 0, avgDecodeTps: 0 };
         const sumTok = Math.max(1, tot.totalTokens || 0);
         const inPct = ((tot.inputTokens / sumTok) * 100).toFixed(1);
         const cachePct = ((tot.cacheReadTokens / sumTok) * 100).toFixed(1);
@@ -5748,7 +5848,7 @@
               <td class="ag-ps-tel-td-mod">${escapeHtml(m.modelShort)}</td>
               <td>${m.sharePct}%</td>
               <td>${fmtTelTok(m.totalTokens)}</td>
-              <td>${fmtTelUsd(m.costUsd)}</td>
+              <td>${fmtTelMoney(m.costUsd, p)}</td>
               <td data-tone="${toneForCache(m.cacheHitPct)}">${m.cacheHitPct}%</td>
             </tr>`
           )
@@ -5762,18 +5862,22 @@
             <div class="ag-ps-tel-kpi-card">
               <span class="ag-ps-tel-kpi-lbl">总 Token</span>
               <strong class="ag-ps-tel-kpi-val">${fmtTelTok(tot.totalTokens)}</strong>
+              <span class="ag-ps-tel-kpi-sub">${tot.calls || 0} 次调用</span>
             </div>
             <div class="ag-ps-tel-kpi-card">
               <span class="ag-ps-tel-kpi-lbl">等效费用</span>
-              <strong class="ag-ps-tel-kpi-val">${fmtTelUsd(tot.costUsd)}</strong>
+              <strong class="ag-ps-tel-kpi-val">${fmtTelMoney(tot.costUsd, p)}</strong>
+              <span class="ag-ps-tel-kpi-sub">缓存已省 ${fmtTelMoney(tot.cacheSavedUsd, p)}</span>
             </div>
             <div class="ag-ps-tel-kpi-card">
               <span class="ag-ps-tel-kpi-lbl">缓存命中</span>
               <strong class="ag-ps-tel-kpi-val" data-tone="${toneForCache(tot.cacheHitPct)}">${tot.cacheHitPct}%</strong>
+              <span class="ag-ps-tel-kpi-sub">已省 ${fmtTelMoney(tot.cacheSavedUsd, p)}</span>
             </div>
             <div class="ag-ps-tel-kpi-card">
               <span class="ag-ps-tel-kpi-lbl">平均速度</span>
               <strong class="ag-ps-tel-kpi-val" data-tone="${toneForTps(tot.avgDecodeTps)}">${Math.round(tot.avgDecodeTps || 0)} <small>t/s</small></strong>
+              <span class="ag-ps-tel-kpi-sub">首字 ${tot.avgTtftSec || 0}s</span>
             </div>
           </div>
           <div class="ag-ps-tel-ctx-box">
@@ -5810,6 +5914,7 @@
             ${agentOptionsHtml}
           </div>
           <div class="ag-ps-tel-pop-actions">
+            <button type="button" class="ag-ps-tel-cur-btn" data-tel-currency-toggle="1" title="一键切换计费展示币种：美元 ($) / 人民币 (¥ · 汇率 7.25)"><span data-on="${curCurrency === 'USD' ? '1' : '0'}">$</span><i aria-hidden="true">/</i><span data-on="${curCurrency === 'CNY' ? '1' : '0'}">¥</span></button>
             <button type="button" class="ag-ps-tel-icon-btn" data-tel-refresh="1" title="立即刷新数据">↻</button>
             <button type="button" class="ag-ps-tel-wb-btn" data-tel-open-wb="header" title="打开完整「监控统计」宽屏工作台并定位当前子视图">工作台宽屏 ↗</button>
           </div>
@@ -5965,6 +6070,19 @@
             }
             return;
           }
+          if (t.closest('[data-tel-currency-toggle]')) {
+            const cur = resolveTelCurrency(getPrefs());
+            const next = cur === 'CNY' ? 'USD' : 'CNY';
+            try { localStorage.setItem('ag_prism_tel_currency', next); } catch {}
+            if (typeof bus.updatePrefs === 'function') {
+              bus.updatePrefs({ telCurrency: next });
+            } else if (typeof bus.setPref === 'function') {
+              bus.setPref('telCurrency', next);
+            }
+            renderTelPopoverContent();
+            if (telBentoEl && telBentoEl.getAttribute('data-open') === '1') renderTelBentoContent();
+            return;
+          }
           if (t.closest('[data-tel-refresh]')) {
             fetchTelLiveSnapshot(true);
             if (telUiState.popTab === 'analytics') fetchTelAnalyticsSnapshot(true);
@@ -6025,6 +6143,11 @@
         return;
       }
 
+      const p = getPrefs();
+      const slotsMode = ['all', 'compact', 'minimal'].includes(p.telCapsuleSlots) ? p.telCapsuleSlots : 'all';
+      const showTtft = slotsMode === 'all';
+      const showCache = slotsMode === 'all' || slotsMode === 'compact';
+
       const tps = Math.round(d.medianDecodeTps || d.latestDecodeTps || 0);
       const ttftText = fmtTelTtft(d.latestTtftSec || d.medianTtftSec || 0, 1);
       const cachePct = Math.round(d.latestCacheHitPct ?? d.sessionCacheHitPct ?? 0);
@@ -6033,7 +6156,7 @@
       const ctxPct = ctxOver ? 100 : Math.min(100, Math.max(0, Math.round(rawCtxPct)));
       const ctxPillText = (d.context?.usedTokens > 0 && rawCtxPct < 0.1) ? '<0.1%' : `${Math.round(rawCtxPct)}%`;
       const runCnt = Number(d.runningCount) || (busy ? 1 : 0);
-      const sig = `${tps}|${ttftText}|${cachePct}|${ctxPillText}|${ctxOver ? 1 : 0}|${runCnt}|${busy ? 1 : 0}`;
+      const sig = `${slotsMode}|${tps}|${ttftText}|${cachePct}|${ctxPillText}|${ctxOver ? 1 : 0}|${runCnt}|${busy ? 1 : 0}`;
       if (telCapsuleEl.getAttribute('data-sig') === sig) return;
       telCapsuleEl.setAttribute('data-sig', sig);
 
@@ -6043,10 +6166,8 @@
         <span class="ag-ps-tel-dot" data-busy="${busy ? '1' : '0'}"></span>
         ${runCnt > 0 ? `<span class="ag-ps-tel-slot ag-ps-tel-slot-run">${runCnt} 运行</span><span class="ag-ps-tel-sep"></span>` : ''}
         <span class="ag-ps-tel-slot" data-tone="${toneForTps(tps)}">${tps} t/s</span>
-        <span class="ag-ps-tel-sep ag-ps-tel-hide-sm"></span>
-        <span class="ag-ps-tel-slot ag-ps-tel-hide-sm">${ttftText}</span>
-        <span class="ag-ps-tel-sep ag-ps-tel-hide-md"></span>
-        <span class="ag-ps-tel-slot ag-ps-tel-hide-md" data-tone="${toneForCache(cachePct)}">${cachePct}%</span>
+        ${showTtft ? `<span class="ag-ps-tel-sep ag-ps-tel-hide-sm"></span><span class="ag-ps-tel-slot ag-ps-tel-hide-sm">${ttftText}</span>` : ''}
+        ${showCache ? `<span class="ag-ps-tel-sep ag-ps-tel-hide-md"></span><span class="ag-ps-tel-slot ag-ps-tel-hide-md" data-tone="${toneForCache(cachePct)}">${cachePct}%</span>` : ''}
         <span class="ag-ps-tel-sep"></span>
         <span class="ag-ps-tel-slot ag-ps-tel-ctx-pill" data-ctx-tone="${ctxOver ? 'crit' : toneForCtx(rawCtxPct)}">
           <svg class="ag-ps-tel-ring" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
@@ -6146,6 +6267,10 @@
         fetchTelLiveSnapshot(reason === 'route');
       } else {
         renderTelCapsuleDom();
+      }
+      if (reason === 'prefs') {
+        if (telBentoEl && telBentoEl.getAttribute('data-open') === '1') renderTelBentoContent();
+        if (telUiState.popOpen && telPopEl) renderTelPopoverContent();
       }
     }
 

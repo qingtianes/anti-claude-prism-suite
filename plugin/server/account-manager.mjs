@@ -613,7 +613,9 @@ const PRISM_UI_ENUM_VALIDATORS = Object.freeze({
   bubbleTintPreset: new Set(['accent', 'sky', 'emerald', 'amber', 'violet']),
   sidebarSessions: new Set(['default', '10', 'all']),
   i18nExtraMode: new Set(['off', 'zh-CN', 'zh-TW', 'en']),
-  telemetryCapsuleMode: new Set(['topbar', 'both', 'composer', 'off'])
+  telemetryCapsuleMode: new Set(['topbar', 'both', 'composer', 'off']),
+  telCurrency: new Set(['USD', 'CNY']),
+  telCapsuleSlots: new Set(['all', 'compact', 'minimal'])
 });
 
 const PRISM_UI_BOOL_KEYS = new Set([
@@ -623,7 +625,8 @@ const PRISM_UI_BOOL_KEYS = new Set([
   'switchAutoReturn', 'autoDismissOnboarding', 'quotaHandoffAlert',
   'imageContextMenu', 'cleanCopy', 'sshPaste', 'inlineEditHelper', 'sessionFork', 'composerFileDrop', 'longPasteToTxt', 'wslExplorerRevealFix',
   'showWorkbenchBtn', 'fastWindowRestore', 'ignoreReducedMotion',
-  'opticalFacets', 'semanticAfterglow', 'compactQuotaPill', 'composerIntentSuggest'
+  'opticalFacets', 'semanticAfterglow', 'compactQuotaPill', 'composerIntentSuggest',
+  'promptEnhancer'
 ]);
 
 const PRISM_UI_FONT_KEYS = Object.freeze(['chatFontFamily', 'codeFontFamily']);

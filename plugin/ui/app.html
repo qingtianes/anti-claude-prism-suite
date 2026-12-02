@@ -213,18 +213,18 @@
     }
 
     .tab-group[data-overflow-left="1"]:not([data-overflow-right="1"]) {
-      -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 100%);
-      mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 100%);
+      -webkit-mask-image: linear-gradient(to right, transparent 0, #000 9px, #000 100%);
+      mask-image: linear-gradient(to right, transparent 0, #000 9px, #000 100%);
     }
 
     .tab-group[data-overflow-right="1"]:not([data-overflow-left="1"]) {
-      -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent 100%);
-      mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent 100%);
+      -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 9px), transparent 100%);
+      mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 9px), transparent 100%);
     }
 
     .tab-group[data-overflow-left="1"][data-overflow-right="1"] {
-      -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
-      mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
+      -webkit-mask-image: linear-gradient(to right, transparent 0, #000 9px, #000 calc(100% - 9px), transparent 100%);
+      mask-image: linear-gradient(to right, transparent 0, #000 9px, #000 calc(100% - 9px), transparent 100%);
     }
 
     .tab-btn {
@@ -418,8 +418,8 @@
     }
 
     .workspace.is-split-wide > .tab-stage {
-      flex: 1 1 52%;
-      min-width: 280px;
+      flex: 1 1 40%;
+      min-width: 300px;
       height: 100%;
     }
 
@@ -967,9 +967,9 @@
 
     .workspace.is-split-wide > .preview-drawer {
       position: relative;
-      width: var(--preview-width, 46%);
-      min-width: 260px;
-      max-width: calc(100% - 280px);
+      width: var(--preview-width, 60%);
+      min-width: 300px;
+      max-width: calc(100% - 300px);
       height: auto !important;
       max-height: none;
       border-top: 0;
@@ -2418,12 +2418,13 @@
 
     /* Inspector Overview Card (Wide Master-Detail Empty State) */
     .inspector-overview {
-      padding: 16px;
+      padding: 14px 16px;
       display: flex;
       flex-direction: column;
       gap: 12px;
-      max-width: 640px;
-      margin: 0 auto;
+      max-width: 960px;
+      width: 100%;
+      margin: 0;
     }
 
     .inspector-stat-grid {
@@ -2492,7 +2493,12 @@
     }
 
     .mhub-form-card {
-      max-width: 960px;
+      max-width: 100%;
+    }
+
+    .mhub-model-card.is-editing {
+      border-color: color-mix(in srgb, var(--color-accent, var(--p-accent)) 55%, var(--color-border-primary, var(--p-border)));
+      background: color-mix(in srgb, var(--color-accent, var(--p-accent)) 5%, var(--color-background-primary, var(--p-bg)));
     }
 
     .mhub-discover-list {
@@ -2755,8 +2761,20 @@
       .accounts-dashboard,
       .cua-dashboard {
         display: grid;
-        grid-template-columns: minmax(0, 1.24fr) minmax(340px, 0.94fr);
+        grid-template-columns: minmax(0, 1.18fr) minmax(350px, 0.98fr);
         gap: 14px;
+        align-items: start;
+      }
+
+      .accounts-full-span {
+        grid-column: 1 / -1;
+        min-width: 0;
+      }
+
+      .radar-repo-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+        gap: 8px;
         align-items: start;
       }
 
@@ -2766,6 +2784,10 @@
         gap: 8px;
         align-items: start;
       }
+
+      .search-card.is-expanded {
+        grid-column: 1 / -1;
+      }
     }
 
     @media (min-width: 1180px) {
@@ -2773,6 +2795,10 @@
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 8px;
+      }
+
+      .accounts-standby-grid.has-multi > .relay-card.is-expanded {
+        grid-column: 1 / -1;
       }
     }
 
@@ -2806,6 +2832,53 @@
       color: #ffffff;
     }
 
+    .browse-prefs-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+
+    .browse-prefs-group .ctrl-btn {
+      height: 24px;
+      padding: 0 7px;
+      font-size: 11px;
+    }
+
+    .radar-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+      padding-bottom: 6px;
+      border-bottom: 1px dashed var(--color-border-secondary, var(--p-border));
+    }
+
+    .radar-toolbar-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+
+    .search-card:not(.is-expanded) .search-snippet {
+      max-height: 156px;
+      overflow-y: auto;
+    }
+
+    @media (max-width: 580px) {
+      .topbar-controls .ctrl-lbl {
+        display: none;
+      }
+      .topbar-controls .ctrl-btn {
+        min-width: 26px;
+        padding: 0 6px;
+      }
+    }
+
     @media (max-width: 500px) {
       .topbar {
         padding: 5px 8px;
@@ -2820,7 +2893,8 @@
       }
       .topbar-controls .ctrl-btn {
         height: 24px;
-        padding: 0 6px;
+        min-width: 24px;
+        padding: 0 5px;
         font-size: 11px;
       }
       .topbar-controls .ctrl-icon {
@@ -2829,18 +2903,6 @@
       }
       .row-size {
         display: none;
-      }
-    }
-
-    @media (max-width: 430px) {
-      .topbar.has-browse-controls {
-        flex-wrap: wrap;
-      }
-      .topbar.has-browse-controls .tab-group {
-        width: 100%;
-      }
-      .topbar.has-browse-controls .topbar-controls {
-        margin-left: auto;
       }
     }
 
@@ -2954,6 +3016,20 @@
     .tel-share-bar { display: inline-block; width: 44px; height: 5px; border-radius: 999px; background: rgba(127,127,127,0.15); overflow: hidden; vertical-align: middle; margin-right: 5px; }
     .tel-share-bar > i { display: block; height: 100%; background: var(--accent, #2F75C3); border-radius: 999px; }
     .tel-select { border: 1px solid var(--border-subtle, rgba(127,127,127,0.22)); background: var(--bg-main, transparent); color: inherit; border-radius: 6px; padding: 3px 7px; font-size: 11.5px; max-width: 220px; }
+    .tel-bust-badge { display: inline-flex; align-items: center; margin-left: 4px; padding: 1px 5px; border-radius: 4px; font-size: 10.5px; font-weight: 600; color: #d97706; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.28); vertical-align: middle; }
+    html.dark .tel-bust-badge, [data-theme="dark"] .tel-bust-badge { color: #fbbf24; background: rgba(251, 191, 36, 0.16); border-color: rgba(251, 191, 36, 0.3); }
+    .tel-row-bust td { background: rgba(245, 158, 11, 0.05); }
+    .tel-rank-row { cursor: pointer; transition: background-color 120ms ease; }
+    .tel-rank-row:hover td { background: color-mix(in srgb, var(--accent, #2F75C3) 8%, transparent); }
+    .tel-rank-row.is-selected td { background: color-mix(in srgb, var(--accent, #2F75C3) 14%, transparent); }
+    .tel-rank-row.is-selected td:first-child { box-shadow: inset 3px 0 0 var(--accent, #2F75C3); }
+    .tel-filter-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 7px 10px; border-radius: 9px; background: color-mix(in srgb, var(--accent, #2F75C3) 8%, transparent); border: 1px solid color-mix(in srgb, var(--accent, #2F75C3) 22%, transparent); font-size: 11.5px; }
+    .tel-filter-lbl { font-weight: 600; color: var(--fg-muted, #6b7280); }
+    .tel-filter-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; background: var(--surface-elevated, rgba(127,127,127,0.1)); border: 1px solid color-mix(in srgb, var(--accent, #2F75C3) 30%, transparent); font-weight: 600; color: var(--accent, #2F75C3); }
+    .tel-filter-chip button { border: none; background: transparent; color: inherit; cursor: pointer; padding: 0 2px; font-size: 13px; line-height: 1; opacity: 0.75; }
+    .tel-filter-chip button:hover { opacity: 1; }
+    .tel-filter-clear { border: none; background: transparent; color: var(--fg-muted, #6b7280); font-size: 11.5px; font-weight: 600; cursor: pointer; padding: 2px 6px; border-radius: 5px; }
+    .tel-filter-clear:hover { color: var(--accent, #2F75C3); background: rgba(127,127,127,0.08); }
   </style>
 </head>
 <body>
@@ -2970,18 +3046,10 @@
         <button type="button" class="tab-btn" role="tab" id="tab-btn-telemetry" data-tab="telemetry" data-tab-label="监控统计" aria-selected="false" title="监控统计 (Alt+8 · 长按拖动排序)">监控统计</button>
       </nav>
       <div class="topbar-controls">
-        <button type="button" id="btn-smb-toggle" class="ctrl-btn" aria-pressed="false" title="允许访问局域网共享目录（默认关闭；开启后仅放行内网与 Tailscale 地址）">
-          <span class="dot-indicator" aria-hidden="true"></span>
-          <span>局域网目录</span>
-        </button>
-        <button type="button" id="btn-hidden-toggle" class="ctrl-btn" aria-pressed="false" title="切换显示以 . 开头的隐藏文件">
-          <span class="dot-indicator" aria-hidden="true"></span>
-          <span>隐藏</span>
-        </button>
-        <button type="button" id="btn-dblclick-toggle" class="ctrl-btn" title="切换双击文件时的默认动作">双击:定位</button>
-        <button type="button" id="btn-guide-toggle" class="ctrl-btn" aria-pressed="false" title="显示或隐藏当前页签的操作说明与配置提示">? 说明</button>
+        <button type="button" id="btn-guide-toggle" class="ctrl-btn" aria-pressed="false" title="显示或隐藏当前页签的操作说明与配置提示"><span class="ctrl-glyph" aria-hidden="true">?</span><span class="ctrl-lbl">说明</span></button>
         <button type="button" id="btn-refresh" class="ctrl-btn ctrl-icon" title="刷新当前视图" aria-label="刷新">↻</button>
-        <button type="button" id="btn-close-workbench" class="ctrl-btn" title="关闭全屏工作台并回到之前的对话" hidden>↩ 返回对话</button>
+        <button type="button" id="btn-expand-workbench" class="ctrl-btn" title="在宽屏全页视图中展开当前工作台页签" hidden><span class="ctrl-glyph" aria-hidden="true">⤢</span><span class="ctrl-lbl">宽屏</span></button>
+        <button type="button" id="btn-close-workbench" class="ctrl-btn" title="关闭全屏工作台并回到之前的对话" hidden><span class="ctrl-glyph" aria-hidden="true">↩</span><span class="ctrl-lbl">返回对话</span></button>
       </div>
       <div id="top-progress" class="top-progress" data-active="0" aria-hidden="true"></div>
     </header>
@@ -3002,12 +3070,23 @@
               </div>
               <button type="button" id="btn-pin-dir" class="ctrl-btn ctrl-icon" title="收藏或取消收藏当前目录" aria-label="收藏当前目录" aria-pressed="false">★</button>
             </div>
-            <div class="filter-row">
-              <div class="input-wrap">
+            <div class="filter-row" style="flex-wrap:wrap;">
+              <div class="input-wrap" style="min-width:140px;flex:1 1 160px;">
                 <input id="filter-input" class="text-input filter-input" type="text" spellcheck="false" autocomplete="off" aria-label="筛选文件名" placeholder="筛选当前目录文件名…" />
                 <button type="button" id="btn-clear-filter" class="clear-input-btn" title="清除筛选" aria-label="清除筛选" hidden>×</button>
               </div>
-              <span id="browse-count" class="meta-count">0 项</span>
+              <div class="browse-prefs-group">
+                <button type="button" id="btn-smb-toggle" class="ctrl-btn" aria-pressed="false" title="允许访问局域网共享目录（默认关闭；开启后仅放行内网与 Tailscale 地址）">
+                  <span class="dot-indicator" aria-hidden="true"></span>
+                  <span>局域网目录</span>
+                </button>
+                <button type="button" id="btn-hidden-toggle" class="ctrl-btn" aria-pressed="false" title="切换显示以 . 开头的隐藏文件">
+                  <span class="dot-indicator" aria-hidden="true"></span>
+                  <span>隐藏</span>
+                </button>
+                <button type="button" id="btn-dblclick-toggle" class="ctrl-btn" title="切换双击文件时的默认动作">双击:定位</button>
+                <span id="browse-count" class="meta-count">0 项</span>
+              </div>
             </div>
           </div>
           <div id="browse-guide-slot"></div>
@@ -3041,7 +3120,10 @@
         <section id="panel-pins" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-pins">
           <div class="subbar">
             <span id="pins-summary" class="subbar-info">已收藏 0 项</span>
-            <button type="button" id="btn-pin-current-from-tab" class="ctrl-btn">★ 收藏当前目录</button>
+            <div style="display:inline-flex;align-items:center;gap:5px;flex-shrink:0;">
+              <button type="button" id="btn-pins-dblclick-toggle" class="ctrl-btn" title="切换双击收藏项时的默认动作">双击:定位</button>
+              <button type="button" id="btn-pin-current-from-tab" class="ctrl-btn">★ 收藏当前目录</button>
+            </div>
           </div>
           <div id="pins-guide-slot"></div>
           <div id="pins-list-wrap" class="list-scroll">
@@ -3145,6 +3227,7 @@
               <button type="button" id="btn-tel-sub-ana" class="seg-btn" data-tel-sub="analytics">📊 用量统计</button>
             </div>
             <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;">
+              <button type="button" id="btn-tel-currency" class="ctrl-btn" title="一键切换金额币种：美元 ($) / 人民币 (¥ · 汇率 7.25)">$ / ¥</button>
               <button type="button" id="btn-tel-copy-md" class="ctrl-btn" title="复制当前统计视图的 Markdown 摘要报表">复制 MD</button>
               <button type="button" id="btn-tel-export-csv" class="ctrl-btn" title="导出当前列表或排行榜为 CSV 文件">导出 CSV</button>
               <button type="button" id="btn-tel-refresh" class="ctrl-btn" title="强制重新扫描最新增量会话库">↻ 刷新</button>
@@ -3394,8 +3477,12 @@
           targetAgentId: 'main',
           stepView: 'list',    // 'list' | 'dots' | 'curve'
           modelFilter: 'all',
+          onlyCacheBust: false,
           stepSort: 'latest',  // 'latest' | 'tps' | 'cost' | 'ttft'
           anaWindow: 'today',  // 'today' | '24h' | '7d' | '14d' | '30d' | 'all'
+          anaFilterModel: '',
+          anaFilterWorkspace: '',
+          anaFilterWorkspaceLabel: '',
           rankTab: 'models',   // 'models' | 'workspaces' | 'sessions'
           reqSeq: 0,
           lastSyncGen: 0,
@@ -3415,7 +3502,7 @@
           },
           collapsed: false,
           height: 290,
-          widthRatio: 0.45,
+          widthRatio: 0.60,
           needsDeferredRender: false,
           loading: false,
           data: null,
@@ -3453,9 +3540,12 @@
       const btnSmbToggle = $('btn-smb-toggle');
       const btnHiddenToggle = $('btn-hidden-toggle');
       const btnDblClickToggle = $('btn-dblclick-toggle');
+      const btnPinsDblClickToggle = $('btn-pins-dblclick-toggle');
       const btnGuideToggle = $('btn-guide-toggle');
       const btnRefresh = $('btn-refresh');
+      const btnExpandWorkbench = $('btn-expand-workbench');
       const btnCloseWorkbench = $('btn-close-workbench');
+      let hostWorkbenchSurface = ''; // '' | 'sidepanel' | 'fullpage'
 
       const btnParent = $('btn-parent');
       const btnHome = $('btn-home');
@@ -3513,6 +3603,7 @@
       const telemetryWrap = $('telemetry-wrap');
       const btnTelSubLive = $('btn-tel-sub-live');
       const btnTelSubAna = $('btn-tel-sub-ana');
+      const btnTelCurrency = $('btn-tel-currency');
       const btnTelCopyMd = $('btn-tel-copy-md');
       const btnTelExportCsv = $('btn-tel-export-csv');
       const btnTelRefresh = $('btn-tel-refresh');
@@ -3868,7 +3959,7 @@
         if (!showPane) return;
         previewDrawer.classList.toggle('is-collapsed', pv.collapsed);
         if (wide) {
-          const ratioPct = Math.max(24, Math.min(72, (Number(pv.widthRatio) || 0.45) * 100));
+          const ratioPct = Math.max(24, Math.min(72, (Number(pv.widthRatio) || 0.60) * 100));
           workspaceEl.style.setProperty('--preview-width', `${ratioPct.toFixed(1)}%`);
         } else if (!pv.collapsed) {
           previewDrawer.style.height = `${pv.height}px`;
@@ -3940,6 +4031,8 @@
             targetAgentId: args.targetAgentId === 'main' ? 'main' : (cleanWbUuid(args.targetAgentId) || 'main'),
             limitSteps: Number(args.limitSteps) || 48,
             anaWindow: String(args.window || 'today'),
+            filterModel: String(args.filterModel || ''),
+            filterWorkspace: String(args.filterWorkspace || ''),
             force: Boolean(args.force)
           });
           if (!sent) {
@@ -4291,11 +4384,26 @@
       function applyPrismThemePayload(theme, persist = true) {
         if (!theme || typeof theme !== 'object') return;
         const prevTierMode = activePrismTheme && activePrismTheme.tierBadgeMode;
+        const prevTelCur = (activePrismTheme && activePrismTheme.telCurrency) || (() => {
+          try { return localStorage.getItem('ag_prism_tel_currency'); } catch { return ''; }
+        })() || 'USD';
         activePrismTheme = theme;
         if (theme.tierBadgeMode && ['badge', 'icon', 'text'].includes(theme.tierBadgeMode)) {
           try { localStorage.setItem(PRISM_WB_TIER_MODE_KEY, theme.tierBadgeMode); } catch {}
           if (prevTierMode && prevTierMode !== theme.tierBadgeMode && typeof appState === 'object' && appState && appState.activeTab === 'accounts') {
             try { renderAccounts(); } catch {}
+          }
+        }
+        if (theme.tokenUnit === 'kmb' || theme.tokenUnit === 'wan') {
+          try { localStorage.setItem('ag-prism-token-unit', theme.tokenUnit); } catch {}
+        }
+        if (theme.telCurrency === 'CNY' || theme.telCurrency === 'USD') {
+          try { localStorage.setItem('ag_prism_tel_currency', theme.telCurrency); } catch {}
+          if (typeof syncWbTelCurrencyBtn === 'function') {
+            try { syncWbTelCurrencyBtn(); } catch {}
+          }
+          if (prevTelCur !== theme.telCurrency && typeof appState === 'object' && appState && appState.activeTab === 'telemetry' && typeof renderTelemetryTab === 'function') {
+            try { renderTelemetryTab(); } catch {}
           }
         }
         if (persist) {
@@ -5414,36 +5522,43 @@
       // Renderers
       function renderTopbar() {
         const tab = appState.activeTab;
-        const showFileSwitches = tab === 'browse';
-        const showDblClick = tab === 'browse' || tab === 'pins';
         if (topbarEl) {
-          topbarEl.classList.toggle('is-compact-controls', !showFileSwitches && !showDblClick);
-          topbarEl.classList.toggle('has-browse-controls', showFileSwitches);
+          topbarEl.classList.add('is-compact-controls');
+          topbarEl.classList.remove('has-browse-controls');
         }
-        btnSmbToggle.hidden = !showFileSwitches;
-        btnHiddenToggle.hidden = !showFileSwitches;
-        btnDblClickToggle.hidden = !showDblClick;
+        if (btnSmbToggle) btnSmbToggle.hidden = tab !== 'browse';
+        if (btnHiddenToggle) btnHiddenToggle.hidden = tab !== 'browse';
+        if (btnDblClickToggle) btnDblClickToggle.hidden = tab !== 'browse';
 
         const allowLanSmb = Boolean(appState.prefs.allowLanSmb);
-        btnSmbToggle.classList.toggle('is-active', allowLanSmb);
-        btnSmbToggle.setAttribute('aria-pressed', allowLanSmb ? 'true' : 'false');
-        btnSmbToggle.title = allowLanSmb
-          ? '已开启「允许局域网 NAS/SMB 路径」（仅放行私网/Tailscale/本地 UNC，拒绝公网主机）'
-          : '当前关闭「允许局域网 NAS/SMB 路径」（默认关闭，点击手动开启）';
+        if (btnSmbToggle) {
+          btnSmbToggle.classList.toggle('is-active', allowLanSmb);
+          btnSmbToggle.setAttribute('aria-pressed', allowLanSmb ? 'true' : 'false');
+          btnSmbToggle.title = allowLanSmb
+            ? '已开启「允许局域网 NAS/SMB 路径」（仅放行私网/Tailscale/本地 UNC，拒绝公网主机）'
+            : '当前关闭「允许局域网 NAS/SMB 路径」（默认关闭，点击手动开启）';
+        }
 
         const showHidden = Boolean(appState.prefs.showHidden);
-        btnHiddenToggle.classList.toggle('is-active', showHidden);
-        btnHiddenToggle.setAttribute('aria-pressed', showHidden ? 'true' : 'false');
-        btnHiddenToggle.title = showHidden
-          ? '当前：显示隐藏文件（点击隐藏以 . 开头的文件）'
-          : '当前：已隐藏点文件（点击显示）';
+        if (btnHiddenToggle) {
+          btnHiddenToggle.classList.toggle('is-active', showHidden);
+          btnHiddenToggle.setAttribute('aria-pressed', showHidden ? 'true' : 'false');
+          btnHiddenToggle.title = showHidden
+            ? '当前：显示隐藏文件（点击隐藏以 . 开头的文件）'
+            : '当前：已隐藏点文件（点击显示）';
+        }
 
         const isOpenTab = appState.prefs.doubleClickAction === 'open_tab';
-        btnDblClickToggle.textContent = isOpenTab ? '双击:打开' : '双击:定位';
-        btnDblClickToggle.classList.toggle('is-active', isOpenTab);
-        btnDblClickToggle.title = isOpenTab
+        const dblText = isOpenTab ? '双击:打开' : '双击:定位';
+        const dblTitle = isOpenTab
           ? '双击文件将在 Antigravity 原生标签页打开（点击切换为定位）'
           : `双击文件将在 ${appState.platformLabel || '系统目录'} 中定位（点击切换为原生打开）`;
+        for (const dblBtn of [btnDblClickToggle, btnPinsDblClickToggle]) {
+          if (!dblBtn) continue;
+          dblBtn.textContent = dblText;
+          dblBtn.classList.toggle('is-active', isOpenTab);
+          dblBtn.title = dblTitle;
+        }
 
         if (btnGuideToggle) {
           const guideVisible = isTabGuideCurrentlyVisible(tab);
@@ -5454,9 +5569,13 @@
             ? '当前页说明已展开（再次点击可收起隐藏）'
             : (hiddenCount > 0 ? `点击展开当前页说明（共已隐藏 ${hiddenCount} 处提示）` : '点击查看当前页功能说明与快捷操作');
         }
+        const inHostFrame = Boolean(window.parent && window.parent !== window);
+        const isFullPageSurface = hostWorkbenchSurface === 'fullpage' || (!hostWorkbenchSurface && window.innerWidth >= 760);
+        if (btnExpandWorkbench) {
+          btnExpandWorkbench.hidden = !(inHostFrame && !isFullPageSurface);
+        }
         if (btnCloseWorkbench) {
-          const inHostFrame = Boolean(window.parent && window.parent !== window);
-          btnCloseWorkbench.hidden = !(inHostFrame && window.innerWidth >= 760);
+          btnCloseWorkbench.hidden = !(inHostFrame && isFullPageSurface);
         }
 
         requestAnimationFrame(updateTabGroupOverflow);
@@ -5864,13 +5983,17 @@
         }
 
         const roleLabelMap = { user: '用户', assistant: '助手', tool: '工具', system: '系统' };
+        const expandedSet = s.expandedIndices instanceof Set ? s.expandedIndices : new Set();
         const cardsHtml = s.results.map((item, idx) => {
           const roleLabel = roleLabelMap[item.role] || item.role || '记录';
           const kindLabel = item.kind === 'code_cmd' ? '代码/命令' : '正文';
           const ago = formatTimeAgo(item.mtimeMs);
-          const snippetHtml = highlightLiteralHtml(item.snippet || '', s.query);
+          const rawSnippet = String(item.snippet || '');
+          const snippetHtml = highlightLiteralHtml(rawSnippet, s.query);
+          const isLong = rawSnippet.length > 260 || rawSnippet.split('\n').length > 6;
+          const isExp = expandedSet.has(idx);
           return (
-            `<article class="search-card" data-search-index="${idx}">` +
+            `<article class="search-card${isExp ? ' is-expanded' : ''}" data-search-index="${idx}">` +
               `<div class="search-card-head">` +
                 `<div class="search-card-meta">` +
                   `<span class="pill">会话 ${escapeHtml(item.shortSessionId || '')}</span>` +
@@ -5879,6 +6002,7 @@
                   (ago ? `<span>${escapeHtml(ago)}</span>` : '') +
                 `</div>` +
                 `<div class="search-card-actions">` +
+                  (isLong ? `<button type="button" class="mini-btn" data-search-action="toggle-expand" data-index="${idx}">${isExp ? '▴ 收起' : '▾ 展开宽览'}</button>` : '') +
                   `<button type="button" class="mini-btn" data-search-action="copy" data-index="${idx}">复制片段</button>` +
                   `<button type="button" class="mini-btn is-primary" data-search-action="open-conv" data-index="${idx}">打开会话</button>` +
                   `<button type="button" class="mini-btn" data-search-action="reveal-session" data-index="${idx}">定位目录</button>` +
@@ -6732,8 +6856,9 @@
               const idCopyBtnHtml = hasDistinctAlias
                 ? `<button type="button" class="mhub-id-copy" data-mhub-action="copy-id" data-id="${escapeHtml(m.id)}" title="点击复制模型 ID：${escapeHtml(m.id)}"><span>${escapeHtml(m.id)}</span><span class="mhub-copy-glyph" aria-hidden="true">⎘</span></button>`
                 : `<button type="button" class="mhub-id-copy" data-mhub-action="copy-id" data-id="${escapeHtml(m.id)}" title="点击复制模型 ID：${escapeHtml(m.id)}"><span>复制 ID</span><span class="mhub-copy-glyph" aria-hidden="true">⎘</span></button>`;
+              const isEditingThis = Boolean(st.showModelForm && st.editingModelId === m.id);
               return (
-                `<div class="mhub-model-card">` +
+                `<div class="mhub-model-card${isEditingThis ? ' is-editing' : ''}">` +
                   `<div class="relay-card-head">` +
                     `<div class="search-card-meta">` +
                       `<span class="pill ${tierCls}">${tk}</span>` +
@@ -7564,7 +7689,7 @@
                 : `<p class="relay-sub" style="font-size:11px;">切过去登录一次即自动记录额度（点 ⋯ 可手动补充）</p>`;
 
               return (
-                `<article class="relay-card is-account-slot is-standby-compact" data-standby-id="${escapeHtml(a.id)}" data-standby-name="${escapeHtml(ident.title)}" title="双击卡片空白处可快速启动 5 秒切号倒计时">` +
+                `<article class="relay-card is-account-slot is-standby-compact${moreOpen ? ' is-expanded' : ''}" data-standby-id="${escapeHtml(a.id)}" data-standby-name="${escapeHtml(ident.title)}" title="双击卡片空白处可快速启动 5 秒切号倒计时">` +
                   `<div class="relay-card-head">` +
                     `<div class="search-card-meta">` +
                       standbyRoleBadge +
@@ -7836,44 +7961,44 @@
               `</label>`
             );
           };
-          radarBodyHtml = rad.results.map((r) => {
-            const lvl = r.impactLevel === 'HIGH'
-              ? '<span class="pill pill-danger">有重要更新</span>'
-              : r.impactLevel === 'MEDIUM'
-                ? '<span class="pill pill-warn">有常规更新</span>'
-                : r.impactLevel === 'UP_TO_DATE'
-                  ? '<span class="pill pill-ok">已同步</span>'
-                  : r.impactLevel === 'LOW'
-                    ? '<span class="pill">小幅变动</span>'
-                    : `<span class="pill">${escapeHtml(r.impactLevel || '')}</span>`;
-            const compatHtml = (r.compatFixes || []).length
-              ? `<div style="margin-top:4px;"><strong style="font-size:11px;">🛡️ 兼容性 / 安全必看（默认已勾）：</strong>` +
-                r.compatFixes.map((c) => renderZhItem(r, c, true)).join('') + `</div>`
-              : '';
-            const featHtml = (r.featureCandidates || []).length
-              ? `<div style="margin-top:4px;"><strong style="font-size:11px;">✨ 实用新功能 / 参考候选（按需勾选）：</strong>` +
-                r.featureCandidates.map((c) => renderZhItem(r, c, false)).join('') + `</div>`
-              : '';
-            const relHighlights = Array.isArray(r.zhReleaseHighlights) ? r.zhReleaseHighlights : [];
-            const relHtml = r.hasUpdate && relHighlights.length
-              ? `<details class="radar-rel-details">` +
-                  `<summary>📄 原版 Release 中文升级要点（${relHighlights.length} 条 · 防大提交漏检）</summary>` +
-                  `<ul class="radar-list">${relHighlights.map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>` +
-                `</details>`
-              : '';
-            const rowActions = r.hasUpdate
-              ? `<button type="button" class="mini-btn" data-acc-action="radar-sync-key" data-key="${escapeHtml(r.key)}" title="仅将该仓库标记为已同步">同步此项</button>`
-              : '';
-            const titleLabel = r.displayNameZh || r.repo;
-            const latestVerStr = `${r.latestTag || r.latestCommit || '-'}${r.latestIsPrerelease ? ' (预发布)' : ''}`;
-            return (
-              `<div class="radar-item">` +
-                `<div class="relay-card-head"><div class="search-card-meta"><strong title="${escapeHtml(r.repo)}">${escapeHtml(titleLabel)}</strong>${lvl}</div><div class="search-card-actions">${rowActions}</div></div>` +
-                `<div class="relay-sub">当前基线 ${escapeHtml(r.baselineTag || r.baselineCommit || '-')} → 上游最新 ${escapeHtml(latestVerStr)} (${escapeHtml(r.license || '')})${r.roleZh ? ` · ${escapeHtml(r.roleZh)}` : ''}</div>` +
-                compatHtml + featHtml + relHtml +
-              `</div>`
-            );
-          }).join('');
+            radarBodyHtml = `<div class="radar-repo-grid">` + rad.results.map((r) => {
+              const lvl = r.impactLevel === 'HIGH'
+                ? '<span class="pill pill-danger">有重要更新</span>'
+                : r.impactLevel === 'MEDIUM'
+                  ? '<span class="pill pill-warn">有常规更新</span>'
+                  : r.impactLevel === 'UP_TO_DATE'
+                    ? '<span class="pill pill-ok">已同步</span>'
+                    : r.impactLevel === 'LOW'
+                      ? '<span class="pill">小幅变动</span>'
+                      : `<span class="pill">${escapeHtml(r.impactLevel || '')}</span>`;
+              const compatHtml = (r.compatFixes || []).length
+                ? `<div style="margin-top:4px;"><strong style="font-size:11px;">🛡️ 兼容性 / 安全必看（默认已勾）：</strong>` +
+                  r.compatFixes.map((c) => renderZhItem(r, c, true)).join('') + `</div>`
+                : '';
+              const featHtml = (r.featureCandidates || []).length
+                ? `<div style="margin-top:4px;"><strong style="font-size:11px;">✨ 实用新功能 / 参考候选（按需勾选）：</strong>` +
+                  r.featureCandidates.map((c) => renderZhItem(r, c, false)).join('') + `</div>`
+                : '';
+              const relHighlights = Array.isArray(r.zhReleaseHighlights) ? r.zhReleaseHighlights : [];
+              const relHtml = r.hasUpdate && relHighlights.length
+                ? `<details class="radar-rel-details">` +
+                    `<summary>📄 原版 Release 中文升级要点（${relHighlights.length} 条 · 防大提交漏检）</summary>` +
+                    `<ul class="radar-list">${relHighlights.map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>` +
+                  `</details>`
+                : '';
+              const rowActions = r.hasUpdate
+                ? `<button type="button" class="mini-btn" data-acc-action="radar-sync-key" data-key="${escapeHtml(r.key)}" title="仅将该仓库标记为已同步">同步此项</button>`
+                : '';
+              const titleLabel = r.displayNameZh || r.repo;
+              const latestVerStr = `${r.latestTag || r.latestCommit || '-'}${r.latestIsPrerelease ? ' (预发布)' : ''}`;
+              return (
+                `<div class="radar-item">` +
+                  `<div class="relay-card-head"><div class="search-card-meta"><strong title="${escapeHtml(r.repo)}">${escapeHtml(titleLabel)}</strong>${lvl}</div><div class="search-card-actions">${rowActions}</div></div>` +
+                  `<div class="relay-sub">当前基线 ${escapeHtml(r.baselineTag || r.baselineCommit || '-')} → 上游最新 ${escapeHtml(latestVerStr)} (${escapeHtml(r.license || '')})${r.roleZh ? ` · ${escapeHtml(r.roleZh)}` : ''}</div>` +
+                  compatHtml + featHtml + relHtml +
+                `</div>`
+              );
+            }).join('') + `</div>`;
         }
         const radarBadge = st.selfUpdateApplying
           ? '<span class="pill pill-warn">更新中</span>'
@@ -7916,68 +8041,52 @@
           }
         }
 
-        const radarAutoOpen = Boolean(st.radarLoading || (!st.radarTouchedByUser && radHasUpdates));
-        const radarOpen = st.radarTouchedByUser
-          ? Boolean(st.openSections?.radar)
-          : Boolean(st.openSections?.radar || radarAutoOpen);
-        const radarListAutoOpen = Boolean(st.radarLoading || (!st.radarListTouchedByUser && rad));
+        const radarListAutoOpen = Boolean(st.radarLoading || (!st.radarListTouchedByUser && (radHasUpdates || rad)));
         const radarListOpen = st.radarListTouchedByUser
           ? Boolean(st.openSections?.radarList)
-          : Boolean(st.openSections?.radarList || radarListAutoOpen);
+          : Boolean(st.openSections?.radarList || st.openSections?.radar || radarListAutoOpen);
         const radarListPill = Array.isArray(rad?.results)
           ? (radHasUpdates
               ? `<span class="pill pill-warn">待审 ${rad.results.filter((x) => x.hasUpdate).length}/${rad.results.length}</span>`
               : `<span class="pill pill-ok">${rad.results.length} 源已同步</span>`)
-          : '<span class="pill">7 监控源</span>';
-        sideParts.push(
-          `<details class="relay-accordion" data-sec="radar" ${radarOpen ? 'open' : ''}>` +
+          : '<span class="pill">8 监控源</span>';
+        const radarAccordionHtml =
+          `<details class="relay-accordion" data-sec="radarList" ${radarListOpen ? 'open' : ''}>` +
             `<summary>` +
-              `<span>🔭 上游生态动态（开发者参考）</span>` +
-              `<span class="relay-acc-summary-right">${radarListPill}<span class="relay-acc-chevron" aria-hidden="true">▸</span></span>` +
+              `<span>🔭 上游生态动态与升级候选（悬停条目可看英文原文）</span>` +
+              `<span class="relay-acc-summary-right">${radarListPill}${radarBadge}<span class="relay-acc-chevron" aria-hidden="true">▸</span></span>` +
             `</summary>` +
             `<div class="relay-acc-body">` +
-              `<details class="relay-accordion" data-sec="radarList" ${radarListOpen ? 'open' : ''}>` +
-                `<summary>` +
-                  `<span>查看各上游仓库变更条目（悬停可看英文原文）</span>` +
-                  `<span class="relay-acc-summary-right">${radarBadge}<span class="relay-acc-chevron" aria-hidden="true">▸</span></span>` +
-                `</summary>` +
-                `<div class="relay-acc-body">` +
-                  `<div class="relay-card-head" style="margin-bottom:6px;">` +
-                    `<span class="relay-sub">点击上方标题栏或右侧「收起列表」即可折叠</span>` +
-                    `<div class="search-card-actions">` +
-                      (radHasUpdates
-                        ? `<button type="button" id="radar-copy-all-btn" class="mini-btn is-primary" data-acc-action="radar-copy-all-picked" title="将下方所有仓库已勾选的更新合并为一条结构化融合指令">📋 一键复制已勾融合指令 (${radDefaultPickedCount})</button>` +
-                          `<button type="button" class="mini-btn" data-acc-action="radar-sync-all" title="将全部上游仓库基线同步到最新并归绿">✅ 一键同步全部基线</button>`
-                        : (rad?.markdown ? `<button type="button" class="mini-btn" data-acc-action="radar-copy">复制简报</button>` : '')) +
-                      `<button type="button" class="mini-btn" data-acc-action="radar-check" ${st.radarLoading ? 'disabled' : ''}>${st.radarLoading ? '检查中…' : '检查上游动向'}</button>` +
-                      `<button type="button" class="mini-btn" data-acc-action="radar-collapse" title="收起上游生态动态列表">▴ 收起列表</button>` +
-                    `</div>` +
-                  `</div>` +
-                  radarBodyHtml +
+              `<div class="radar-toolbar">` +
+                `<span class="relay-sub">勾选需融合条目后一键合并复制给 AI，或直接同步基线归绿</span>` +
+                `<div class="radar-toolbar-actions">` +
+                  (radHasUpdates
+                    ? `<button type="button" id="radar-copy-all-btn" class="mini-btn is-primary" data-acc-action="radar-copy-all-picked" title="将下方所有仓库已勾选的更新合并为一条结构化融合指令">📋 一键复制已勾融合指令 (${radDefaultPickedCount})</button>` +
+                      `<button type="button" class="mini-btn" data-acc-action="radar-sync-all" title="将全部上游仓库基线同步到最新并归绿">✅ 一键同步全部基线</button>`
+                    : (rad?.markdown ? `<button type="button" class="mini-btn" data-acc-action="radar-copy">复制简报</button>` : '')) +
+                  `<button type="button" class="mini-btn" data-acc-action="radar-check" ${st.radarLoading ? 'disabled' : ''}>${st.radarLoading ? '检查中…' : '检查上游动向'}</button>` +
+                  `<button type="button" class="mini-btn" data-acc-action="radar-collapse" title="收起上游生态动态列表">▴ 收起列表</button>` +
                 `</div>` +
-              `</details>` +
+              `</div>` +
+              radarBodyHtml +
             `</div>` +
-          `</details>`
-        );
+          `</details>`;
 
-        const devAutoOpen = Boolean(st.openSections?.devTools || st.openSections?.catalog || st.openSections?.memories || st.openSections?.exposure || radarOpen);
+        const promoteRadarFullWidth = Boolean(radarListOpen && (st.radarLoading || Array.isArray(rad?.results)));
+        if (!promoteRadarFullWidth) {
+          sideParts.push(radarAccordionHtml);
+        }
+
         const cleanSideHtml =
           selfUpdateBoxHtml +
           guideSideParts.join('') +
-          `<details class="relay-accordion" data-sec="devTools" ${devAutoOpen ? 'open' : ''}>` +
-            `<summary>` +
-              `<span>🛠️ 进阶协作与维护（项目槽位 / 交接记忆 / 组件开关 / 上游动态）</span>` +
-              `<span class="relay-acc-summary-right"><span class="pill">进阶选项</span><span class="relay-acc-chevron" aria-hidden="true">▸</span></span>` +
-            `</summary>` +
-            `<div class="relay-acc-body" style="display:flex;flex-direction:column;gap:6px;">` +
-              sideParts.join('') +
-            `</div>` +
-          `</details>`;
+          sideParts.join('');
 
         accountsWrap.innerHTML =
           `<div class="accounts-dashboard">` +
             `<div class="accounts-col-main">${mainParts.join('')}</div>` +
             `<div class="accounts-col-side">${cleanSideHtml}</div>` +
+            (promoteRadarFullWidth ? `<div class="accounts-full-span">${radarAccordionHtml}</div>` : '') +
           `</div>`;
         if (prevAccountsScrollTop > 0) {
           accountsWrap.scrollTop = prevAccountsScrollTop;
@@ -8464,6 +8573,10 @@
             return;
           }
           if (msg.type === 'init-sync') {
+            if (msg.surface === 'fullpage' || msg.surface === 'sidepanel') {
+              hostWorkbenchSurface = msg.surface;
+              renderTopbar();
+            }
             if (msg.theme) applyPrismThemePayload(msg.theme);
             if (msg.telemetry) applyBridgeTelemetrySync(msg.telemetry);
             if (msg.switchTab && VALID_TABS.includes(msg.switchTab)) {
@@ -8640,6 +8753,16 @@
       }
 
       if (tabGroupEl) {
+        tabGroupEl.addEventListener('wheel', (event) => {
+          const maxScroll = tabGroupEl.scrollWidth - tabGroupEl.clientWidth;
+          if (maxScroll <= 2) return;
+          if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+            event.preventDefault();
+            tabGroupEl.scrollLeft += event.deltaY;
+            updateTabGroupOverflow();
+          }
+        }, { passive: false, signal });
+
         tabGroupEl.addEventListener('dragstart', (event) => {
           event.preventDefault();
         }, { signal });
@@ -8844,17 +8967,31 @@
         }
       });
 
-      btnDblClickToggle.addEventListener('click', async () => {
+      const onToggleDoubleClickAction = async () => {
         const nextAction = appState.prefs.doubleClickAction === 'open_tab' ? 'reveal' : 'open_tab';
         const ok = await persistPrefs({ doubleClickAction: nextAction });
         if (ok) {
           showToast(nextAction === 'open_tab' ? '双击默认动作：原生标签页打开' : `双击默认动作：在 ${appState.platformLabel || '系统目录'} 中定位`);
         }
-      });
+      };
+      if (btnDblClickToggle) btnDblClickToggle.addEventListener('click', onToggleDoubleClickAction);
+      if (btnPinsDblClickToggle) btnPinsDblClickToggle.addEventListener('click', onToggleDoubleClickAction);
 
       if (btnGuideToggle) {
         btnGuideToggle.addEventListener('click', () => {
           toggleActiveTabGuide();
+        });
+      }
+
+      if (btnExpandWorkbench) {
+        btnExpandWorkbench.addEventListener('click', () => {
+          postBridgeToMain({
+            type: 'open-fullpage-workbench',
+            tab: appState.activeTab,
+            subView: appState.telemetry.subView || '',
+            anaWindow: appState.telemetry.anaWindow || '',
+            rankTab: appState.telemetry.rankTab || ''
+          });
         });
       }
 
@@ -8935,9 +9072,39 @@
         return String(Math.round(v));
       }
 
+      const WB_TEL_CNY_RATE = 7.25;
+
+      function getWbTelCurrency() {
+        if (activePrismTheme && (activePrismTheme.telCurrency === 'CNY' || activePrismTheme.telCurrency === 'USD')) {
+          return activePrismTheme.telCurrency;
+        }
+        try {
+          const v = localStorage.getItem('ag_prism_tel_currency');
+          if (v === 'CNY' || v === 'USD') return v;
+        } catch {}
+        return 'USD';
+      }
+
+      function syncWbTelCurrencyBtn() {
+        if (!btnTelCurrency) return;
+        const cur = getWbTelCurrency();
+        btnTelCurrency.innerHTML = `<span style="font-weight:${cur === 'USD' ? '700' : '400'};opacity:${cur === 'USD' ? '1' : '0.52'}">$</span> / <span style="font-weight:${cur === 'CNY' ? '700' : '400'};opacity:${cur === 'CNY' ? '1' : '0.52'}">¥</span>`;
+      }
+      syncWbTelCurrencyBtn();
+
       function fmtWbUsd(v) {
-        const n = Math.max(0, Number(v) || 0);
-        return n > 0 && n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
+        const rawUsd = Math.max(0, Number(v) || 0);
+        if (getWbTelCurrency() === 'CNY') {
+          const cny = rawUsd * WB_TEL_CNY_RATE;
+          if (cny <= 0) return '¥0.00';
+          if (cny < 0.001) return `¥${cny.toFixed(4)}`;
+          if (cny < 0.01) return `¥${cny.toFixed(3)}`;
+          return `¥${cny.toFixed(2)}`;
+        }
+        if (rawUsd <= 0) return '$0.00';
+        if (rawUsd < 0.001) return `$${rawUsd.toFixed(4)}`;
+        if (rawUsd < 0.01) return `$${rawUsd.toFixed(3)}`;
+        return `$${rawUsd.toFixed(2)}`;
       }
 
       function fmtWbTtft(sec, decimals = 2) {
@@ -8972,6 +9139,8 @@
           : (st.cascadeId || st.hostActiveCascadeId || '');
         const wantedAgentId = st.targetAgentId || 'main';
         const wantedAnaWin = st.anaWindow || 'today';
+        const wantedFilterModel = st.anaFilterModel || '';
+        const wantedFilterWorkspace = st.anaFilterWorkspace || '';
 
         // Fast 0ms render when host bridge already pushed fresh live snapshot for this main conversation
         const hasWarmBridgeLive = Boolean(
@@ -9007,16 +9176,20 @@
                 }
               }
             }
-            if (!liveSnap) {
-              const bridgeRes = await requestTelemetryViaBridge('live', {
-                cascadeId: wantedCascadeId,
-                targetAgentId: wantedAgentId,
-                limitSteps: 48,
-                force: Boolean(force)
-              }, seq);
-              if (bridgeRes && bridgeRes.ok) {
-                liveSnap = bridgeRes;
-                st.dataSource = 'bridge';
+            if (!liveSnap || !liveSnap.hasData) {
+              try {
+                const bridgeRes = await requestTelemetryViaBridge('live', {
+                  cascadeId: wantedCascadeId,
+                  targetAgentId: wantedAgentId,
+                  limitSteps: 48,
+                  force: Boolean(force)
+                }, seq);
+                if (bridgeRes && bridgeRes.ok && (bridgeRes.hasData || !liveSnap)) {
+                  liveSnap = bridgeRes;
+                  st.dataSource = 'bridge';
+                }
+              } catch (bridgeErr) {
+                if (!liveSnap && !primaryErr) primaryErr = bridgeErr;
               }
             }
             if (seq !== st.reqSeq) return;
@@ -9036,7 +9209,9 @@
               try {
                 const res = await callServerTool('telemetry_analytics', {
                   window: wantedAnaWin,
-                  force: Boolean(force)
+                  force: Boolean(force),
+                  filterModel: wantedFilterModel,
+                  filterWorkspace: wantedFilterWorkspace
                 }, 12000);
                 const cand = res?.structuredContent || res || null;
                 if (cand && cand.ok) {
@@ -9053,7 +9228,9 @@
             if (!anaSnap) {
               const bridgeAna = await requestTelemetryViaBridge('analytics', {
                 window: wantedAnaWin,
-                force: Boolean(force)
+                force: Boolean(force),
+                filterModel: wantedFilterModel,
+                filterWorkspace: wantedFilterWorkspace
               }, seq, 13000);
               if (bridgeAna && bridgeAna.ok) {
                 anaSnap = bridgeAna;
@@ -9099,7 +9276,7 @@
           { title: '纯吐字速度 (tok/s)', color: '#10b981', src: decodeSteps, fn: (s) => Number((s.pureTps || s.effectiveTps || 0).toFixed(1)), fmt: (v) => `${v} tok/s` },
           { title: '首字延迟', color: '#0ea5e9', src: decodeSteps, fn: (s) => Number((s.ttftSec || 0).toFixed(3)), fmt: (v) => fmtWbTtft(v, 2) },
           { title: '缓存命中率 (%)', color: '#8b5cf6', src: stepsAsc, fn: (s) => Number((s.cacheHitPct || 0).toFixed(1)), fmt: (v) => `${v}%` },
-          { title: '单步等效费用 ($)', color: '#f59e0b', src: stepsAsc, fn: (s) => Number((s.costUsd || 0).toFixed(5)), fmt: (v) => fmtWbUsd(v) }
+          { title: `单步等效费用 (${getWbTelCurrency() === 'CNY' ? '¥' : '$'})`, color: '#f59e0b', src: stepsAsc, fn: (s) => Number((s.costUsd || 0).toFixed(5)), fmt: (v) => fmtWbUsd(v) }
         ];
         return `<div class="tel-2x2">${specs.map((sp) => {
           const list = sp.src;
@@ -9179,6 +9356,7 @@
           const models = Array.isArray(d.modelsUsed) ? d.modelsUsed : [];
           let steps = Array.isArray(d.recentSteps) ? d.recentSteps.slice() : [];
           if (st.modelFilter !== 'all') steps = steps.filter((s) => s.modelShort === st.modelFilter);
+          if (st.onlyCacheBust) steps = steps.filter((s) => s.cacheBust === true);
           if (st.stepSort === 'tps') steps.sort((a, b) => (b.pureTps || b.effectiveTps || 0) - (a.pureTps || a.effectiveTps || 0));
           else if (st.stepSort === 'cost') steps.sort((a, b) => (b.costUsd || 0) - (a.costUsd || 0));
           else if (st.stepSort === 'ttft') steps.sort((a, b) => (a.ttftSec || 999) - (b.ttftSec || 999));
@@ -9186,22 +9364,25 @@
           let stepsStageHtml = '';
           if (st.stepView === 'dots' || st.stepView === 'curve') {
             const asc = (Array.isArray(d.recentSteps) ? d.recentSteps : [])
-              .filter((s) => st.modelFilter === 'all' || s.modelShort === st.modelFilter)
+              .filter((s) => (st.modelFilter === 'all' || s.modelShort === st.modelFilter) && (!st.onlyCacheBust || s.cacheBust === true))
               .slice(0, 24)
               .reverse();
             stepsStageHtml = renderWb2x2Charts(asc, st.stepView);
           } else {
             const trs = steps.map((s) => {
               const tps = Math.round(s.pureTps || s.effectiveTps || 0);
-              return `<tr>
+              const bustBadge = s.cacheBust === true
+                ? `<span class="tel-bust-badge" title="短时间内缓存命中率骤降 ${Number(s.cacheDropPct || 0).toFixed(1)}%">⚡ 缓存重置 (-${Number(s.cacheDropPct || 0).toFixed(1)}%)</span>`
+                : '';
+              return `<tr class="${s.cacheBust === true ? 'tel-row-bust' : ''}">
                 <td>#${s.stepNum}</td>
                 <td>${escapeHtml(s.timeLabel)}</td>
                 <td title="${escapeHtml(s.modelDisplay)}"><strong>${escapeHtml(s.modelShort)}</strong></td>
                 <td class="${wbToneClassTps(tps)}"><strong>${tps}</strong> tok/s</td>
                 <td>${fmtWbTtft(s.ttftSec, 2)}</td>
                 <td>${fmtWbTok(s.inTok)} / ${fmtWbTok(s.cacheRead)} / ${fmtWbTok(s.outTok)}</td>
-                <td class="${wbToneClassCache(s.cacheHitPct)}">${Number(s.cacheHitPct || 0).toFixed(1)}%</td>
-                <td>${fmtWbUsd(s.costUsd)}</td>
+                <td class="${wbToneClassCache(s.cacheHitPct)}">${Number(s.cacheHitPct || 0).toFixed(1)}%${bustBadge}</td>
+                <td title="缓存已省 ${fmtWbUsd(s.cacheSavedUsd)}">${fmtWbUsd(s.costUsd)}</td>
               </tr>`;
             }).join('');
             stepsStageHtml = `<div class="tel-table-wrap"><table class="tel-table">
@@ -9209,6 +9390,13 @@
               <tbody>${trs || '<tr><td colspan="8">暂无匹配调用记录</td></tr>'}</tbody>
             </table></div>`;
           }
+
+          const p50Sec = d.p50TtftSec ?? d.medianTtftSec ?? 0;
+          const p90Sec = Number(d.p90TtftSec || 0);
+          const bustCount = Number(d.cacheBustCount || 0);
+          const bustFilterBtnHtml = bustCount > 0 || st.onlyCacheBust
+            ? `<button type="button" class="ctrl-btn ${st.onlyCacheBust ? 'is-active' : ''}" data-wb-bust-filter="1" title="点击仅筛选发生短时缓存重置的步骤">⚡ 缓存重置 (${bustCount})</button>`
+            : '';
 
           telemetryWrap.innerHTML = `<div class="tel-stage">
             <div class="tel-card" style="padding:9px 12px;">
@@ -9230,14 +9418,14 @@
                 <span class="tel-kpi-sub">本步 ${Math.round(d.latestDecodeTps || 0)} tok/s · ${d.pureSampleCount || d.totalCalls} 有效样本</span>
               </div>
               <div class="tel-kpi-card">
-                <span class="tel-kpi-lbl">首字延迟 (中位数)</span>
-                <div class="tel-kpi-val">${fmtWbTtft(d.medianTtftSec, 2)}</div>
-                <span class="tel-kpi-sub">最新一步 ${fmtWbTtft(d.latestTtftSec, 2)}</span>
+                <span class="tel-kpi-lbl">首字延迟 (P50 / P90)</span>
+                <div class="tel-kpi-val">${fmtWbTtft(p50Sec, 2)}</div>
+                <span class="tel-kpi-sub">${p90Sec > 0 ? `P90 ${fmtWbTtft(p90Sec, 2)} · ` : ''}最新 ${fmtWbTtft(d.latestTtftSec, 2)}</span>
               </div>
               <div class="tel-kpi-card">
                 <span class="tel-kpi-lbl">会话缓存命中率</span>
                 <div class="tel-kpi-val ${wbToneClassCache(d.sessionCacheHitPct)}">${Number(d.sessionCacheHitPct || 0).toFixed(1)}<small>%</small></div>
-                <span class="tel-kpi-sub">本步命中 ${Number(d.latestCacheHitPct || 0).toFixed(1)}%</span>
+                <span class="tel-kpi-sub">缓存已省 ${fmtWbUsd(d.sessionCacheSavedUsd)} · 本步 ${Number(d.latestCacheHitPct || 0).toFixed(1)}%</span>
               </div>
               <div class="tel-kpi-card">
                 <span class="tel-kpi-lbl">等效 API 费用参考</span>
@@ -9259,6 +9447,7 @@
               <div class="tel-card-hdr">
                 <span class="tel-card-title">单步调用明细 (${steps.length})</span>
                 <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  ${bustFilterBtnHtml}
                   ${models.length > 1 ? `<select class="tel-select" data-wb-tel-mfilter="1"><option value="all" ${st.modelFilter === 'all' ? 'selected' : ''}>全部模型</option>${models.map((m) => `<option value="${escapeHtml(m)}" ${st.modelFilter === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}</select>` : ''}
                   <select class="tel-select" data-wb-tel-sort="1" aria-label="排序方式">
                     <option value="latest" ${st.stepSort === 'latest' ? 'selected' : ''}>最新优先</option>
@@ -9295,11 +9484,27 @@
           return;
         }
 
-        const tot = ana.totals || { totalTokens: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, cacheHitPct: 0, avgDecodeTps: 0, calls: 0, activeSessions: 0 };
+        const tot = ana.totals || { totalTokens: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, cacheSavedUsd: 0, cacheHitPct: 0, avgDecodeTps: 0, calls: 0, activeSessions: 0 };
         const denom = Math.max(1, tot.totalTokens || 0);
         const pIn = ((tot.inputTokens / denom) * 100).toFixed(1);
         const pCache = ((tot.cacheReadTokens / denom) * 100).toFixed(1);
         const pOut = ((tot.outputTokens / denom) * 100).toFixed(1);
+
+        const activeFilterModel = st.anaFilterModel || '';
+        const activeFilterWs = st.anaFilterWorkspace || '';
+        const matchedWsObj = activeFilterWs
+          ? (ana.byWorkspace || []).find((w) => (w.key || w.workspacePath || w.workspaceName) === activeFilterWs || w.workspaceName === activeFilterWs)
+          : null;
+        const activeWsDisplay = matchedWsObj?.workspaceName || st.anaFilterWorkspaceLabel || activeFilterWs;
+        const filterBarHtml = (activeFilterModel || activeFilterWs)
+          ? `<div class="tel-filter-bar">
+              <span class="tel-filter-lbl">筛选中：</span>
+              ${activeFilterModel ? `<span class="tel-filter-chip">模型 ${escapeHtml(activeFilterModel)} <button type="button" data-wb-clear-fmodel="1" title="取消模型筛选" aria-label="取消模型筛选">×</button></span>` : ''}
+              ${activeFilterModel && activeFilterWs ? `<span class="tel-filter-lbl">×</span>` : ''}
+              ${activeFilterWs ? `<span class="tel-filter-chip">工作区 ${escapeHtml(activeWsDisplay)} <button type="button" data-wb-clear-fws="1" title="取消工作区筛选" aria-label="取消工作区筛选">×</button></span>` : ''}
+              <button type="button" class="tel-filter-clear" data-wb-clear-fall="1">[清除全部]</button>
+            </div>`
+          : '';
 
         let chartHtml = '';
         const series = Array.isArray(ana.series) ? ana.series : [];
@@ -9311,7 +9516,8 @@
           const cells = series.map((d) => {
             const tv = Number(d.totalTokens) || 0;
             const lv = tv <= 0 || maxDay <= 0 ? 0 : (tv / maxDay >= 0.7 ? 4 : tv / maxDay >= 0.4 ? 3 : tv / maxDay >= 0.15 ? 2 : 1);
-            return `<span class="tel-hm-cell" data-lv="${lv}" title="${escapeHtml(`${d.date}: ${fmtWbTok(tv)} · $${d.costUsd} (${d.activeSessions || 0} 会话)`)}"></span>`;
+            const savedTip = (d.cacheSavedUsd || 0) > 0 ? ` · 已省 ${fmtWbUsd(d.cacheSavedUsd)}` : '';
+            return `<span class="tel-hm-cell" data-lv="${lv}" title="${escapeHtml(`${d.date}: ${fmtWbTok(tv)} · ${fmtWbUsd(d.costUsd)}${savedTip} (${d.activeSessions || 0} 会话)`)}"></span>`;
           }).join('');
           const activeDays = series.filter((d) => (Number(d.totalTokens) || 0) > 0).length;
           chartHtml = `<div class="tel-card">
@@ -9335,12 +9541,12 @@
           chartHtml = `<div class="tel-card">
             <div class="tel-card-hdr">
               <span class="tel-card-title">${ana.granularity === 'hour' ? '小时级消耗趋势' : '按日消耗趋势'}</span>
-              ${ana.peak ? `<span class="pill">峰值 ${escapeHtml(ana.peak.label)} · ${fmtWbTok(ana.peak.totalTokens)} ($${ana.peak.costUsd})</span>` : ''}
+              ${ana.peak ? `<span class="pill">峰值 ${escapeHtml(ana.peak.label)} · ${fmtWbTok(ana.peak.totalTokens)} (${fmtWbUsd(ana.peak.costUsd)})</span>` : ''}
             </div>
             <svg viewBox="0 0 ${W} ${H}" class="tel-svg" aria-hidden="true">
               <path d="${dArea}" fill="var(--accent, #2F75C3)" fill-opacity="0.15"></path>
               <path d="${dLine}" fill="none" stroke="var(--accent, #2F75C3)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
-              ${pts.map((p) => `<circle cx="${p.x}" cy="${p.y}" r="2.8" fill="var(--accent, #2F75C3)"><title>${escapeHtml(`${p.s.label}: ${fmtWbTok(p.s.totalTokens)} ($${p.s.costUsd} · ${p.s.calls}次)`)}</title></circle>`).join('')}
+              ${pts.map((p) => `<circle cx="${p.x}" cy="${p.y}" r="2.8" fill="var(--accent, #2F75C3)"><title>${escapeHtml(`${p.s.label}: ${fmtWbTok(p.s.totalTokens)} (${fmtWbUsd(p.s.costUsd)}${(p.s.cacheSavedUsd || 0) > 0 ? ` · 已省 ${fmtWbUsd(p.s.cacheSavedUsd)}` : ''} · ${p.s.calls}次)`)}</title></circle>`).join('')}
             </svg>
             <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--fg-muted,#6b7280);margin-top:4px;">
               ${axisMarks.map((m) => `<span>${escapeHtml(m.s.label)}</span>`).join('')}
@@ -9350,17 +9556,21 @@
 
         let rankTableHtml = '';
         if (st.rankTab === 'workspaces') {
-          const rows = (ana.byWorkspace || []).map((w) => `<tr>
-            <td><strong>${escapeHtml(w.workspaceName)}</strong></td>
-            <td><span class="tel-share-bar"><i style="width:${Math.min(100, w.sharePct)}%"></i></span>${w.sharePct}%</td>
-            <td>${fmtWbTok(w.totalTokens)}</td>
-            <td>${fmtWbUsd(w.costUsd)}</td>
-            <td class="${wbToneClassCache(w.cacheHitPct)}">${w.cacheHitPct}%</td>
-            <td class="${wbToneClassTps(w.avgTps)}">${Math.round(w.avgTps || 0)} tok/s</td>
-            <td>${w.sessions} 会话 / ${w.calls} 次</td>
-          </tr>`).join('');
+          const rows = (ana.byWorkspace || []).map((w) => {
+            const wsKeyVal = w.key || w.workspacePath || w.workspaceName;
+            const isSel = Boolean(activeFilterWs && (activeFilterWs === wsKeyVal || activeFilterWs === w.workspaceName));
+            return `<tr class="tel-rank-row ${isSel ? 'is-selected' : ''}" data-wb-filter-ws="${escapeHtml(wsKeyVal)}" data-wb-filter-ws-name="${escapeHtml(w.workspaceName)}" title="${isSel ? '再次点击取消该工作区筛选' : '点击按此项下钻筛选'}">
+              <td><strong>${escapeHtml(w.workspaceName)}</strong></td>
+              <td><span class="tel-share-bar"><i style="width:${Math.min(100, w.sharePct)}%"></i></span>${w.sharePct}%</td>
+              <td>${fmtWbTok(w.totalTokens)}</td>
+              <td title="靠缓存已省 ${fmtWbUsd(w.cacheSavedUsd)}">${fmtWbUsd(w.costUsd)}</td>
+              <td class="${wbToneClassCache(w.cacheHitPct)}">${w.cacheHitPct}%</td>
+              <td class="${wbToneClassTps(w.avgTps)}">${Math.round(w.avgTps || 0)} tok/s</td>
+              <td>${w.sessions} 会话 / ${w.calls} 次</td>
+            </tr>`;
+          }).join('');
           rankTableHtml = `<table class="tel-table">
-            <thead><tr><th>项目工作区</th><th>占比</th><th>总 Token</th><th>等效费用</th><th>缓存命中</th><th>均速</th><th>会话 / 调用</th></tr></thead>
+            <thead><tr><th>项目工作区 (点击下钻)</th><th>占比</th><th>总 Token</th><th>等效费用</th><th>缓存命中</th><th>均速</th><th>会话 / 调用</th></tr></thead>
             <tbody>${rows || '<tr><td colspan="7">该周期暂无工作区记录</td></tr>'}</tbody>
           </table>`;
         } else if (st.rankTab === 'sessions') {
@@ -9368,7 +9578,7 @@
             <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;"><strong>${escapeHtml(s.title)}</strong></td>
             <td>${escapeHtml(s.workspaceName)}</td>
             <td>${fmtWbTok(s.totalTokens)}</td>
-            <td>${fmtWbUsd(s.costUsd)}</td>
+            <td title="靠缓存已省 ${fmtWbUsd(s.cacheSavedUsd)}">${fmtWbUsd(s.costUsd)}</td>
             <td class="${wbToneClassCache(s.cacheHitPct)}">${s.cacheHitPct}%</td>
             <td class="${wbToneClassTps(s.avgTps)}">${Math.round(s.avgTps || 0)} tok/s</td>
             <td><button type="button" class="ctrl-btn" data-wb-jump-session="${escapeHtml(s.cascadeId)}">明细 ↗</button></td>
@@ -9378,17 +9588,20 @@
             <tbody>${rows || '<tr><td colspan="7">该周期暂无会话记录</td></tr>'}</tbody>
           </table>`;
         } else {
-          const rows = (ana.byModel || []).map((m) => `<tr>
-            <td><strong>${escapeHtml(m.modelShort)}</strong></td>
-            <td><span class="tel-share-bar"><i style="width:${Math.min(100, m.sharePct)}%"></i></span>${m.sharePct}%</td>
-            <td>${fmtWbTok(m.totalTokens)}</td>
-            <td>${fmtWbUsd(m.costUsd)}</td>
-            <td class="${wbToneClassCache(m.cacheHitPct)}">${m.cacheHitPct}%</td>
-            <td class="${wbToneClassTps(m.avgTps)}">${Math.round(m.avgTps || 0)} tok/s</td>
-            <td>${m.avgTtftSec}s / ${m.calls}次</td>
-          </tr>`).join('');
+          const rows = (ana.byModel || []).map((m) => {
+            const isSel = Boolean(activeFilterModel && (activeFilterModel === m.modelSlug || activeFilterModel.toLowerCase() === m.modelSlug));
+            return `<tr class="tel-rank-row ${isSel ? 'is-selected' : ''}" data-wb-filter-model="${escapeHtml(m.modelSlug)}" title="${isSel ? '再次点击取消该模型筛选' : '点击按此项下钻筛选'}">
+              <td title="${escapeHtml(m.modelSlug)}"><strong>${escapeHtml(m.modelShort)}</strong></td>
+              <td><span class="tel-share-bar"><i style="width:${Math.min(100, m.sharePct)}%"></i></span>${m.sharePct}%</td>
+              <td>${fmtWbTok(m.totalTokens)}</td>
+              <td title="靠缓存已省 ${fmtWbUsd(m.cacheSavedUsd)}">${fmtWbUsd(m.costUsd)}</td>
+              <td class="${wbToneClassCache(m.cacheHitPct)}">${m.cacheHitPct}%</td>
+              <td class="${wbToneClassTps(m.avgTps)}">${Math.round(m.avgTps || 0)} tok/s</td>
+              <td>${m.avgTtftSec}s / ${m.calls}次</td>
+            </tr>`;
+          }).join('');
           rankTableHtml = `<table class="tel-table">
-            <thead><tr><th>模型代号</th><th>占比</th><th>总 Token</th><th>等效费用</th><th>缓存命中</th><th>平均速度</th><th>均首字 / 调用</th></tr></thead>
+            <thead><tr><th>模型代号 (点击下钻)</th><th>占比</th><th>总 Token</th><th>等效费用</th><th>缓存命中</th><th>平均速度</th><th>均首字 / 调用</th></tr></thead>
             <tbody>${rows || '<tr><td colspan="7">该周期暂无模型记录</td></tr>'}</tbody>
           </table>`;
         }
@@ -9398,6 +9611,7 @@
             <div class="seg-toggle">${winButtons}</div>
             ${ana.partial ? `<span class="pill pill-warn">后台增量同步剩余历史库 (${ana.remainingUncached})…</span>` : `<span class="pill">${tot.activeSessions} 活跃会话 · ${tot.calls} 次调用</span>`}
           </div>
+          ${filterBarHtml}
 
           <div class="tel-kpi-row">
             <div class="tel-kpi-card">
@@ -9408,12 +9622,12 @@
             <div class="tel-kpi-card">
               <span class="tel-kpi-lbl">等效 API 费用</span>
               <div class="tel-kpi-val">${fmtWbUsd(tot.costUsd)}</div>
-              <span class="tel-kpi-sub">按官方公开 API 单价折算</span>
+              <span class="tel-kpi-sub">靠缓存已省 ${fmtWbUsd(tot.cacheSavedUsd)}</span>
             </div>
             <div class="tel-kpi-card">
               <span class="tel-kpi-lbl">全局缓存命中率</span>
               <div class="tel-kpi-val ${wbToneClassCache(tot.cacheHitPct)}">${tot.cacheHitPct}<small>%</small></div>
-              <span class="tel-kpi-sub">缓存读取 ${fmtWbTok(tot.cacheReadTokens)}</span>
+              <span class="tel-kpi-sub">缓存读取 ${fmtWbTok(tot.cacheReadTokens)} · 已省 ${fmtWbUsd(tot.cacheSavedUsd)}</span>
             </div>
             <div class="tel-kpi-card">
               <span class="tel-kpi-lbl">平均纯吐字速度</span>
@@ -9460,44 +9674,63 @@
 
       function buildTelemetryExportText(format = 'md') {
         const st = appState.telemetry;
+        const curCode = getWbTelCurrency();
+        const rateMul = curCode === 'CNY' ? WB_TEL_CNY_RATE : 1;
+        const curMetaNote = curCode === 'CNY' ? 'CNY (¥ · 汇率 7.25)' : 'USD ($)';
+        const colMoneySuffix = curCode === 'CNY' ? 'cny' : 'usd';
         if (st.subView === 'live' && st.liveData?.hasData) {
           const d = st.liveData;
           const rows = d.recentSteps || [];
           if (format === 'csv') {
-            const hdr = 'step,time,model,pure_tps,ttft_sec,in_tokens,cache_tokens,out_tokens,cache_hit_pct,cost_usd';
-            const lines = rows.map((s) => `${s.stepNum},${safeCsvCell(s.timeLabel)},${safeCsvCell(s.modelShort)},${(s.pureTps || s.effectiveTps || 0).toFixed(1)},${(s.ttftSec || 0).toFixed(2)},${s.inTok},${s.cacheRead},${s.outTok},${s.cacheHitPct},${(s.costUsd || 0).toFixed(5)}`);
-            return [hdr, ...lines].join('\n');
+            const hdr = `step,time,model,pure_tps,ttft_sec,in_tokens,cache_tokens,out_tokens,cache_hit_pct,cache_bust,currency,cost_${colMoneySuffix},cache_saved_${colMoneySuffix}`;
+            const lines = rows.map((s) => `${s.stepNum},${safeCsvCell(s.timeLabel)},${safeCsvCell(s.modelShort)},${(s.pureTps || s.effectiveTps || 0).toFixed(1)},${(s.ttftSec || 0).toFixed(2)},${s.inTok},${s.cacheRead},${s.outTok},${s.cacheHitPct},${s.cacheBust ? 1 : 0},${curCode},${((s.costUsd || 0) * rateMul).toFixed(5)},${((s.cacheSavedUsd || 0) * rateMul).toFixed(5)}`);
+            return [hdr, ...lines].join('\\n');
           }
           return [
             `# Prism 实时会话监控报表 — ${d.title}`,
-            `- 工作区: ${d.workspaceName} | 纯吐字中位: ${d.medianDecodeTps} tok/s | 首字中位: ${d.medianTtftSec}s | 缓存命中: ${d.sessionCacheHitPct}% | 等效费用: $${d.sessionCostUsd}`,
+            `- 工作区: ${d.workspaceName} | 币种: ${curMetaNote} | 纯吐字中位: ${d.medianDecodeTps} tok/s | 首字 P50/P90: ${d.p50TtftSec ?? d.medianTtftSec}s / ${d.p90TtftSec || 0}s | 缓存命中: ${d.sessionCacheHitPct}% | 等效费用: ${fmtWbUsd(d.sessionCostUsd)} | 缓存已省: ${fmtWbUsd(d.sessionCacheSavedUsd)}`,
             '',
-            '| 步序 | 时间 | 模型 | 速度 (tok/s) | 首字 (s) | 缓存命中 | 等效费用 |',
-            '| --- | --- | --- | --- | --- | --- | --- |',
-            ...rows.slice(0, 30).map((s) => `| #${s.stepNum} | ${s.timeLabel} | ${s.modelShort} | ${Math.round(s.pureTps || s.effectiveTps || 0)} | ${(s.ttftSec || 0).toFixed(2)} | ${s.cacheHitPct}% | $${(s.costUsd || 0).toFixed(4)} |`)
-          ].join('\n');
+            '| 步序 | 时间 | 模型 | 速度 (tok/s) | 首字 (s) | 缓存命中 | 等效费用 | 缓存已省 |',
+            '| --- | --- | --- | --- | --- | --- | --- | --- |',
+            ...rows.slice(0, 30).map((s) => `| #${s.stepNum} | ${s.timeLabel} | ${s.modelShort} | ${Math.round(s.pureTps || s.effectiveTps || 0)} | ${(s.ttftSec || 0).toFixed(2)} | ${s.cacheHitPct}%${s.cacheBust ? ` ⚡重置(-${s.cacheDropPct}%)` : ''} | ${fmtWbUsd(s.costUsd)} | ${fmtWbUsd(s.cacheSavedUsd)} |`)
+          ].join('\\n');
         }
         const ana = st.anaData;
         if (!ana?.ok) return '';
         const tot = ana.totals || {};
+        const filterNote = (st.anaFilterModel || st.anaFilterWorkspace)
+          ? ` | 筛选: ${[st.anaFilterModel ? `模型=${st.anaFilterModel}` : '', st.anaFilterWorkspace ? `工作区=${st.anaFilterWorkspaceLabel || st.anaFilterWorkspace}` : ''].filter(Boolean).join(' × ')}`
+          : '';
         if (format === 'csv') {
           if (st.rankTab === 'workspaces') {
-            return ['workspace,share_pct,total_tokens,cost_usd,cache_hit_pct,avg_tps,sessions,calls', ...(ana.byWorkspace || []).map((w) => `${safeCsvCell(w.workspaceName)},${w.sharePct},${w.totalTokens},${w.costUsd},${w.cacheHitPct},${w.avgTps},${w.sessions},${w.calls}`)].join('\n');
+            return [`workspace,share_pct,total_tokens,currency,cost_${colMoneySuffix},cache_saved_${colMoneySuffix},cache_hit_pct,avg_tps,sessions,calls`, ...(ana.byWorkspace || []).map((w) => `${safeCsvCell(w.workspaceName)},${w.sharePct},${w.totalTokens},${curCode},${((w.costUsd || 0) * rateMul).toFixed(4)},${((w.cacheSavedUsd || 0) * rateMul).toFixed(4)},${w.cacheHitPct},${w.avgTps},${w.sessions},${w.calls}`)].join('\\n');
           }
           if (st.rankTab === 'sessions') {
-            return ['cascade_id,title,workspace,total_tokens,cost_usd,cache_hit_pct,avg_tps,calls', ...(ana.bySession || []).map((s) => `${safeCsvCell(s.cascadeId)},${safeCsvCell(s.title)},${safeCsvCell(s.workspaceName)},${s.totalTokens},${s.costUsd},${s.cacheHitPct},${s.avgTps},${s.calls}`)].join('\n');
+            return [`cascade_id,title,workspace,total_tokens,currency,cost_${colMoneySuffix},cache_saved_${colMoneySuffix},cache_hit_pct,avg_tps,calls`, ...(ana.bySession || []).map((s) => `${safeCsvCell(s.cascadeId)},${safeCsvCell(s.title)},${safeCsvCell(s.workspaceName)},${s.totalTokens},${curCode},${((s.costUsd || 0) * rateMul).toFixed(4)},${((s.cacheSavedUsd || 0) * rateMul).toFixed(4)},${s.cacheHitPct},${s.avgTps},${s.calls}`)].join('\\n');
           }
-          return ['model,share_pct,total_tokens,input_tokens,cache_tokens,output_tokens,cost_usd,cache_hit_pct,avg_tps,avg_ttft_sec,calls', ...(ana.byModel || []).map((m) => `${safeCsvCell(m.modelShort)},${m.sharePct},${m.totalTokens},${m.inputTokens},${m.cacheReadTokens},${m.outputTokens},${m.costUsd},${m.cacheHitPct},${m.avgTps},${m.avgTtftSec},${m.calls}`)].join('\n');
+          return [`model,share_pct,total_tokens,input_tokens,cache_tokens,output_tokens,currency,cost_${colMoneySuffix},cache_saved_${colMoneySuffix},cache_hit_pct,avg_tps,avg_ttft_sec,calls`, ...(ana.byModel || []).map((m) => `${safeCsvCell(m.modelShort)},${m.sharePct},${m.totalTokens},${m.inputTokens},${m.cacheReadTokens},${m.outputTokens},${curCode},${((m.costUsd || 0) * rateMul).toFixed(4)},${((m.cacheSavedUsd || 0) * rateMul).toFixed(4)},${m.cacheHitPct},${m.avgTps},${m.avgTtftSec},${m.calls}`)].join('\\n');
         }
         return [
           `# Prism 用量统计报表 (${ana.window})`,
-          `- 总 Token: ${fmtWbTok(tot.totalTokens)} | 等效费用: $${tot.costUsd} | 缓存命中率: ${tot.cacheHitPct}% | 均速: ${tot.avgDecodeTps} tok/s | 活跃会话: ${tot.activeSessions}`,
+          `- 币种: ${curMetaNote}${filterNote} | 总 Token: ${fmtWbTok(tot.totalTokens)} | 等效费用: ${fmtWbUsd(tot.costUsd)} | 靠缓存已省: ${fmtWbUsd(tot.cacheSavedUsd)} | 缓存命中率: ${tot.cacheHitPct}% | 均速: ${tot.avgDecodeTps} tok/s | 活跃会话: ${tot.activeSessions}`,
           '',
           '## 模型排行',
-          '| 模型 | 占比 | 总 Token | 等效费用 | 缓存命中 | 均速 | 调用 |',
-          '| --- | --- | --- | --- | --- | --- | --- |',
-          ...(ana.byModel || []).map((m) => `| ${m.modelShort} | ${m.sharePct}% | ${fmtWbTok(m.totalTokens)} | $${m.costUsd} | ${m.cacheHitPct}% | ${m.avgTps} tok/s | ${m.calls} |`)
-        ].join('\n');
+          '| 模型 | 占比 | 总 Token | 等效费用 | 缓存已省 | 缓存命中 | 均速 | 调用 |',
+          '| --- | --- | --- | --- | --- | --- | --- | --- |',
+          ...(ana.byModel || []).map((m) => `| ${m.modelShort} | ${m.sharePct}% | ${fmtWbTok(m.totalTokens)} | ${fmtWbUsd(m.costUsd)} | ${fmtWbUsd(m.cacheSavedUsd)} | ${m.cacheHitPct}% | ${m.avgTps} tok/s | ${m.calls} |`)
+        ].join('\\n');
+      }
+
+      if (btnTelCurrency) {
+        btnTelCurrency.addEventListener('click', () => {
+          const next = getWbTelCurrency() === 'CNY' ? 'USD' : 'CNY';
+          if (activePrismTheme) activePrismTheme.telCurrency = next;
+          try { localStorage.setItem('ag_prism_tel_currency', next); } catch {}
+          postBridgeToMain({ type: 'set-tel-currency', currency: next });
+          syncWbTelCurrencyBtn();
+          renderTelemetryTab();
+          showToast(next === 'CNY' ? '已切换为人民币折算 (¥ · 汇率 7.25)' : '已切换为美元计价 ($)');
+        }, { signal });
       }
 
       if (btnTelSubLive) {
@@ -9564,6 +9797,49 @@
             renderTelemetryTab();
             return;
           }
+          if (t.closest('[data-wb-bust-filter]')) {
+            appState.telemetry.onlyCacheBust = !appState.telemetry.onlyCacheBust;
+            renderTelemetryTab();
+            return;
+          }
+          if (t.closest('[data-wb-clear-fmodel]')) {
+            e.stopPropagation();
+            appState.telemetry.anaFilterModel = '';
+            loadTelemetryTab({ force: false });
+            return;
+          }
+          if (t.closest('[data-wb-clear-fws]')) {
+            e.stopPropagation();
+            appState.telemetry.anaFilterWorkspace = '';
+            appState.telemetry.anaFilterWorkspaceLabel = '';
+            loadTelemetryTab({ force: false });
+            return;
+          }
+          if (t.closest('[data-wb-clear-fall]')) {
+            e.stopPropagation();
+            appState.telemetry.anaFilterModel = '';
+            appState.telemetry.anaFilterWorkspace = '';
+            appState.telemetry.anaFilterWorkspaceLabel = '';
+            loadTelemetryTab({ force: false });
+            return;
+          }
+          const fmRow = t.closest('[data-wb-filter-model]');
+          if (fmRow) {
+            const pickedModel = fmRow.getAttribute('data-wb-filter-model') || '';
+            appState.telemetry.anaFilterModel = appState.telemetry.anaFilterModel === pickedModel ? '' : pickedModel;
+            loadTelemetryTab({ force: false });
+            return;
+          }
+          const fwsRow = t.closest('[data-wb-filter-ws]');
+          if (fwsRow) {
+            const pickedWs = fwsRow.getAttribute('data-wb-filter-ws') || '';
+            const pickedWsName = fwsRow.getAttribute('data-wb-filter-ws-name') || pickedWs;
+            const isSame = appState.telemetry.anaFilterWorkspace === pickedWs || (pickedWsName && appState.telemetry.anaFilterWorkspace === pickedWsName);
+            appState.telemetry.anaFilterWorkspace = isSame ? '' : pickedWs;
+            appState.telemetry.anaFilterWorkspaceLabel = isSame ? '' : pickedWsName;
+            loadTelemetryTab({ force: false });
+            return;
+          }
           if (t.closest('[data-wb-retry-tel]')) {
             loadTelemetryTab({ force: true, userInitiated: true });
             return;
@@ -9573,6 +9849,7 @@
             appState.telemetry.cascadeId = appState.telemetry.hostActiveCascadeId || '';
             appState.telemetry.targetAgentId = 'main';
             appState.telemetry.modelFilter = 'all';
+            appState.telemetry.onlyCacheBust = false;
             loadTelemetryTab({ force: false });
             return;
           }
@@ -9582,6 +9859,7 @@
             appState.telemetry.cascadeId = jumpedId;
             appState.telemetry.userPinnedCascade = Boolean(jumpedId && jumpedId !== appState.telemetry.hostActiveCascadeId);
             appState.telemetry.targetAgentId = 'main';
+            appState.telemetry.onlyCacheBust = false;
             appState.telemetry.subView = 'live';
             loadTelemetryTab({ force: false });
           }
@@ -9595,10 +9873,12 @@
             appState.telemetry.userPinnedCascade = Boolean(picked && picked !== appState.telemetry.hostActiveCascadeId);
             appState.telemetry.targetAgentId = 'main';
             appState.telemetry.modelFilter = 'all';
+            appState.telemetry.onlyCacheBust = false;
             loadTelemetryTab({ force: false });
           } else if (t.matches('[data-wb-tel-agent]')) {
             appState.telemetry.targetAgentId = t.value || 'main';
             appState.telemetry.modelFilter = 'all';
+            appState.telemetry.onlyCacheBust = false;
             loadTelemetryTab({ force: false });
           } else if (t.matches('[data-wb-tel-mfilter]')) {
             appState.telemetry.modelFilter = t.value || 'all';
@@ -10156,7 +10436,9 @@
             showToast(`上游检查完成：重要更新 ${rep?.summary?.high ?? 0} 项 / 常规更新 ${rep?.summary?.medium ?? 0} 项`);
           } else if (act === 'radar-collapse') {
             appState.accounts.openSections.radarList = false;
+            appState.accounts.openSections.radar = false;
             appState.accounts.radarListTouchedByUser = true;
+            appState.accounts.radarTouchedByUser = true;
             renderAccounts();
           } else if (act === 'radar-copy-all-picked' || act === 'radar-copy-picked') {
             const targetKey = act === 'radar-copy-picked' ? (btn.dataset.key || '') : '';
@@ -11211,7 +11493,17 @@
         const item = appState.search.results[idx];
         if (!item) return;
         const act = actionBtn.dataset.searchAction;
-        if (act === 'copy') {
+        if (act === 'toggle-expand') {
+          if (!(appState.search.expandedIndices instanceof Set)) {
+            appState.search.expandedIndices = new Set();
+          }
+          if (appState.search.expandedIndices.has(idx)) {
+            appState.search.expandedIndices.delete(idx);
+          } else {
+            appState.search.expandedIndices.add(idx);
+          }
+          renderSearch();
+        } else if (act === 'copy') {
           const ok = await copyTextSafe(item.snippet || '');
           if (ok) flashButtonFeedback(actionBtn, '✓ 已复制', 1200);
           showToast(ok ? '已复制脱敏片段' : '复制失败', !ok);

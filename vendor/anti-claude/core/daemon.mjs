@@ -246,6 +246,7 @@ const ALLOWED_UI_MODULE_KEYS = new Set([
   'customCss',
   'customJs',
   'claudeUxStepUnfold',
+  'claudeUxTurnEndFold',
   'claudeUxCollapseAnimation',
   'claudeUxRunningTimer',
   'claudeUxContextRing',
@@ -5037,6 +5038,263 @@ export async function predictNextPromptAction(payload, opts = {}) {
   };
 }
 
+export async function enhancePromptAction(payload, opts = {}) {
+  const rawInput = typeof payload?.draft === 'string' ? payload.draft.trim() : '';
+  if (!rawInput || rawInput.length < 2) {
+    return { ok: false, error: '草稿内容过短（至少需要 2 个字符）' };
+  }
+  if (rawInput.length > 24000) {
+    return { ok: false, error: '草稿内容过长（单次润色上限 24,000 字符），请精简或转为附件后再试' };
+  }
+
+  // Redact on the complete unclipped draft so credentials cannot straddle a clip boundary
+  const preRedactedDraft = redactSensitiveOutboundText(rawInput);
+  let safeDraft = clipUtf16Safe(preRedactedDraft, 12000).trim();
+  // Guard against slicing any trailing `[REDACTED...]` marker prefix at the 12,000-char boundary
+  safeDraft = safeDraft.replace(/\[R(?:E(?:D(?:A(?:C(?:T(?:E(?:D(?:_[A-Z0-9_]*)?)?)?)?)?)?)?)?$/i, '[REDACTED]');
+  if (safeDraft.length < 2) {
+    return { ok: false, error: '草稿内容过短（至少需要 2 个字符）' };
+  }
+
+  const rawWorkspace = typeof payload?.workspaceName === 'string' ? payload.workspaceName.trim() : '';
+  const safeWorkspace = rawWorkspace
+    ? clipUtf16Safe(redactSensitiveOutboundText(clipUtf16Safe(rawWorkspace, 320)), 120)
+        .replace(/\[R(?:E(?:D(?:A(?:C(?:T(?:E(?:D(?:_[A-Z0-9_]*)?)?)?)?)?)?)?)?$/i, '[REDACTED]')
+        .replace(/[\r\n\t]+/g, ' ')
+        .trim()
+    : '';
+
+  const rawContext = typeof payload?.recentContext === 'string' ? payload.recentContext.trim() : '';
+  const safeContext = rawContext
+    ? clipUtf16Safe(redactSensitiveOutboundText(rawContext.length > 8000 ? rawContext.slice(-8000) : rawContext), 600)
+        .replace(/\[R(?:E(?:D(?:A(?:C(?:T(?:E(?:D(?:_[A-Z0-9_]*)?)?)?)?)?)?)?)?$/i, '[REDACTED]')
+        .trim()
+    : '';
+
+  const hasExplicitHubConfig = Boolean(opts.profileFile || opts.modelHubFile);
+  const profileFile = opts.profileFile || process.env.PRISM_PROFILE_PATH || PRISM_PROFILE_FILE;
+  const altProfileFile = path.join(os.homedir(), '.gemini', 'antigravity', 'prism-suite', 'prism-profile.json');
+  const hubFile = opts.modelHubFile || process.env.PRISM_MODEL_HUB_FILE || MODEL_HUB_CONFIG_FILE;
+  const env = opts.env || process.env;
+  const fetchFn = typeof opts.fetchFn === 'function' ? opts.fetchFn : fetch;
+
+  const configSources = [{ kind: 'profile', raw: readJsonOrFallback(profileFile, null) }];
+  if (!hasExplicitHubConfig && altProfileFile !== profileFile) {
+    configSources.push({ kind: 'profile-alt', raw: readJsonOrFallback(altProfileFile, null) });
+  }
+  if (!hasExplicitHubConfig) {
+    for (const wslGem of discoverWslGeminiDirs()) {
+      configSources.push({
+        kind: `wsl:${wslGem}`,
+        raw: readJsonOrFallback(path.join(wslGem, 'antigravity', 'anti-claude', 'prism-profile.json'), null)
+      });
+    }
+  }
+  configSources.push({ kind: 'legacy', raw: readJsonOrFallback(hubFile, null) });
+
+  const sysInstruction =
+    '你是资深软件工程提示词润色助手。请将用户的草稿整理为目标明确、边界清晰、可直接执行的精炼工程指令。\n' +
+    '硬性规则：\n' +
+    '1. 严格保持草稿原本的主要语言（中文草稿输出中文，英文草稿输出英文，禁止擅自跨语种翻译）；\n' +
+    '2. 100% 原样保留草稿中的所有 @文件路径、/命令、反引号代码标识符（`...` 或 ```...```）与 [REDACTED] 占位符，严禁遗漏、改写或拆分；\n' +
+    '3. 忠于原意，不捏造草稿未提及的文件、接口或技术栈，不把简短需求过度扩写为冗长套话；\n' +
+    '4. 只直接输出润色后的提示词正文，不要加任何寒暄、解释或外层 Markdown 代码块包裹。';
+
+  const contextHeader = [];
+  if (safeWorkspace) contextHeader.push(`工作区：${safeWorkspace}`);
+  if (safeContext) contextHeader.push(`近期对话背景（仅供参考，勿混入输出正文）：\n${safeContext}`);
+  const userMessage = contextHeader.length
+    ? `${contextHeader.join('\n\n')}\n\n请润色下方 <draft> 内的用户草稿（仅输出润色结果正文）：\n<draft>\n${safeDraft}\n</draft>`
+    : `<draft>\n${safeDraft}\n</draft>`;
+
+  const maxOutputTokens = Math.min(4096, Math.max(512, Math.ceil(safeDraft.length * 1.8)));
+  const draftStartsWithFence = safeDraft.trimStart().startsWith('```');
+  let sawCandidateModel = false;
+  let lastFailReason = '';
+
+  for (const { kind, raw: rawHub } of configSources) {
+    if (!rawHub || typeof rawHub !== 'object') continue;
+    const profileUpdatedAt = String(rawHub.updatedAt || '');
+    const candidates = Array.isArray(rawHub)
+      ? rawHub
+      : Array.isArray(rawHub.endpoints)
+        ? rawHub.endpoints
+        : Array.isArray(rawHub.providers)
+          ? rawHub.providers
+          : rawHub.baseUrl
+            ? [rawHub]
+            : [];
+    const topModels = Array.isArray(rawHub.models) ? rawHub.models : [];
+
+    for (const ep of candidates) {
+      if (!ep || typeof ep !== 'object' || ep.enabled === false) continue;
+      const protocol = String(ep.protocol || 'openai-chat').trim().toLowerCase();
+      const isAnthropic = protocol === 'anthropic-messages' || protocol === 'anthropic';
+      const isResponses = protocol === 'openai-responses';
+      const isOpenAiChat = !isAnthropic && !isResponses && /^openai/i.test(protocol);
+      if (!isAnthropic && !isResponses && !isOpenAiChat) continue;
+
+      const baseUrl = String(ep.baseUrl || '').trim().replace(/\/+$/, '');
+      if (!baseUrl) continue;
+      const cooldownKey = `enh:${kind}:${ep.id || baseUrl}`;
+      const cooldownUntil = daemonProviderCooldownMap.get(cooldownKey) || 0;
+      if (opts.ignoreCooldown !== true && Date.now() < cooldownUntil) continue;
+
+      const authMode = String(ep.authMode || '').trim().toLowerCase();
+      const allowKeylessLocal = Boolean(ep.allowKeyless) || authMode === 'none';
+      const envKeyName = typeof ep.apiKeyEnv === 'string' ? ep.apiKeyEnv.trim() : '';
+      const envApiKey = envKeyName && isSafeLlmApiKeyEnvName(envKeyName) ? String(env[envKeyName] || '').trim() : '';
+      const directApiKey = kind === 'legacy' && typeof ep.apiKey === 'string' ? ep.apiKey.trim() : '';
+      let vaultApiKey = '';
+      if (ep.hasVaultKey) {
+        vaultApiKey = typeof opts.vaultSecretResolver === 'function'
+          ? String((await opts.vaultSecretResolver(ep.id)) || '').trim()
+          : await resolveDaemonVaultSecret(ep.id, profileUpdatedAt);
+      }
+      const apiKey = vaultApiKey || envApiKey || directApiKey;
+      if (!apiKey && !allowKeylessLocal) continue;
+
+      const endpointUrl = isAnthropic
+        ? (/\/messages$/i.test(baseUrl) ? baseUrl : `${baseUrl}/messages`)
+        : isResponses
+          ? (/\/responses$/i.test(baseUrl) ? baseUrl : `${baseUrl}/responses`)
+          : (/\/chat\/completions$/i.test(baseUrl) ? baseUrl : `${baseUrl}/chat/completions`);
+      if (!isAllowedModelHubEndpointUrl(endpointUrl)) continue;
+
+      const rawModels = Array.isArray(ep.models)
+        ? ep.models
+        : ep.id
+          ? topModels.filter((m) => m && m.providerId === ep.id && m.enabled !== false)
+          : topModels;
+      let chosenModels = selectFastPredictionModels(rawModels, 3);
+      if (!chosenModels.length) {
+        chosenModels = selectPreferredTranslationModels(rawModels, 2);
+      }
+      if (!chosenModels.length) continue;
+      sawCandidateModel = true;
+
+      const headers = { 'Content-Type': 'application/json' };
+      if (apiKey) {
+        if (isAnthropic) {
+          headers['x-api-key'] = apiKey;
+          headers['anthropic-version'] = '2023-06-01';
+        } else {
+          headers.Authorization = `Bearer ${apiKey}`;
+        }
+      }
+
+      // Single-hop failover: try primary fast model, then at most 1 backup candidate on this provider
+      const hopModels = chosenModels.slice(0, 2);
+      let epAnyHttpOk = false;
+
+      for (const chosenModel of hopModels) {
+        const reqBody = isAnthropic
+          ? {
+              model: chosenModel,
+              max_tokens: maxOutputTokens,
+              temperature: 0.2,
+              system: sysInstruction,
+              messages: [{ role: 'user', content: userMessage }]
+            }
+          : isResponses
+            ? {
+                model: chosenModel,
+                max_output_tokens: maxOutputTokens,
+                temperature: 0.2,
+                instructions: sysInstruction,
+                input: userMessage
+              }
+            : {
+                model: chosenModel,
+                max_tokens: maxOutputTokens,
+                temperature: 0.2,
+                messages: [
+                  { role: 'system', content: sysInstruction },
+                  { role: 'user', content: userMessage }
+                ]
+              };
+
+        try {
+          const res = await fetchFn(endpointUrl, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(reqBody),
+            signal: AbortSignal.timeout(20000),
+            redirect: 'error'
+          });
+          if (!res.ok) {
+            lastFailReason = `HTTP ${res.status}`;
+            continue;
+          }
+          epAnyHttpOk = true;
+          const data = await res.json();
+          let extracted = '';
+          if (isAnthropic) {
+            if (Array.isArray(data?.content)) {
+              extracted = data.content
+                .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
+                .map((b) => b.text)
+                .join('');
+            }
+          } else if (isResponses) {
+            extracted = typeof data?.output_text === 'string'
+              ? data.output_text
+              : Array.isArray(data?.output)
+                ? data.output
+                    .flatMap((it) => (Array.isArray(it?.content) ? it.content : []))
+                    .map((c) => (typeof c?.text === 'string' ? c.text : ''))
+                    .join('')
+                : '';
+          } else {
+            extracted = String(data?.choices?.[0]?.message?.content || '');
+          }
+
+          let cleaned = String(extracted || '')
+            .replace(/<think>[\s\S]*?<\/think>/gi, '')
+            .trim();
+          cleaned = cleaned
+            .replace(/^<draft>\s*/i, '')
+            .replace(/\s*<\/draft>$/i, '')
+            .trim();
+          if (
+            !draftStartsWithFence &&
+            /^```(?:markdown|md|text|plaintext|prompt)?\r?\n([\s\S]*?)\r?\n```$/i.test(cleaned)
+          ) {
+            cleaned = cleaned
+              .replace(/^```(?:markdown|md|text|plaintext|prompt)?\r?\n([\s\S]*?)\r?\n```$/i, '$1')
+              .trim();
+          }
+
+          if (cleaned.length < 2) {
+            lastFailReason = '模型返回内容为空';
+            continue;
+          }
+          if (safeDraft.includes('[REDACTED]') && !cleaned.includes('[REDACTED]')) {
+            lastFailReason = '脱敏占位符校验未通过';
+            continue;
+          }
+
+          daemonProviderCooldownMap.delete(cooldownKey);
+          return { ok: true, enhanced: cleaned, modelId: chosenModel };
+        } catch (err) {
+          lastFailReason = err && err.name === 'TimeoutError' ? '请求超时（20s）' : '网络请求异常';
+        }
+      }
+
+      if (!epAnyHttpOk) {
+        daemonProviderCooldownMap.set(cooldownKey, Date.now() + 45_000);
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    error: sawCandidateModel
+      ? `润色服务暂时不可用（${lastFailReason || '请稍后重试'}）`
+      : '未配置可用的轻量模型，请在棱镜工作台配置模型中枢'
+  };
+}
+
 function formatLocalDateKey(ms) {
   const d = new Date(ms);
   const y = d.getFullYear();
@@ -5518,7 +5776,9 @@ async function handleProjectRpcRequest(rawPayload, callerEntry = null) {
           sidebarSessions: ['default', '10', 'all'],
           i18nExtraMode: ['off', 'zh-CN', 'zh-TW', 'en'],
           performanceMode: ['power-save', 'balanced', 'vivid'],
-          tokenUnit: ['auto', 'wan', 'kmb']
+          tokenUnit: ['auto', 'wan', 'kmb'],
+          telCurrency: ['USD', 'CNY'],
+          telCapsuleSlots: ['all', 'compact', 'minimal']
         };
         const BOOL_ALLOW = new Set([
           'showWorkbenchBtn', 'outline', 'usageExtra', 'inkStream', 'mascot', 'mascotRoam',
@@ -5528,7 +5788,7 @@ async function handleProjectRpcRequest(rawPayload, callerEntry = null) {
           'imageContextMenu', 'cleanCopy', 'sshPaste', 'inlineEditHelper',
           'sessionFork', 'composerFileDrop', 'longPasteToTxt', 'wslExplorerRevealFix', 'fastWindowRestore',
           'ignoreReducedMotion', 'opticalFacets', 'semanticAfterglow', 'compactQuotaPill',
-          'composerIntentSuggest'
+          'composerIntentSuggest', 'promptEnhancer'
         ]);
         const FONT_STR_ALLOW = new Set(['chatFontFamily', 'codeFontFamily']);
         const UNSAFE_FONT_VAL_RE = /[;{}<>\\]|\/\*|url\s*\(|expression\s*\(|@import|[\x00-\x1f\x7f]/i;
@@ -5728,6 +5988,10 @@ async function handleProjectRpcRequest(rawPayload, callerEntry = null) {
     }
     if (action === 'predictNextPrompt') {
       const result = await predictNextPromptAction(payload);
+      return { reqId, result };
+    }
+    if (action === 'enhancePrompt') {
+      const result = await enhancePromptAction(payload);
       return { reqId, result };
     }
     if (action === 'getFastWindowRestoreStatus') {

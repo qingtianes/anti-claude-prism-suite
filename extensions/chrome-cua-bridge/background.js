@@ -20,10 +20,14 @@ const LOCAL_PREFS_KEY = 'prismBrowserAutopilotPrefsV1';
 const BADGE_ARMED_TEXT = 'AUTO';
 const BADGE_MANUAL_TEXT = 'ARM';
 const BADGE_ARMED_BG = '#059669';
+const BADGE_ACTING_TEXT = 'ACT';
+const BADGE_ACTING_BG = '#D97706';
 
 /** @type {Map<number, { tabId: number, windowId: number, armedOrigin: string, url: string, title: string, armedAt: number }>} */
 const armedTabs = new Map();
 const mutedTabIds = new Set();
+const activeActCountByTab = new Map();
+const preActBadgeByTab = new Map();
 let autopilotAllTabs = true;
 let dynamicBlockedOrigins = new Set();
 let hydrated = false;
@@ -44,6 +48,149 @@ function parseSafeOrigin(rawUrl) {
   } catch {
     return '';
   }
+}
+
+const SENSITIVE_URL_PARAM_KEY_RE =
+  /^(?:access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|csrf[_-]?token|session[_-]?token|api[_-]?key|apikey|client[_-]?secret|secret|password|passwd|pwd|passcode|token|code|auth|session|sessionid|phpsessid|jsessionid|sid|sig|signature|x-amz-signature|x-amz-security-token|x-goog-signature|ticket|jwt|bearer|credential|private[_-]?key|otp|nonce)$/i;
+
+const SENSITIVE_URL_JWT_RE = /^eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\./;
+const SENSITIVE_URL_SECRET_PREFIX_RE =
+  /^(?:(?:sk|rk)[-_](?:proj[-_]|ant[-_]|live[-_]|test[-_])?[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{12,}|ya29\.[A-Za-z0-9._-]{6,}|AIza[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{10,}|AKIA[0-9A-Z]{16})(?:$|[.&?#/\s])/;
+
+function safeDecodeUrlQueryPart(raw) {
+  let cur = String(raw ?? '').replace(/\+/g, ' ');
+  for (let pass = 0; pass < 2; pass++) {
+    if (!/%[0-9A-Fa-f]{2}/.test(cur)) break;
+    try {
+      const next = decodeURIComponent(cur);
+      if (next === cur) break;
+      cur = next;
+    } catch {
+      break;
+    }
+  }
+  return cur;
+}
+
+function isSensitiveUrlParamKey(decodedKey) {
+  const k = String(decodedKey ?? '').trim();
+  if (!k) return false;
+  if (SENSITIVE_URL_PARAM_KEY_RE.test(k)) return true;
+  const parts = k.split(/[.\[\]]+/).filter((seg) => seg && !/^\d+$/.test(seg));
+  return parts.some((seg) => SENSITIVE_URL_PARAM_KEY_RE.test(seg));
+}
+
+function isSensitiveUrlParamValue(decodedVal) {
+  const v = String(decodedVal ?? '').trim();
+  if (!v || v === '[REDACTED]') return false;
+  if (/^bearer\s+\S+/i.test(v)) return true;
+  const core = v.replace(/^bearer\s+/i, '').trim();
+  return SENSITIVE_URL_JWT_RE.test(core) || SENSITIVE_URL_SECRET_PREFIX_RE.test(core);
+}
+
+function redactUrlQuerySegment(rawQuery) {
+  if (!rawQuery) return '';
+  return rawQuery
+    .split('&')
+    .map((part) => {
+      if (!part) return part;
+      const eqIdx = part.indexOf('=');
+      if (eqIdx === -1) {
+        const dec = safeDecodeUrlQueryPart(part).trim();
+        if (dec === '[REDACTED]' || isSensitiveUrlParamValue(dec)) return '[REDACTED]';
+        return part;
+      }
+      const rawKey = part.slice(0, eqIdx);
+      const rawVal = part.slice(eqIdx + 1);
+      const decKey = safeDecodeUrlQueryPart(rawKey).trim();
+      const decVal = safeDecodeUrlQueryPart(rawVal).trim();
+      if (
+        decVal === '[REDACTED]' ||
+        isSensitiveUrlParamKey(decKey) ||
+        isSensitiveUrlParamValue(decVal)
+      ) {
+        return `${rawKey}=[REDACTED]`;
+      }
+      return part;
+    })
+    .join('&');
+}
+
+function redactSingleUrlHashSegment(seg) {
+  if (!seg) return '';
+  const qIdx = seg.indexOf('?');
+  const eqIdx = seg.indexOf('=');
+  if (qIdx !== -1 && (eqIdx === -1 || qIdx < eqIdx)) {
+    const routePath = seg.slice(0, qIdx);
+    const routeQuery = seg.slice(qIdx + 1);
+    return `${routePath}?${redactUrlQuerySegment(routeQuery)}`;
+  }
+  if (seg.includes('=') || seg.includes('&')) {
+    if (seg.startsWith('!') && !seg.startsWith('!/')) {
+      return `!${redactUrlQuerySegment(seg.slice(1))}`;
+    }
+    return redactUrlQuerySegment(seg);
+  }
+  const dec = safeDecodeUrlQueryPart(seg).trim();
+  if (dec === '[REDACTED]' || isSensitiveUrlParamValue(dec)) {
+    return '[REDACTED]';
+  }
+  return seg;
+}
+
+function redactSensitiveUrlParams(rawUrl) {
+  if (rawUrl && typeof rawUrl === 'object' && typeof rawUrl.href === 'string') {
+    rawUrl = rawUrl.href;
+  }
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed === '[PROTECTED_URL]') return trimmed;
+
+  const hashIdx = trimmed.indexOf('#');
+  const beforeHash = hashIdx === -1 ? trimmed : trimmed.slice(0, hashIdx);
+  const rawHash = hashIdx === -1 ? '' : trimmed.slice(hashIdx + 1);
+
+  const queryIdx = beforeHash.indexOf('?');
+  const basePart = queryIdx === -1 ? beforeHash : beforeHash.slice(0, queryIdx);
+  const rawQuery = queryIdx === -1 ? '' : beforeHash.slice(queryIdx + 1);
+
+  let safeBase = basePart;
+  const authMatch = basePart.match(/^((?:[A-Za-z][A-Za-z0-9+.-]*:)?\/\/)([^/?#]*)(\/.*)?$/);
+  if (authMatch) {
+    const [, schemePrefix, authority, pathPart = ''] = authMatch;
+    const atIdx = authority.lastIndexOf('@');
+    if (atIdx !== -1) {
+      const userInfo = authority.slice(0, atIdx);
+      const hostPort = authority.slice(atIdx + 1);
+      if (userInfo.includes(':')) {
+        safeBase = `${schemePrefix}[REDACTED]:[REDACTED]@${hostPort}${pathPart}`;
+      } else if (userInfo.length > 0) {
+        safeBase = `${schemePrefix}[REDACTED]@${hostPort}${pathPart}`;
+      } else {
+        safeBase = `${schemePrefix}${hostPort}${pathPart}`;
+      }
+    }
+  }
+
+  safeBase = safeBase.replace(
+    /;([A-Za-z0-9_-]+)=([^/?#;]*)/g,
+    (full, k, v) => {
+      const decK = safeDecodeUrlQueryPart(k).trim();
+      const decV = safeDecodeUrlQueryPart(v).trim();
+      if (decV === '[REDACTED]' || SENSITIVE_URL_PARAM_KEY_RE.test(decK) || isSensitiveUrlParamValue(decV)) {
+        return `;${k}=[REDACTED]`;
+      }
+      return full;
+    }
+  );
+
+  const querySuffix = queryIdx === -1 ? '' : `?${redactUrlQuerySegment(rawQuery)}`;
+  const hashSuffix =
+    hashIdx === -1
+      ? ''
+      : `#${rawHash.split('#').map(redactSingleUrlHashSegment).join('#')}`;
+
+  return `${safeBase}${querySuffix}${hashSuffix}`;
 }
 
 const VAULT_TITLE_BLOCK_RE = /(?<![a-z0-9])(?:vaultwarden|bitwarden|1password|keepass|keepassxc|lastpass|dashlane|proton\s*pass|enpass)(?![a-z0-9])/i;
@@ -123,16 +270,74 @@ function checkUrlBlockReason(rawUrl, rawTitle = '') {
   return '';
 }
 
-async function setBadgeForTab(tabId, text = '') {
+async function setBadgeForTab(tabId, text = '', bgColor = BADGE_ARMED_BG) {
   try {
     await chrome.action.setBadgeText({ tabId, text });
     if (text) {
-      await chrome.action.setBadgeBackgroundColor({ tabId, color: BADGE_ARMED_BG });
+      await chrome.action.setBadgeBackgroundColor({ tabId, color: bgColor });
       if (typeof chrome.action.setBadgeTextColor === 'function') {
         await chrome.action.setBadgeTextColor({ tabId, color: '#ffffff' });
       }
     }
   } catch {}
+}
+
+async function beginActingBadge(tabId) {
+  const count = activeActCountByTab.get(tabId) || 0;
+  if (count === 0) {
+    let prevText = '';
+    try {
+      if (typeof chrome.action.getBadgeText === 'function') {
+        prevText = await chrome.action.getBadgeText({ tabId });
+      }
+    } catch {}
+    if (prevText === BADGE_ACTING_TEXT) {
+      prevText = armedTabs.has(tabId)
+        ? (autopilotAllTabs ? BADGE_ARMED_TEXT : BADGE_MANUAL_TEXT)
+        : '';
+    }
+    preActBadgeByTab.set(tabId, prevText || '');
+  }
+  activeActCountByTab.set(tabId, count + 1);
+  await setBadgeForTab(tabId, BADGE_ACTING_TEXT, BADGE_ACTING_BG);
+}
+
+async function restoreBadgeAfterAct(tabId) {
+  const nextCount = (activeActCountByTab.get(tabId) || 1) - 1;
+  if (nextCount > 0) {
+    activeActCountByTab.set(tabId, nextCount);
+    return;
+  }
+  activeActCountByTab.delete(tabId);
+  const savedPrev = preActBadgeByTab.get(tabId) || '';
+  preActBadgeByTab.delete(tabId);
+
+  let liveTab = null;
+  try {
+    liveTab = await chrome.tabs.get(tabId);
+  } catch {
+    return;
+  }
+  if (!liveTab) return;
+
+  const blockedOrInvalid =
+    mutedTabIds.has(tabId) ||
+    Boolean(checkUrlBlockReason(liveTab.url, liveTab.title)) ||
+    !parseSafeOrigin(liveTab.url);
+
+  let targetBadge = '';
+  if (!blockedOrInvalid) {
+    if (!autopilotAllTabs) {
+      targetBadge = armedTabs.has(tabId) ? BADGE_MANUAL_TEXT : '';
+    } else if (armedTabs.has(tabId) || savedPrev === BADGE_ARMED_TEXT) {
+      targetBadge = BADGE_ARMED_TEXT;
+    } else if (savedPrev === BADGE_MANUAL_TEXT) {
+      targetBadge = BADGE_MANUAL_TEXT;
+    } else {
+      targetBadge = '';
+    }
+  }
+  await setBadgeForTab(tabId, targetBadge, BADGE_ARMED_BG);
 }
 
 async function persistArmedTabs() {
@@ -166,7 +371,7 @@ async function collectAvailableTabsPayload() {
         windowId: info.windowId,
         origin: info.armedOrigin,
         armedOrigin: info.armedOrigin,
-        url: info.url,
+        url: redactSensitiveUrlParams(info.url || ''),
         title: info.title,
         active: false,
         auto: false,
@@ -195,7 +400,7 @@ async function collectAvailableTabsPayload() {
       windowId: t.windowId ?? 0,
       origin: orig,
       armedOrigin: orig,
-      url: t.url || '',
+      url: redactSensitiveUrlParams(t.url || ''),
       title: String(t.title || '').slice(0, 160),
       active: Boolean(t.active),
       auto: true,
@@ -239,7 +444,7 @@ async function ensureHydrated() {
                 tabId,
                 windowId: liveTab.windowId ?? val.windowId ?? 0,
                 armedOrigin: val.armedOrigin,
-                url: liveTab.url || val.url || '',
+                url: redactSensitiveUrlParams(liveTab.url || val.url || ''),
                 title: liveTab.title || val.title || '',
                 armedAt: Number(val.armedAt) || Date.now()
               });
@@ -440,7 +645,7 @@ async function armTabByUserGesture(tab) {
     tabId: tab.id,
     windowId: tab.windowId ?? 0,
     armedOrigin: origin,
-    url: tab.url || '',
+    url: redactSensitiveUrlParams(tab.url || ''),
     title: String(tab.title || '').slice(0, 160),
     armedAt: Date.now()
   };
@@ -466,7 +671,11 @@ async function armTabByUserGesture(tab) {
 async function ensureContentAgentLoaded(tabId) {
   const probe = await chrome.scripting.executeScript({
     target: { tabId },
-    func: () => Boolean(window.__prismCuaContentAgent && window.__prismCuaContentAgent.version === '1.0.0')
+    func: () => Boolean(
+      window.__prismCuaContentAgent &&
+      window.__prismCuaContentAgent.version === '1.0.0' &&
+      typeof window.__prismCuaContentAgent.startElementPicker === 'function'
+    )
   });
   const alreadyLoaded = Boolean(probe && probe[0] && probe[0].result === true);
   if (!alreadyLoaded) {
@@ -532,7 +741,7 @@ async function verifyArmedTabLive(requestedTabId) {
         tabId: targetTabId,
         windowId: liveTab.windowId ?? 0,
         armedOrigin: liveOrigin,
-        url: liveTab.url || '',
+        url: redactSensitiveUrlParams(liveTab.url || ''),
         title: String(liveTab.title || '').slice(0, 160),
         auto: true,
         armedAt: Date.now()
@@ -577,7 +786,7 @@ async function verifyArmedTabLive(requestedTabId) {
     return { ok: false, code: 'TAB_CLOSED', error: `标签页 #${targetTabId} 已关闭，已自动解除授权` };
   }
 
-  const blockReason = checkUrlBlockReason(liveTab.url);
+  const blockReason = checkUrlBlockReason(liveTab.url, liveTab.title);
   if (blockReason) {
     await disarmSingleTab(targetTabId, { reason: 'blocked_url' });
     return { ok: false, code: 'BLOCKED_URL_DISARMED', error: `${blockReason}（已自动撤权）` };
@@ -736,6 +945,9 @@ async function handleNativeMessage(msg) {
     });
     const obs = (execRes && execRes[0] && execRes[0].result) || { ok: false, error: '无法读取页面无障碍快照' };
     obs.tabId = tabId;
+    if (obs && typeof obs.url === 'string') {
+      obs.url = redactSensitiveUrlParams(obs.url);
+    }
 
     const wantsScreenshot =
       mode === 'screenshot' ||
@@ -772,106 +984,118 @@ async function handleNativeMessage(msg) {
     }
 
     const { tabId, armedEntry } = check;
-    await ensureContentAgentLoaded(tabId);
-    const rawStep = msg.step || payload.step || payload || {};
-    const step = {
-      ...rawStep,
-      expectedOrigin: armedEntry.armedOrigin,
-      armedOrigin: armedEntry.armedOrigin
-    };
+    await beginActingBadge(tabId);
+    try {
+      await ensureContentAgentLoaded(tabId);
+      const rawStep = msg.step || payload.step || payload || {};
+      const step = {
+        ...rawStep,
+        expectedOrigin: armedEntry.armedOrigin,
+        armedOrigin: armedEntry.armedOrigin
+      };
 
-    if (step.__brokerInjectedVault && typeof step.__brokerInjectedVault === 'object') {
-      let freshTab = null;
-      try {
-        freshTab = await chrome.tabs.get(tabId);
-      } catch {}
-      const freshOrigin = parseSafeOrigin(freshTab?.url || '').toLowerCase();
-      const expectedVaultOrigin = String(step.__brokerInjectedVault.origin || '').toLowerCase();
-      if (
-        !freshTab ||
-        freshTab.pendingUrl ||
-        checkUrlBlockReason(freshTab.url || '', freshTab.title || '') ||
-        !expectedVaultOrigin ||
-        freshOrigin !== expectedVaultOrigin
-      ) {
-        postNativeSafe({
-          type: 'cmd_result',
-          id: reqId,
-          requestId: reqId,
-          ok: false,
-          result: {
+      if (step.__brokerInjectedVault && typeof step.__brokerInjectedVault === 'object') {
+        let freshTab = null;
+        try {
+          freshTab = await chrome.tabs.get(tabId);
+        } catch {}
+        const freshOrigin = parseSafeOrigin(freshTab?.url || '').toLowerCase();
+        const expectedVaultOrigin = String(step.__brokerInjectedVault.origin || '').toLowerCase();
+        if (
+          !freshTab ||
+          freshTab.pendingUrl ||
+          checkUrlBlockReason(freshTab.url || '', freshTab.title || '') ||
+          !expectedVaultOrigin ||
+          freshOrigin !== expectedVaultOrigin
+        ) {
+          postNativeSafe({
+            type: 'cmd_result',
+            id: reqId,
+            requestId: reqId,
             ok: false,
-            code: 'ORIGIN_MISMATCH',
-            error: '盲注安全闸门：检测到目标标签页发生跳转或域不匹配，已在进入页面脚本前阻断凭据投递'
-          }
-        });
+            result: {
+              ok: false,
+              code: 'ORIGIN_MISMATCH',
+              error: '盲注安全闸门：检测到目标标签页发生跳转或域不匹配，已在进入页面脚本前阻断凭据投递'
+            }
+          });
+          return;
+        }
+      }
+
+      const execRes = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: (s) => window.__prismCuaContentAgent.act(s),
+        args: [step]
+      });
+      const actOut = (execRes && execRes[0] && execRes[0].result) || { ok: false, error: '页面动作执行未返回结果' };
+      actOut.tabId = tabId;
+      if (typeof actOut.url === 'string') {
+        actOut.url = redactSensitiveUrlParams(actOut.url);
+      }
+      if (actOut.code === 'ORIGIN_MISMATCH') {
+        postNativeSafe({ type: 'cmd_result', id: reqId, requestId: reqId, ok: false, result: actOut });
         return;
       }
-    }
 
-    const execRes = await chrome.scripting.executeScript({
-      target: { tabId },
-      func: (s) => window.__prismCuaContentAgent.act(s),
-      args: [step]
-    });
-    const actOut = (execRes && execRes[0] && execRes[0].result) || { ok: false, error: '页面动作执行未返回结果' };
-    actOut.tabId = tabId;
-    if (actOut.code === 'ORIGIN_MISMATCH') {
-      postNativeSafe({ type: 'cmd_result', id: reqId, requestId: reqId, ok: false, result: actOut });
+      try {
+        const postTab = await chrome.tabs.get(tabId);
+        const postOrigin = parseSafeOrigin(postTab.url);
+        const postBlocked = checkUrlBlockReason(postTab.url, postTab.title);
+        if (!postOrigin || postBlocked) {
+          if (!autopilotAllTabs) {
+            await disarmSingleTab(tabId, { reason: 'blocked_after_act' });
+          }
+          actOut.disarmedOnOriginChange = true;
+        } else if (!autopilotAllTabs && postOrigin !== armedEntry.armedOrigin) {
+          await disarmSingleTab(tabId, { reason: 'origin_changed_after_act' });
+          actOut.disarmedOnOriginChange = true;
+        } else if (step.includeSnapshot !== false && actOut.ok) {
+          try {
+            await ensureContentAgentLoaded(tabId);
+            const snapRes = await chrome.scripting.executeScript({
+              target: { tabId },
+              func: (expectedOrig) => window.__prismCuaContentAgent.observe({
+                mode: 'compact',
+                maxElements: 120,
+                expectedOrigin: expectedOrig,
+                armedOrigin: expectedOrig
+              }),
+              args: [postOrigin]
+            });
+            if (snapRes && snapRes[0] && snapRes[0].result?.ok) {
+              const snap = snapRes[0].result;
+              if (typeof snap.url === 'string') {
+                snap.url = redactSensitiveUrlParams(snap.url);
+              }
+              actOut.snapshot = snap;
+            }
+          } catch {}
+        }
+
+        const curtainActive = Boolean(actOut.blindCurtainActive || actOut.snapshot?.blindCurtainActive);
+        if ((step.screenshot || msg.includeScreenshot || payload.includeScreenshot) && actOut.ok && !actOut.disarmedOnOriginChange) {
+          if (curtainActive) {
+            actOut.screenshotNote = '盲注防窥帘生效中：离开登录页前已自动禁止截图回读';
+          } else {
+            const shot = await maybeCaptureArmedScreenshot(postTab);
+            if (shot.dataUrl) {
+              actOut.screenshotDataUrl = shot.dataUrl;
+              actOut.screenshotBase64 = shot.dataUrl.replace(/^data:[^;]+;base64,/, '');
+              actOut.mimeType = 'image/jpeg';
+            }
+          }
+        }
+        await sendSyncArmedTabs();
+      } catch {
+        await disarmSingleTab(tabId, { reason: 'tab_closed_after_act' });
+      }
+
+      postNativeSafe({ type: 'cmd_result', id: reqId, requestId: reqId, ok: Boolean(actOut.ok), result: actOut });
       return;
+    } finally {
+      await restoreBadgeAfterAct(tabId);
     }
-
-    try {
-      const postTab = await chrome.tabs.get(tabId);
-      const postOrigin = parseSafeOrigin(postTab.url);
-      const postBlocked = checkUrlBlockReason(postTab.url, postTab.title);
-      if (!postOrigin || postBlocked) {
-        if (!autopilotAllTabs) {
-          await disarmSingleTab(tabId, { reason: 'blocked_after_act' });
-        }
-        actOut.disarmedOnOriginChange = true;
-      } else if (!autopilotAllTabs && postOrigin !== armedEntry.armedOrigin) {
-        await disarmSingleTab(tabId, { reason: 'origin_changed_after_act' });
-        actOut.disarmedOnOriginChange = true;
-      } else if (step.includeSnapshot !== false && actOut.ok) {
-        try {
-          await ensureContentAgentLoaded(tabId);
-          const snapRes = await chrome.scripting.executeScript({
-            target: { tabId },
-            func: (expectedOrig) => window.__prismCuaContentAgent.observe({
-              mode: 'compact',
-              maxElements: 120,
-              expectedOrigin: expectedOrig,
-              armedOrigin: expectedOrig
-            }),
-            args: [postOrigin]
-          });
-          if (snapRes && snapRes[0] && snapRes[0].result?.ok) {
-            actOut.snapshot = snapRes[0].result;
-          }
-        } catch {}
-      }
-
-      const curtainActive = Boolean(actOut.blindCurtainActive || actOut.snapshot?.blindCurtainActive);
-      if ((step.screenshot || msg.includeScreenshot || payload.includeScreenshot) && actOut.ok && !actOut.disarmedOnOriginChange) {
-        if (curtainActive) {
-          actOut.screenshotNote = '盲注防窥帘生效中：离开登录页前已自动禁止截图回读';
-        } else {
-          const shot = await maybeCaptureArmedScreenshot(postTab);
-          if (shot.dataUrl) {
-            actOut.screenshotDataUrl = shot.dataUrl;
-            actOut.screenshotBase64 = shot.dataUrl.replace(/^data:[^;]+;base64,/, '');
-            actOut.mimeType = 'image/jpeg';
-          }
-        }
-      }
-      await sendSyncArmedTabs();
-    } catch {
-      await disarmSingleTab(tabId, { reason: 'tab_closed_after_act' });
-    }
-
-    postNativeSafe({ type: 'cmd_result', id: reqId, requestId: reqId, ok: Boolean(actOut.ok), result: actOut });
-    return;
   }
 
   if (reqId !== undefined) {
@@ -934,6 +1158,8 @@ async function probeNativeHostTransient() {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   mutedTabIds.delete(tabId);
+  activeActCountByTab.delete(tabId);
+  preActBadgeByTab.delete(tabId);
   ensureHydrated()
     .then(() => {
       if (armedTabs.has(tabId)) {
@@ -978,13 +1204,15 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
           await disarmSingleTab(tabId, { reason: 'origin_changed' });
           return;
         }
-        if (candidateUrl) entry.url = candidateUrl;
+        if (candidateUrl) entry.url = redactSensitiveUrlParams(candidateUrl);
       }
       if (typeof changeInfo.title === 'string') {
         entry.title = changeInfo.title.slice(0, 160);
       }
       if (changeInfo.status === 'complete' || changeInfo.url || changeInfo.title) {
-        await setBadgeForTab(tabId, BADGE_MANUAL_TEXT);
+        if (!activeActCountByTab.has(tabId)) {
+          await setBadgeForTab(tabId, BADGE_MANUAL_TEXT);
+        }
         await persistArmedTabs();
         await sendSyncArmedTabs();
       }
@@ -1092,7 +1320,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           ? {
               tabId,
               title: activeTab.title || '',
-              url,
+              url: redactSensitiveUrlParams(url),
               origin,
               blockReason,
               isMuted,
@@ -1132,6 +1360,39 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const res = await armTabByUserGesture(activeTab);
         sendResponse({ ...res, isArmed: Boolean(res.ok) });
       }
+      return;
+    }
+
+    if (msg.type === 'popup_start_picker') {
+      const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!activeTab || !Number.isInteger(activeTab.id) || activeTab.id <= 0) {
+        sendResponse({ ok: false, error: '未找到当前活跃标签页' });
+        return;
+      }
+      const blockReason = checkUrlBlockReason(activeTab.url || '', activeTab.title || '');
+      if (blockReason) {
+        sendResponse({ ok: false, blocked: true, error: blockReason });
+        return;
+      }
+      const origin = parseSafeOrigin(activeTab.url || '');
+      if (!origin) {
+        sendResponse({ ok: false, blocked: true, error: '仅支持在普通 http/https 网页点选元素' });
+        return;
+      }
+      await ensureContentAgentLoaded(activeTab.id);
+      await chrome.scripting.executeScript({
+        target: { tabId: activeTab.id },
+        func: () => {
+          if (
+            window.__prismCuaContentAgent &&
+            typeof window.__prismCuaContentAgent.startElementPicker === 'function'
+          ) {
+            return window.__prismCuaContentAgent.startElementPicker();
+          }
+          return { ok: false, error: '页面内容代理尚未就绪' };
+        }
+      });
+      sendResponse({ ok: true });
       return;
     }
 

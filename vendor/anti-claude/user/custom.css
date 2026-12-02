@@ -398,6 +398,7 @@ div[contenteditable="true"] :is(p, span, div, li),
     .ag-claude-todo-badge,
     .ag-ux-tt-badge,
     .ag-claude-folder-badge,
+    .ag-claude-row-pending-pill,
     .ag-claude-inline-file-chip,
     .ag-claude-inline-btn,
     [data-uri^="slashCommand:"]
@@ -2700,22 +2701,41 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) .ag-claude-inline-btn[data
 /* ============================================================================
  * 3.13 侧边栏增强：折叠项目状态聚合角标 & 顶部「最近对话 (Recents)」
  * ============================================================================ */
+@keyframes agPendingBreath {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.68;
+  }
+}
+
 .ag-claude-folder-badges {
   position: absolute !important;
   right: 8px !important;
   top: 50% !important;
-  transform: translateY(-50%) !important;
+  transform: translate3d(0, -50%, 0) !important;
   display: inline-flex !important;
   align-items: center !important;
   gap: 6px !important;
   pointer-events: none !important;
   z-index: 2 !important;
-  transition: opacity 140ms ease !important;
+  transition: opacity 140ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
-:is(.group\/header:hover, .group\/header:focus-within) .ag-claude-folder-badges,
-button[data-testid="project-header"]:is(:hover, :focus-visible) ~ .ag-claude-folder-badges {
+/* Hovering project headers only hides non-pending badges; pending badges stay visible & shift left if action buttons appear */
+:is(.group\/header:hover, .group\/header:focus-within) .ag-claude-folder-badges:not(:has(.ag-claude-folder-badge[data-kind="pending"])),
+button[data-testid="project-header"]:is(:hover, :focus-visible) ~ .ag-claude-folder-badges:not(:has(.ag-claude-folder-badge[data-kind="pending"])) {
   opacity: 0 !important;
+}
+
+:is(.group\/header:hover, .group\/header:focus-within) .ag-claude-folder-badges:has(.ag-claude-folder-badge[data-kind="pending"]) .ag-claude-folder-badge:not([data-kind="pending"]),
+button[data-testid="project-header"]:is(:hover, :focus-visible) ~ .ag-claude-folder-badges:has(.ag-claude-folder-badge[data-kind="pending"]) .ag-claude-folder-badge:not([data-kind="pending"]) {
+  display: none !important;
+}
+
+:is(.group\/header:hover, .group\/header:focus-within):has(button ~ button) .ag-claude-folder-badges:has(.ag-claude-folder-badge[data-kind="pending"]) {
+  transform: translate3d(-44px, -50%, 0) !important;
 }
 
 .ag-claude-folder-badge {
@@ -2733,14 +2753,101 @@ button[data-testid="project-header"]:is(:hover, :focus-visible) ~ .ag-claude-fol
   color: #9A9994 !important;
 }
 
-html:not([data-ag-theme-mode="dark"]) body:not(.dark) .ag-claude-folder-badge[data-kind="pending"] {
-  color: #C97A2B !important;
-  font-weight: 500 !important;
+.ag-claude-folder-badge[data-kind="pending"],
+.ag-claude-row-pending-pill {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 3.5px !important;
+  height: 19px !important;
+  padding: 0 6.5px !important;
+  border-radius: 999px !important;
+  font-family: var(--font-sans) !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  line-height: 1 !important;
+  font-variant-numeric: tabular-nums !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+  pointer-events: none !important;
+  user-select: none !important;
+  will-change: opacity;
+  animation: agPendingBreath 2.35s ease-in-out infinite !important;
 }
 
-:is(html[data-ag-theme-mode="dark"] body, body.dark) .ag-claude-folder-badge[data-kind="pending"] {
-  color: #E5994B !important;
-  font-weight: 500 !important;
+.ag-claude-row-pending-pill svg,
+.ag-claude-folder-badge[data-kind="pending"] svg {
+  flex-shrink: 0 !important;
+}
+
+html:not([data-ag-theme-mode="dark"]) body:not(.dark) :is(.ag-claude-folder-badge[data-kind="pending"], .ag-claude-row-pending-pill),
+html:not([data-ag-theme-mode="dark"]) body:not(.dark) #ag-claude-recent-section .ag-recent-side .ag-claude-row-pending-pill,
+html:not([data-ag-theme-mode="dark"]) body:not(.dark) #ag-claude-recent-section .ag-recent-side .ag-claude-row-pending-pill span {
+  color: #B45309 !important;
+  background-color: rgba(245, 158, 11, 0.14) !important;
+  border: 1px solid rgba(217, 119, 6, 0.34) !important;
+  box-shadow: 0 1px 2px rgba(180, 83, 9, 0.06) !important;
+  font-weight: 600 !important;
+  font-size: 11px !important;
+}
+
+html:not([data-ag-theme-mode="dark"]) body:not(.dark) #ag-claude-recent-section .ag-recent-side .ag-claude-row-pending-pill span {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+:is(html[data-ag-theme-mode="dark"] body, body.dark) :is(.ag-claude-folder-badge[data-kind="pending"], .ag-claude-row-pending-pill),
+:is(html[data-ag-theme-mode="dark"] body, body.dark) #ag-claude-recent-section .ag-recent-side .ag-claude-row-pending-pill,
+:is(html[data-ag-theme-mode="dark"] body, body.dark) #ag-claude-recent-section .ag-recent-side .ag-claude-row-pending-pill span {
+  color: #FBBF24 !important;
+  background-color: rgba(245, 158, 11, 0.16) !important;
+  border: 1px solid rgba(251, 191, 36, 0.32) !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24) !important;
+  font-weight: 600 !important;
+  font-size: 11px !important;
+}
+
+:is(html[data-ag-theme-mode="dark"] body, body.dark) #ag-claude-recent-section .ag-recent-side .ag-claude-row-pending-pill span {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+/* Native expanded & pinned sidebar rows: mount amber pending pill flush-right and gracefully shift left on hover */
+:is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-ag-pending-subkind] {
+  position: relative !important;
+}
+
+:is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-ag-pending-subkind] :is(a[href], .flex-col) {
+  padding-right: 60px !important;
+}
+
+.ag-claude-row-pending-pill[data-ag-native-row="1"] {
+  position: absolute !important;
+  right: 8px !important;
+  top: 50% !important;
+  transform: translate3d(0, -50%, 0) !important;
+  z-index: 3 !important;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease !important;
+}
+
+:is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-ag-pending-subkind]:is(:hover, :focus-within):has(button, .agy-row-actions) > .ag-claude-row-pending-pill[data-ag-native-row="1"] {
+  opacity: 1 !important;
+  transform: translate3d(-26px, -50%, 0) !important;
+}
+
+:is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-ag-pending-subkind]:is(:hover, :focus-within):has(button ~ button) > .ag-claude-row-pending-pill[data-ag-native-row="1"] {
+  opacity: 1 !important;
+  transform: translate3d(-48px, -50%, 0) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ag-claude-folder-badge[data-kind="pending"],
+  .ag-claude-row-pending-pill {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 .ag-claude-unread-dot {
@@ -2837,9 +2944,17 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) .ag-claude-folder-badge[da
   overscroll-behavior: auto !important;
 }
 
+[data-ag-sb-unified="pinned"][data-testid="conversation-list-sidebar"],
 [data-ag-sb-unified="pinned"] [data-testid="conversation-list-sidebar"] {
+  overflow: hidden !important;
   overflow: clip !important;
   overscroll-behavior: auto !important;
+  mask-image: none !important;
+  -webkit-mask-image: none !important;
+}
+
+[data-ag-sb-unified="pinned"] [data-testid="bottom-sticky-shelves"] {
+  display: none !important;
 }
 
 /* 侧栏顶部「置顶对话」统一为单行紧凑行高：隐藏「📁 所属项目」第二行，保持与「最近对话」一致（悬停仍可看所属项目） */
@@ -2890,6 +3005,14 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) .ag-claude-folder-badge[da
   gap: 5px !important;
 }
 
+#ag-claude-recent-section .ag-recent-hdr-actions {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 2px !important;
+  margin-right: 2px !important;
+  flex-shrink: 0 !important;
+}
+
 #ag-claude-recent-section .ag-recent-new-btn {
   width: 22px !important;
   height: 22px !important;
@@ -2902,14 +3025,31 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) .ag-claude-folder-badge[da
   align-items: center !important;
   justify-content: center !important;
   cursor: pointer !important;
-  transition: background-color 110ms ease, color 110ms ease !important;
+  transition: background-color 110ms cubic-bezier(0.23, 1, 0.32, 1), color 110ms cubic-bezier(0.23, 1, 0.32, 1), transform 120ms cubic-bezier(0.23, 1, 0.32, 1) !important;
+}
+
+#ag-claude-recent-section .ag-recent-hdr-actions .ag-recent-new-btn {
+  margin-right: 0 !important;
+}
+
+#ag-claude-recent-section .ag-recent-new-btn:active,
+#ag-claude-recent-section .ag-recent-act-btn:active {
+  transform: scale(0.95) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #ag-claude-recent-section .ag-recent-new-btn:active,
+  #ag-claude-recent-section .ag-recent-act-btn:active {
+    transform: none !important;
+  }
 }
 
 html:not([data-ag-theme-mode="dark"]) body:not(.dark) #ag-claude-recent-section .ag-recent-new-btn {
   color: #8E8D88 !important;
 }
 
-html:not([data-ag-theme-mode="dark"]) body:not(.dark) #ag-claude-recent-section .ag-recent-new-btn:hover {
+html:not([data-ag-theme-mode="dark"]) body:not(.dark) #ag-claude-recent-section .ag-recent-new-btn:hover,
+html:not([data-ag-theme-mode="dark"]) body:not(.dark) #ag-claude-recent-section .ag-recent-archive-toggle[data-active="true"] {
   background-color: #EFEFED !important;
   color: #191918 !important;
 }
@@ -2918,9 +3058,14 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) #ag-claude-recent-section 
   color: #8E8D88 !important;
 }
 
-:is(html[data-ag-theme-mode="dark"] body, body.dark) #ag-claude-recent-section .ag-recent-new-btn:hover {
+:is(html[data-ag-theme-mode="dark"] body, body.dark) #ag-claude-recent-section .ag-recent-new-btn:hover,
+:is(html[data-ag-theme-mode="dark"] body, body.dark) #ag-claude-recent-section .ag-recent-archive-toggle[data-active="true"] {
   background-color: rgba(255, 255, 255, 0.08) !important;
   color: #ECECEA !important;
+}
+
+:is(html[data-ag-theme-mode="dark"] body, body.dark) #ag-claude-recent-section .ag-recent-archive-toggle[data-active="true"] {
+  background-color: #2F2F2D !important;
 }
 
 #ag-claude-recent-section .ag-recent-hdr,
@@ -3133,13 +3278,13 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) #ag-claude-recent-section 
   flex-shrink: 0 !important;
 }
 
-#ag-claude-recent-section[data-mode="unified"] .ag-recent-row:not([data-renaming="true"]):hover .ag-recent-side,
-#ag-claude-recent-section[data-mode="unified"] .ag-recent-row:not([data-renaming="true"]):focus-within .ag-recent-side {
+:is(#ag-claude-recent-section[data-mode="unified"], #ag-claude-recent-section[data-archived="true"]) .ag-recent-row:not([data-renaming="true"]):not([data-ag-pending-subkind]):hover .ag-recent-side,
+:is(#ag-claude-recent-section[data-mode="unified"], #ag-claude-recent-section[data-archived="true"]) .ag-recent-row:not([data-renaming="true"]):not([data-ag-pending-subkind]):focus-within .ag-recent-side {
   display: none !important;
 }
 
-#ag-claude-recent-section[data-mode="unified"] .ag-recent-row:not([data-renaming="true"]):hover .ag-recent-actions,
-#ag-claude-recent-section[data-mode="unified"] .ag-recent-row:not([data-renaming="true"]):focus-within .ag-recent-actions {
+:is(#ag-claude-recent-section[data-mode="unified"], #ag-claude-recent-section[data-archived="true"]) .ag-recent-row:not([data-renaming="true"]):hover .ag-recent-actions,
+:is(#ag-claude-recent-section[data-mode="unified"], #ag-claude-recent-section[data-archived="true"]) .ag-recent-row:not([data-renaming="true"]):focus-within .ag-recent-actions {
   display: inline-flex !important;
 }
 
@@ -3202,6 +3347,35 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) #ag-claude-recent-section 
   padding: 8px !important;
   font-size: 12.5px !important;
   color: #8E8D88 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+}
+
+#ag-claude-recent-section .ag-recent-empty-back {
+  padding: 2px 6px !important;
+  height: 22px !important;
+  border: none !important;
+  border-radius: 6px !important;
+  background: transparent !important;
+  font-family: var(--font-sans) !important;
+  font-size: 12px !important;
+  line-height: 16px !important;
+  color: #8E8D88 !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+  transition: background-color 110ms cubic-bezier(0.23, 1, 0.32, 1), color 110ms cubic-bezier(0.23, 1, 0.32, 1) !important;
+}
+
+html:not([data-ag-theme-mode="dark"]) body:not(.dark) #ag-claude-recent-section .ag-recent-empty-back:hover {
+  background-color: #EFEFED !important;
+  color: #191918 !important;
+}
+
+:is(html[data-ag-theme-mode="dark"] body, body.dark) #ag-claude-recent-section .ag-recent-empty-back:hover {
+  background-color: rgba(255, 255, 255, 0.08) !important;
+  color: #ECECEA !important;
 }
 
 /* 右键 / ⋯ 对话与项目操作浮动菜单 */
@@ -7839,5 +8013,97 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) [data-testid="overview-pan
   color: var(--ag-ov-muted);
   opacity: 0.85;
   line-height: 1.1;
+}
+
+/* 归档对话底部提示栏「恢复 / Restore」按钮前置取消归档图标（纯 CSS mask-image，零 DOM 子节点侵入，兼容 i18n 文本双向切换） */
+button[data-ag-archived-restore-btn="1"] {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 5px !important;
+  padding-left: 8px !important;
+  padding-right: 10px !important;
+  transition: background-color 120ms cubic-bezier(0.23, 1, 0.32, 1), color 120ms cubic-bezier(0.23, 1, 0.32, 1), transform 120ms cubic-bezier(0.23, 1, 0.32, 1) !important;
+}
+
+button[data-ag-archived-restore-btn="1"]:active {
+  transform: scale(0.97) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button[data-ag-archived-restore-btn="1"]:active {
+    transform: none !important;
+  }
+}
+
+button[data-ag-archived-restore-btn="1"]::before {
+  content: "" !important;
+  display: inline-block !important;
+  width: 14px !important;
+  height: 14px !important;
+  flex-shrink: 0 !important;
+  background-color: currentColor !important;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2.2' y='3' width='11.6' height='2.8' rx='0.8'/%3E%3Cpath d='M3.2 5.8v6.4a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1V5.8'/%3E%3Cpath d='M8 11.2V7.2'/%3E%3Cpath d='M6.3 8.8L8 7.1l1.7 1.7'/%3E%3C/svg%3E") !important;
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2.2' y='3' width='11.6' height='2.8' rx='0.8'/%3E%3Cpath d='M3.2 5.8v6.4a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1V5.8'/%3E%3Cpath d='M8 11.2V7.2'/%3E%3Cpath d='M6.3 8.8L8 7.1l1.7 1.7'/%3E%3C/svg%3E") !important;
+  -webkit-mask-repeat: no-repeat !important;
+  mask-repeat: no-repeat !important;
+  -webkit-mask-position: center !important;
+  mask-position: center !important;
+  -webkit-mask-size: contain !important;
+  mask-size: contain !important;
+}
+
+/* Codex-style end-of-turn process fold (when claudeUxTurnEndFold is enabled) */
+[data-ag-proc-hidden="true"] {
+  display: none !important;
+}
+
+.ag-turn-proc-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0 0 6px 2px;
+  padding: 3px 8px 3px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground, #787774);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.ag-turn-proc-bar span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ag-turn-proc-bar:hover {
+  color: var(--foreground, #191918);
+  background-color: rgba(0, 0, 0, 0.04);
+}
+
+:is(html[data-ag-theme-mode="dark"] body, body.dark) .ag-turn-proc-bar:hover {
+  color: var(--foreground, #ECECEC);
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+.ag-turn-proc-bar svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ag-turn-proc-bar[aria-expanded="true"] svg {
+  transform: rotate(90deg);
 }
 

@@ -44,7 +44,8 @@
     fastWindowRestore: false,
     i18nExtraMode: 'off',
     inlineEditHelper: true,
-    sessionFork: true
+    sessionFork: true,
+    promptEnhancer: true
   });
 
   const VALID_I18N_MODES = new Set(['off', 'zh-CN', 'zh-TW', 'en']);
@@ -897,8 +898,26 @@
         fastWindowRestore: p.fastWindowRestore === true,
         i18nExtraMode: i18nMode,
         inlineEditHelper: p.inlineEditHelper !== false,
-        sessionFork: p.sessionFork !== false
+        sessionFork: p.sessionFork !== false,
+        promptEnhancer: p.promptEnhancer !== false
       };
+    }
+
+    const DRAFT_UNDO_MAX = 5;
+    const draftUndoStack = [];
+    let suppressNextSendUndoClear = false;
+    let enhanceReqToken = null;
+    let pendingForkPrefill = null;
+
+    addCleanup(() => {
+      draftUndoStack.length = 0;
+      enhanceReqToken = null;
+      pendingForkPrefill = null;
+    });
+
+    function getActiveInputBox() {
+      return (typeof bus.getInputBoxEl === 'function' && bus.getInputBoxEl())
+        || document.getElementById('antigravity.agentSidePanelInputBox');
     }
 
     function getViewport() {
@@ -927,10 +946,127 @@
       return String(editor.innerText || editor.textContent || '').trim();
     }
 
+    function getComposerRawDraft(editorEl = null) {
+      const editor = editorEl || getComposerEditor();
+      if (!editor) return '';
+      if (editor.tagName === 'TEXTAREA' || editor.tagName === 'INPUT') {
+        return String(editor.value || '');
+      }
+      return String(editor.innerText || editor.textContent || '').replace(/\r\n/g, '\n').replace(/\n$/, '');
+    }
+
+    function isLexicalEditorInstance(ed) {
+      return Boolean(
+        ed &&
+        typeof ed === 'object' &&
+        typeof ed.getEditorState === 'function' &&
+        typeof ed.update === 'function'
+      );
+    }
+
+    function extractLexicalFromCandidate(cand) {
+      if (!cand || typeof cand !== 'object') return null;
+      if (isLexicalEditorInstance(cand)) return cand;
+      if (cand.lexicalRef && isLexicalEditorInstance(cand.lexicalRef.current)) {
+        return cand.lexicalRef.current;
+      }
+      if (
+        cand.inputBoxRef &&
+        cand.inputBoxRef.current &&
+        cand.inputBoxRef.current.lexicalRef &&
+        isLexicalEditorInstance(cand.inputBoxRef.current.lexicalRef.current)
+      ) {
+        return cand.inputBoxRef.current.lexicalRef.current;
+      }
+      if (
+        cand.value &&
+        cand.value.inputBoxRef &&
+        cand.value.inputBoxRef.current &&
+        cand.value.inputBoxRef.current.lexicalRef &&
+        isLexicalEditorInstance(cand.value.inputBoxRef.current.lexicalRef.current)
+      ) {
+        return cand.value.inputBoxRef.current.lexicalRef.current;
+      }
+      if (isLexicalEditorInstance(cand.editor)) return cand.editor;
+      return null;
+    }
+
+    function resolveComposerLexicalEditor(editorEl = null) {
+      const target = editorEl || getComposerEditor();
+      if (!target) return null;
+      if (isLexicalEditorInstance(target.__lexicalEditor)) return target.__lexicalEditor;
+      const lexHost = typeof target.closest === 'function'
+        ? target.closest('[data-lexical-editor="true"], [contenteditable="true"]')
+        : null;
+      if (lexHost && isLexicalEditorInstance(lexHost.__lexicalEditor)) {
+        return lexHost.__lexicalEditor;
+      }
+
+      const seeds = [target];
+      const box = typeof target.closest === 'function'
+        ? target.closest('[id="antigravity.agentSidePanelInputBox"], .surface-composer-card, [data-testid="agent-input-box"]')
+        : getActiveInputBox();
+      if (box && box !== target) seeds.push(box);
+
+      for (let s = 0; s < seeds.length; s++) {
+        let f = getActiveFiberNode(seeds[s]);
+        for (let depth = 0; f && depth < 50; depth++, f = f.return) {
+          const fromProps = extractLexicalFromCandidate(f.memoizedProps);
+          if (fromProps) return fromProps;
+          const fromState = extractLexicalFromCandidate(f.stateNode);
+          if (fromState) return fromState;
+          let ctx = f.dependencies && f.dependencies.firstContext;
+          let ctxGuard = 0;
+          while (ctx && ctxGuard++ < 24) {
+            const fromCtx = extractLexicalFromCandidate(ctx.memoizedValue);
+            if (fromCtx) return fromCtx;
+            ctx = ctx.next;
+          }
+        }
+      }
+      return null;
+    }
+
     function insertTextIntoComposer(text, replaceAll = false) {
       const editor = getComposerEditor();
       if (!editor) return false;
       const content = String(text || '');
+      if (replaceAll) {
+        const ed = resolveComposerLexicalEditor(editor);
+        if (ed && ed._nodes && typeof ed.update === 'function') {
+          try {
+            const ParaNode = ed._nodes.get('paragraph') && ed._nodes.get('paragraph').klass;
+            const TextNode = ed._nodes.get('text') && ed._nodes.get('text').klass;
+            const LineBreakNode = ed._nodes.get('linebreak') && ed._nodes.get('linebreak').klass;
+            if (ParaNode && TextNode) {
+              let updated = false;
+              ed.update(
+                () => {
+                  const rootNode = ed.getEditorState()._nodeMap.get('root')?.getWritable?.();
+                  if (!rootNode) return;
+                  rootNode.clear();
+                  const p = new ParaNode();
+                  content.split(/\r?\n/).forEach((line, idx) => {
+                    if (idx > 0 && LineBreakNode) p.append(new LineBreakNode());
+                    if (line) p.append(new TextNode(line));
+                  });
+                  rootNode.append(p);
+                  if (typeof p.selectEnd === 'function') p.selectEnd();
+                  updated = true;
+                },
+                { discrete: true }
+              );
+              if (updated) {
+                try {
+                  if (typeof ed.focus === 'function') ed.focus();
+                  else editor.focus();
+                } catch {}
+                return true;
+              }
+            }
+          } catch {}
+        }
+      }
       try {
         editor.focus();
         if (editor.tagName === 'TEXTAREA' || editor.tagName === 'INPUT') {
@@ -952,6 +1088,84 @@
         if (ok) return true;
       } catch {}
       return false;
+    }
+
+    function captureComposerSnapshot(editorEl = null) {
+      const target = editorEl || getComposerEditor();
+      if (!target) return null;
+      const plainText = getComposerRawDraft(target);
+      const ed = resolveComposerLexicalEditor(target);
+      let lexicalJson = '';
+      let hasLexicalRichNodes = false;
+      if (ed && typeof ed.getEditorState === 'function') {
+        try {
+          const st = ed.getEditorState();
+          if (st && typeof st.toJSON === 'function') {
+            const rawObj = st.toJSON();
+            lexicalJson = JSON.stringify(rawObj);
+            hasLexicalRichNodes = Boolean(
+              lexicalJson && /"type"\s*:\s*"(?!root"|paragraph"|linebreak"|text")[a-zA-Z0-9_-]+"/.test(lexicalJson)
+            );
+          }
+        } catch {}
+      }
+      const hasDomPills = Boolean(
+        target.querySelector &&
+        target.querySelector('[data-uri], bdi.context-scope-mention, [data-testid="skill-scope-item-pill"], [data-testid="context-scope-item-cider"]')
+      );
+      if (!plainText.trim() && !hasLexicalRichNodes && !hasDomPills) return null;
+      return { lexicalJson, plainText };
+    }
+
+    function restoreComposerSnapshot(snapshot) {
+      if (!snapshot || typeof snapshot !== 'object') return false;
+      const target = getComposerEditor();
+      const ed = resolveComposerLexicalEditor(target);
+      if (
+        snapshot.lexicalJson &&
+        ed &&
+        typeof ed.parseEditorState === 'function' &&
+        typeof ed.setEditorState === 'function'
+      ) {
+        try {
+          const parsedState = ed.parseEditorState(snapshot.lexicalJson);
+          if (parsedState) {
+            ed.setEditorState(parsedState);
+            try {
+              if (typeof ed.focus === 'function') ed.focus();
+              else if (target && typeof target.focus === 'function') target.focus();
+            } catch {}
+            return true;
+          }
+        } catch {}
+      }
+      return insertTextIntoComposer(snapshot.plainText || '', true);
+    }
+
+    function syncEnhanceUndoButtons() {
+      const hasUndo = draftUndoStack.length > 0;
+      document.querySelectorAll('.ag-ps-enhance-undo').forEach((btn) => {
+        if (btn.hidden === hasUndo) btn.hidden = !hasUndo;
+      });
+    }
+
+    function pushDraftSnapshot(editorEl = null) {
+      const snap = captureComposerSnapshot(editorEl || getComposerEditor());
+      if (!snap) return false;
+      const top = draftUndoStack.length ? draftUndoStack[draftUndoStack.length - 1] : null;
+      if (
+        top &&
+        top.plainText === snap.plainText &&
+        (top.lexicalJson || '') === (snap.lexicalJson || '')
+      ) {
+        return true;
+      }
+      draftUndoStack.push(snap);
+      while (draftUndoStack.length > DRAFT_UNDO_MAX) {
+        draftUndoStack.shift();
+      }
+      syncEnhanceUndoButtons();
+      return true;
     }
 
     function getUserTurnElements() {
@@ -2601,9 +2815,14 @@
       const footer = document.createElement('div');
       footer.className = 'ag-ps-inline-footer';
 
+      const isMacPlatform = /Mac|iPhone|iPad|iPod/i.test(
+        String((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '')
+      );
       const hint = document.createElement('span');
       hint.className = 'ag-ps-inline-hint';
-      hint.textContent = 'Esc 取消 · Ctrl+Enter 填入输入框';
+      hint.textContent = isMacPlatform
+        ? 'Esc 取消 · ⌘+Enter 填入 · ⇧+⌘+Enter 直接发送'
+        : 'Esc 取消 · Ctrl+Enter 填入 · Ctrl+Shift+Enter 直接发送';
       footer.appendChild(hint);
 
       const btns = document.createElement('div');
@@ -2659,7 +2878,7 @@
         const existingDraft = getComposerText();
         if (existingDraft && existingDraft !== edited && overwriteConfirmedMode !== modeKey) {
           overwriteConfirmedMode = modeKey;
-          warnEl.textContent = '输入框当前已有未发送草稿，为防误覆盖请再次点击按钮确认替换。';
+          warnEl.textContent = '输入框当前已有未发送草稿，请再次点击确认替换（替换后原草稿仍可点底栏 ↩ 撤回找回）。';
           warnEl.hidden = false;
           if (andSend) {
             sendBtn.textContent = '确认替换并发送';
@@ -2671,6 +2890,10 @@
           return;
         }
 
+        const savedPrevDraft = existingDraft && existingDraft !== edited
+          ? pushDraftSnapshot(getComposerEditor())
+          : false;
+
         const inserted = insertTextIntoComposer(edited, true);
         if (!inserted) {
           void writeClipboardText(edited).then((ok) => {
@@ -2681,20 +2904,22 @@
         }
 
         closeActiveInlineEditor();
+        syncComposerEnhanceToolbar(true);
         if (andSend) {
           if (typeof bus.isBusy === 'function' && bus.isBusy()) {
-            bus.showToast('当前正在生成，已将修改内容填入输入框');
+            bus.showToast(savedPrevDraft ? '当前正在生成，已填入输入框（原草稿可点 ↩ 撤回）' : '当前正在生成，已将修改内容填入输入框');
             return;
           }
           const hostSend = findComposerSendButton();
           if (hostSend) {
+            if (savedPrevDraft) suppressNextSendUndoClear = true;
             hostSend.click();
-            bus.showToast('已填入并发送修改后的消息');
+            bus.showToast(savedPrevDraft ? '已填入并发送（原未发送草稿可点 ↩ 撤回）' : '已填入并发送修改后的消息');
           } else {
-            bus.showToast('已填入输入框（请按 Enter 发送）');
+            bus.showToast(savedPrevDraft ? '已填入输入框，请按 Enter 发送（原草稿可点 ↩ 撤回）' : '已填入输入框（请按 Enter 发送）');
           }
         } else {
-          bus.showToast('已将修改后的消息填入输入框');
+          bus.showToast(savedPrevDraft ? '已填入输入框（原草稿可点底栏 ↩ 撤回）' : '已将修改后的消息填入输入框');
         }
       }
 
@@ -2743,31 +2968,298 @@
       textarea.setSelectionRange(textarea.value.length, textarea.value.length);
     }
 
-    async function invokeNativeForkHook(payload) {
+    function redactClientOutboundText(raw) {
+      if (typeof raw !== 'string' || !raw) return '';
+      return raw
+        .replace(
+          /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g,
+          '[REDACTED]'
+        )
+        .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s:@]+:[^/\s@]+@/gi, '$1[REDACTED]@')
+        .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 [REDACTED]')
+        .replace(
+          /\b(?:sk-[A-Za-z0-9_-]{16,}|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|ya29\.[A-Za-z0-9._-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,}|hf_[A-Za-z0-9]{20,}|[rs]k_live_[A-Za-z0-9]{16,}|xox[a-z]-[A-Za-z0-9-]{16,}|glpat-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35})\b/g,
+          '[REDACTED]'
+        )
+        .replace(
+          /((?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key)\s*["']?\s*[:=]\s*["']?)(?!\[REDACTED\])[^\s"',;}\])`<>]{4,}/gi,
+          '$1[REDACTED]'
+        );
+    }
+
+    function resolveUserTurnMeta(turnEl, fallbackIdx, turnsList) {
+      const turns = Array.isArray(turnsList) ? turnsList : getUserTurnElements();
+      const domIdx = turnEl ? turns.indexOf(turnEl) : -1;
+      const baseDomIdx = domIdx >= 0 ? domIdx : (Number.isInteger(fallbackIdx) && fallbackIdx >= 0 ? fallbackIdx : 0);
+
+      if (turnEl && typeof turnEl === 'object') {
+        const attrHost = typeof turnEl.closest === 'function'
+          ? turnEl.closest('[data-turn-number], [data-user-turn-index], [data-turn-index]')
+          : null;
+        if (attrHost) {
+          const tn = Number(attrHost.getAttribute('data-turn-number'));
+          if (Number.isInteger(tn) && tn >= 1) {
+            return { turnNumber: tn, turnIndex: tn - 1, domTurnIndex: baseDomIdx };
+          }
+          const ti = Number(attrHost.getAttribute('data-user-turn-index') ?? attrHost.getAttribute('data-turn-index'));
+          if (Number.isInteger(ti) && ti >= 0) {
+            return { turnNumber: ti + 1, turnIndex: ti, domTurnIndex: baseDomIdx };
+          }
+        }
+
+        let f = getActiveFiberNode(turnEl);
+        for (let depth = 0; f && depth < 28; depth++, f = f.return) {
+          const p = f.memoizedProps;
+          if (!p || typeof p !== 'object') continue;
+          if (Number.isInteger(p.userTurnNumber) && p.userTurnNumber >= 1) {
+            return { turnNumber: p.userTurnNumber, turnIndex: p.userTurnNumber - 1, domTurnIndex: baseDomIdx };
+          }
+          if (Number.isInteger(p.turnNumber) && p.turnNumber >= 1) {
+            return { turnNumber: p.turnNumber, turnIndex: p.turnNumber - 1, domTurnIndex: baseDomIdx };
+          }
+          if (Number.isInteger(p.userTurnIndex) && p.userTurnIndex >= 0) {
+            return { turnNumber: p.userTurnIndex + 1, turnIndex: p.userTurnIndex, domTurnIndex: baseDomIdx };
+          }
+          if (Number.isInteger(p.turnIndex) && p.turnIndex >= 0) {
+            return { turnNumber: p.turnIndex + 1, turnIndex: p.turnIndex, domTurnIndex: baseDomIdx };
+          }
+        }
+      }
+
+      return {
+        turnNumber: baseDomIdx + 1,
+        turnIndex: baseDomIdx,
+        domTurnIndex: baseDomIdx
+      };
+    }
+
+    function findFiberForkMethod(turnEl) {
+      if (!turnEl) return null;
+      const methodNames = ['forkConversation', 'ForkConversation', 'onFork', 'branchConversation'];
+      const probeObj = (obj) => {
+        if (!obj || typeof obj !== 'object') return null;
+        for (let i = 0; i < methodNames.length; i++) {
+          const fn = obj[methodNames[i]];
+          if (typeof fn === 'function') {
+            return (arg) => fn.call(obj, arg);
+          }
+        }
+        const subContainers = [obj.stepHandler, obj.actions, obj.conversationActions, obj.chatActions];
+        for (let s = 0; s < subContainers.length; s++) {
+          const sub = subContainers[s];
+          if (!sub || typeof sub !== 'object') continue;
+          for (let i = 0; i < methodNames.length; i++) {
+            const fn = sub[methodNames[i]];
+            if (typeof fn === 'function') {
+              return (arg) => fn.call(sub, arg);
+            }
+          }
+        }
+        return null;
+      };
+
+      let f = getActiveFiberNode(turnEl);
+      for (let depth = 0; f && depth < 45; depth++, f = f.return) {
+        const fromProps = probeObj(f.memoizedProps);
+        if (fromProps) return fromProps;
+        const fromState = probeObj(f.stateNode);
+        if (fromState) return fromState;
+        let ctx = f.dependencies && f.dependencies.firstContext;
+        let guard = 0;
+        while (ctx && guard++ < 20) {
+          const fromCtx = probeObj(ctx.memoizedValue);
+          if (fromCtx) return fromCtx;
+          ctx = ctx.next;
+        }
+      }
+      return null;
+    }
+
+    async function invokeNativeForkHook(payload, turnEl = null) {
       const hook = (
         (typeof window.__agPrismForkConversation === 'function' && window.__agPrismForkConversation) ||
         (typeof window.__agForkConversation === 'function' && window.__agForkConversation) ||
         (window.antigravity && typeof window.antigravity.forkConversation === 'function'
           && ((arg) => window.antigravity.forkConversation(arg))) ||
+        (window.antigravity && typeof window.antigravity.ForkConversation === 'function'
+          && ((arg) => window.antigravity.ForkConversation(arg))) ||
         (window.__antigravity && typeof window.__antigravity.forkConversation === 'function'
-          && ((arg) => window.__antigravity.forkConversation(arg)))
+          && ((arg) => window.__antigravity.forkConversation(arg))) ||
+        (window.__antigravity && typeof window.__antigravity.ForkConversation === 'function'
+          && ((arg) => window.__antigravity.ForkConversation(arg))) ||
+        findFiberForkMethod(turnEl)
       );
-      if (!hook) return { available: false };
 
-      let timerId = 0;
-      try {
-        const res = await Promise.race([
-          Promise.resolve(hook(payload)),
-          new Promise((_, reject) => {
-            timerId = setTimeout(() => reject(new Error('FORK_TIMEOUT')), 15000);
-          })
-        ]);
-        return { available: true, ok: true, result: res };
-      } catch (err) {
-        return { available: true, ok: false, error: err };
-      } finally {
-        clearTimeout(timerId);
+      if (hook) {
+        let timerId = 0;
+        try {
+          const res = await Promise.race([
+            Promise.resolve(hook(payload)),
+            new Promise((_, reject) => {
+              timerId = setTimeout(() => reject(new Error('FORK_TIMEOUT')), 15000);
+            })
+          ]);
+          return { available: true, ok: true, result: res };
+        } catch (err) {
+          return { available: true, ok: false, error: err };
+        } finally {
+          clearTimeout(timerId);
+        }
       }
+
+      if (typeof window.__agProjectCall === 'function') {
+        try {
+          const rpcRes = await window.__agProjectCall('forkConversation', payload, 8000);
+          if (rpcRes && rpcRes.ok === true) {
+            return { available: true, ok: true, result: rpcRes };
+          }
+          const errStr = String((rpcRes && rpcRes.error) || '');
+          if (
+            rpcRes &&
+            rpcRes.available === true &&
+            errStr &&
+            !errStr.startsWith('unknown_action:') &&
+            errStr !== 'unsupported'
+          ) {
+            return { available: true, ok: false, error: new Error(errStr) };
+          }
+        } catch {}
+      }
+
+      return { available: false };
+    }
+
+    function extractAssistantTextBetweenTurns(afterTurnEl, beforeTurnEl, viewport) {
+      if (!viewport || !afterTurnEl) return '';
+      const mdRoots = Array.from(viewport.querySelectorAll('[data-markdown-root]'));
+      const parts = [];
+      for (let i = 0; i < mdRoots.length; i++) {
+        const md = mdRoots[i];
+        if (!md || !md.isConnected) continue;
+        // Skip nested markdown roots or user bubble markdown or thinking blocks
+        if (md.parentElement && md.parentElement.closest('[data-markdown-root]')) continue;
+        if (md.closest('[data-testid="user-message-content"], [data-testid="user-message-bubble"], [data-testid*="thinking"], [data-testid*="thought"], details[data-thinking]')) {
+          continue;
+        }
+        const relAfter = afterTurnEl.compareDocumentPosition(md);
+        if (!(relAfter & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+        if (beforeTurnEl) {
+          const relBefore = md.compareDocumentPosition(beforeTurnEl);
+          if (!(relBefore & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+        }
+        const { text } = extractCleanFinalAnswer(md);
+        const clean = String(text || '').trim();
+        if (clean) parts.push(clean);
+      }
+      return parts.join('\n\n').trim();
+    }
+
+    function clipTextSmart(str, maxChars) {
+      const s = String(str || '').trim();
+      if (s.length <= maxChars) return s;
+      const headLen = Math.max(80, Math.floor(maxChars * 0.65));
+      const tailLen = Math.max(60, maxChars - headLen - 16);
+      return `${s.slice(0, headLen).trimEnd()}\n…（已精简）…\n${s.slice(-tailLen).trimStart()}`;
+    }
+
+    function buildBranchContextPack(turns, endDomIdx, turnNumber) {
+      const vp = getViewport() || document;
+      const safeEnd = Math.max(0, Math.min(turns.length - 1, endDomIdx));
+      const sliceCount = safeEnd + 1;
+      const startOffset = Math.max(0, turnNumber - sliceCount);
+
+      let convTitle = '';
+      try {
+        const selRow = document.querySelector(
+          '[data-testid="conversation-row-sidebar"][data-selected="true"] span.truncate, #ag-claude-recent-section .ag-recent-row[data-active="true"] .ag-recent-title'
+        );
+        convTitle = String((selRow && selRow.textContent) || '').trim().slice(0, 80);
+      } catch {}
+
+      const headerLines = [`[分支自会话 #1..#${turnNumber} 上下文摘要]`];
+      if (convTitle) {
+        headerLines.push(`> 来源会话：${redactClientOutboundText(convTitle)}`);
+      }
+      if (startOffset > 0) {
+        headerLines.push(`> 注：前 ${startOffset} 轮更早历史未展开，以下为已加载的第 ${startOffset + 1}..${turnNumber} 轮关键上下文：`);
+      }
+
+      const blocks = [];
+      for (let i = 0; i <= safeEnd; i++) {
+        const uEl = turns[i];
+        const nextUEl = i + 1 < turns.length ? turns[i + 1] : null;
+        const isFocusTurn = i === safeEnd;
+        const userBudget = isFocusTurn ? 960 : (sliceCount > 6 ? 260 : 420);
+        const asstBudget = isFocusTurn ? 1300 : (sliceCount > 6 ? 340 : 540);
+
+        const rawUser = redactClientOutboundText((uEl && (uEl.innerText || uEl.textContent)) || '').trim();
+        const rawAsst = redactClientOutboundText(extractAssistantTextBetweenTurns(uEl, nextUEl, vp));
+        const clippedUser = clipTextSmart(rawUser, userBudget);
+        const clippedAsst = rawAsst ? clipTextSmart(rawAsst, asstBudget) : '';
+        const dispTurnNo = startOffset + i + 1;
+
+        let block = `### 第 ${dispTurnNo} 轮\n**用户**：\n${clippedUser || '（空）'}`;
+        if (clippedAsst) {
+          block += `\n\n**助手结论**：\n${clippedAsst}`;
+        }
+        blocks.push(block);
+      }
+
+      let body = blocks.join('\n\n');
+      if (body.length > 5200) {
+        body = `${body.slice(0, 1400).trimEnd()}\n\n…（中间轮次已折叠）…\n\n${body.slice(-3500).trimStart()}`;
+      }
+
+      return `${headerLines.join('\n')}\n\n${body}\n\n---\n请基于以上分支上下文继续：\n`;
+    }
+
+    function findSafeNewChatEntry() {
+      const selectors = [
+        '[data-testid="new-conversation-button"]',
+        '[data-testid*="new-chat"]',
+        '#ag-claude-recent-section [data-ag-recent-new]',
+        '.bg-sidebar a[href="/"]',
+        'aside a[href="/"]',
+        'nav a[href="/"]',
+        'a[href="/"]'
+      ];
+      for (let i = 0; i < selectors.length; i++) {
+        const nodes = document.querySelectorAll(selectors[i]);
+        for (let j = 0; j < nodes.length; j++) {
+          const el = nodes[j];
+          if (!el || !el.isConnected || el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+          const r = el.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) return el;
+        }
+      }
+      return null;
+    }
+
+    function tryConsumePendingForkPrefill() {
+      if (!pendingForkPrefill) return false;
+      if (Date.now() > pendingForkPrefill.expiresAt) {
+        pendingForkPrefill = null;
+        return false;
+      }
+      const curPath = window.location.pathname || '';
+      const curConv = getCurrentConversationId();
+      const routeSwitched =
+        curPath === '/' ||
+        (pendingForkPrefill.prevConvId && curConv !== pendingForkPrefill.prevConvId) ||
+        curPath !== pendingForkPrefill.prevPath;
+      if (!routeSwitched) return false;
+
+      const editor = getComposerEditor();
+      if (!editor || !editor.isConnected) return false;
+
+      const { text, turnNumber } = pendingForkPrefill;
+      pendingForkPrefill = null;
+      if (insertTextIntoComposer(text, true)) {
+        syncComposerEnhanceToolbar(true);
+        bus.showToast(`已开启新分支并填入前 ${turnNumber} 轮上下文摘要`);
+        return true;
+      }
+      return false;
     }
 
     async function triggerSessionFork(turnIndex, turnEl, triggerBtn = null) {
@@ -2782,12 +3274,7 @@
       }
 
       const turns = getUserTurnElements();
-      let resolvedIdx = Number.isInteger(turnIndex) && turnIndex >= 0 ? turnIndex : -1;
-      if (resolvedIdx < 0 && turnEl) {
-        resolvedIdx = turns.indexOf(turnEl);
-      }
-      if (resolvedIdx < 0) resolvedIdx = 0;
-      const turnNumber = resolvedIdx + 1;
+      const { turnNumber, turnIndex: resolvedIdx, domTurnIndex } = resolveUserTurnMeta(turnEl, turnIndex, turns);
 
       const rawConvId = getCurrentConversationId();
       const safeConvId = /^[A-Za-z0-9._:-]{4,128}$/.test(rawConvId) ? rawConvId : '';
@@ -2796,40 +3283,73 @@
       if (triggerBtn) triggerBtn.setAttribute('data-busy', '1');
 
       try {
-        const nativeRes = await invokeNativeForkHook({
-          conversationId: safeConvId,
-          turnNumber,
-          turnIndex: resolvedIdx
-        });
+        const nativeRes = await invokeNativeForkHook(
+          {
+            conversationId: safeConvId,
+            turnNumber,
+            turnIndex: resolvedIdx
+          },
+          turnEl
+        );
 
-        if (nativeRes.available) {
-          if (nativeRes.ok) {
-            const newId = nativeRes.result && (nativeRes.result.conversationId || nativeRes.result.id);
-            bus.showToast(newId ? `已从第 ${turnNumber} 轮分支新会话（${String(newId).slice(0, 12)}…）` : `已从第 ${turnNumber} 轮分支出新会话`);
-          } else {
-            const reason = nativeRes.error && nativeRes.error.message ? nativeRes.error.message : '调用失败';
-            bus.showToast(`分支会话失败：${reason}`);
+        if (nativeRes.available && nativeRes.ok) {
+          const newId = nativeRes.result && (nativeRes.result.conversationId || nativeRes.result.id);
+          bus.showToast(newId ? `已从第 ${turnNumber} 轮分支新会话（${String(newId).slice(0, 12)}…）` : `已从第 ${turnNumber} 轮分支出新会话`);
+          return;
+        }
+
+        // Lossless Context-Pack Fallback: extract structured #1..#N context & open New Chat prefilled
+        const contextPack = buildBranchContextPack(turns, domTurnIndex, turnNumber);
+        const copiedBackup = await writeClipboardText(contextPack);
+        const newChatBtn = findSafeNewChatEntry();
+
+        if (newChatBtn) {
+          if (getComposerText()) {
+            pushDraftSnapshot(getComposerEditor());
+          }
+          const prevPath = window.location.pathname || '';
+          pendingForkPrefill = {
+            text: contextPack,
+            turnNumber,
+            prevPath,
+            prevConvId: safeConvId,
+            expiresAt: Date.now() + 8000
+          };
+          newChatBtn.click();
+
+          const delays = [60, 140, 260, 450, 750, 1200];
+          let prefilled = false;
+          for (let d = 0; d < delays.length; d++) {
+            await new Promise((r) => setTimeout(r, delays[d]));
+            if (disposed) return;
+            if (tryConsumePendingForkPrefill()) {
+              prefilled = true;
+              break;
+            }
+          }
+          if (!prefilled && !disposed) {
+            // If already on '/' before clicking, fill directly into the cleared composer
+            if ((window.location.pathname || '') === '/' && insertTextIntoComposer(contextPack, true)) {
+              pendingForkPrefill = null;
+              syncComposerEnhanceToolbar(true);
+              bus.showToast(`已开启新分支并填入前 ${turnNumber} 轮上下文摘要`);
+            } else {
+              pendingForkPrefill = null;
+              bus.showToast(
+                copiedBackup
+                  ? `已复制前 ${turnNumber} 轮分支上下文包，新建对话粘贴即可继续探索`
+                  : '已切换到新对话，请粘贴分支上下文继续'
+              );
+            }
           }
           return;
         }
 
-        // CLI Fallback: copy exact one-line command + show clear guidance
-        const argConv = safeConvId || '<conversationId>';
-        const cmd = `node scripts/fork-session.mjs ${argConv} ${turnNumber}`;
-        const copied = await writeClipboardText(cmd);
-        if (!safeConvId) {
-          bus.showToast(
-            copied
-              ? `未检测到会话 ID，已复制模板命令（请替换 conversationId）：${cmd}`
-              : `未检测到会话 ID，请在终端运行：${cmd}`
-          );
-        } else {
-          bus.showToast(
-            copied
-              ? `已复制第 ${turnNumber} 轮分支命令：${cmd}（在终端运行即可创建分支）`
-              : `请在终端运行：${cmd}`
-          );
-        }
+        bus.showToast(
+          copiedBackup
+            ? `已复制前 ${turnNumber} 轮分支上下文包，新建对话粘贴即可继续探索`
+            : '未能自动定位新建对话按钮，且剪贴板写入受限'
+        );
       } finally {
         forkInFlight = false;
         if (triggerBtn && triggerBtn.isConnected) triggerBtn.removeAttribute('data-busy');
@@ -3406,6 +3926,375 @@
     document.addEventListener('keydown', onRevealMenuKeyDownCapture, { capture: true, signal });
 
     /* ========================================================================
+     * 6C. Composer Draft Prompt Enhancer ("🪄 润色" + "↩ 撤回", Zero Observer)
+     * ======================================================================== */
+    function removeAllComposerEnhanceToolbars() {
+      enhanceReqToken = null;
+      document.querySelectorAll('.ag-ps-enhance-wrap').forEach((el) => el.remove());
+    }
+    addCleanup(removeAllComposerEnhanceToolbars);
+
+    function collectRecentContextForEnhance() {
+      const vp = getViewport();
+      if (!vp) return '';
+      const turns = getUserTurnElements();
+      if (!turns.length) return '';
+      const lastUserEl = turns[turns.length - 1];
+      const lastUserTxt = String((lastUserEl && (lastUserEl.innerText || lastUserEl.textContent)) || '')
+        .trim()
+        .slice(-260);
+      const lastAsstTxt = extractAssistantTextBetweenTurns(lastUserEl, null, vp).slice(-320);
+      const parts = [];
+      if (lastUserTxt) parts.push(`上轮提问：${lastUserTxt}`);
+      if (lastAsstTxt) parts.push(`上轮回复要点：${lastAsstTxt}`);
+      return parts.join('\n').slice(0, 600);
+    }
+
+    function detectWorkspaceLabel() {
+      try {
+        const rawTitle = String(document.title || '').trim();
+        if (rawTitle) {
+          const cleaned = rawTitle.replace(/\s*[-—|]\s*Antigravity.*$/i, '').trim();
+          if (cleaned) return cleaned.slice(0, 120);
+        }
+      } catch {}
+      return '';
+    }
+
+    function updateEnhanceBtnLoadingVisuals(isLoading) {
+      document.querySelectorAll('.ag-ps-enhance-btn').forEach((btn) => {
+        const lbl = btn.querySelector('.ag-ps-enhance-label');
+        if (isLoading) {
+          btn.setAttribute('data-loading', '1');
+          btn.setAttribute('title', '正在润色草稿，再次点击可取消等待');
+          if (lbl) lbl.textContent = '润色中…';
+        } else {
+          btn.removeAttribute('data-loading');
+          btn.setAttribute('title', '使用零额度闪电模型润色当前草稿 (Alt+E)');
+          if (lbl) lbl.textContent = '润色';
+        }
+      });
+    }
+
+    async function triggerPromptEnhance() {
+      if (disposed) return;
+      if (getPrefs().promptEnhancer === false) return;
+
+      if (enhanceReqToken) {
+        enhanceReqToken = null;
+        updateEnhanceBtnLoadingVisuals(false);
+        bus.showToast('已取消润色等待');
+        return;
+      }
+
+      const editorEl = getComposerEditor();
+      const rawDraft = getComposerRawDraft(editorEl);
+      if (!rawDraft || rawDraft.trim().length < 2) {
+        bus.showToast('请先输入草稿内容');
+        return;
+      }
+      if (typeof window.__agProjectCall !== 'function') {
+        bus.showToast('守护进程通信未就绪，请稍后重试');
+        return;
+      }
+
+      const myToken = Symbol('enhanceReq');
+      const originHref = String(window.location.href || '');
+      const initialDraftNorm = rawDraft.trim();
+      enhanceReqToken = myToken;
+      updateEnhanceBtnLoadingVisuals(true);
+
+      try {
+        const res = await window.__agProjectCall(
+          'enhancePrompt',
+          {
+            draft: rawDraft,
+            workspaceName: detectWorkspaceLabel(),
+            recentContext: collectRecentContextForEnhance()
+          },
+          23000
+        );
+        if (disposed || enhanceReqToken !== myToken) return;
+        enhanceReqToken = null;
+        updateEnhanceBtnLoadingVisuals(false);
+
+        if (!res || !res.ok || !res.enhanced) {
+          const errMsg = (res && res.error) ? String(res.error) : '模型未返回有效内容';
+          bus.showToast(`润色未成功：${errMsg}`);
+          return;
+        }
+
+        if (String(window.location.href || '') !== originHref) {
+          await writeClipboardText(res.enhanced);
+          bus.showToast('已切换会话，润色结果已安全复制到剪贴板');
+          return;
+        }
+
+        const liveEditor = getComposerEditor();
+        const currentLiveDraft = getComposerRawDraft(liveEditor).trim();
+        if (currentLiveDraft !== initialDraftNorm) {
+          await writeClipboardText(res.enhanced);
+          bus.showToast('草稿在等待期间已更新，润色结果已复制到剪贴板（可按 Ctrl+V 粘贴）');
+          return;
+        }
+
+        pushDraftSnapshot(liveEditor);
+
+        let wroteViaLexical = false;
+        const ed = resolveComposerLexicalEditor(liveEditor);
+        if (ed && ed._nodes && typeof ed.update === 'function') {
+          try {
+            const ParaNode = ed._nodes.get('paragraph') && ed._nodes.get('paragraph').klass;
+            const TextNode = ed._nodes.get('text') && ed._nodes.get('text').klass;
+            const LineBreakNode = ed._nodes.get('linebreak') && ed._nodes.get('linebreak').klass;
+            if (ParaNode && TextNode) {
+              ed.update(
+                () => {
+                  const rootNode = ed.getEditorState()._nodeMap.get('root')?.getWritable?.();
+                  if (!rootNode) return;
+                  rootNode.clear();
+                  const p = new ParaNode();
+                  String(res.enhanced).split(/\r?\n/).forEach((line, idx) => {
+                    if (idx > 0 && LineBreakNode) p.append(new LineBreakNode());
+                    if (line) p.append(new TextNode(line));
+                  });
+                  rootNode.append(p);
+                  if (typeof p.selectEnd === 'function') p.selectEnd();
+                  wroteViaLexical = true;
+                },
+                { discrete: true }
+              );
+              if (wroteViaLexical) {
+                try {
+                  if (typeof ed.focus === 'function') ed.focus();
+                  else if (liveEditor) liveEditor.focus();
+                } catch {}
+              }
+            }
+          } catch {
+            wroteViaLexical = false;
+          }
+        }
+
+        if (!wroteViaLexical && !insertTextIntoComposer(res.enhanced, true)) {
+          await writeClipboardText(res.enhanced);
+          bus.showToast('未能直接写入输入框，润色结果已复制到剪贴板');
+          return;
+        }
+
+        syncEnhanceUndoButtons();
+        const modelShort = String(res.modelId || 'Flash').replace(/^.*\//, '').slice(0, 28);
+        bus.showToast('已润色（' + modelShort + '），可点 ↩ 撤回');
+      } catch {
+        if (enhanceReqToken === myToken) {
+          enhanceReqToken = null;
+          updateEnhanceBtnLoadingVisuals(false);
+          if (!disposed) bus.showToast('润色请求超时或异常，请稍后重试');
+        }
+      }
+    }
+
+    function triggerDraftUndo() {
+      if (disposed || !draftUndoStack.length) return;
+      const snap = draftUndoStack.pop();
+      const restored = restoreComposerSnapshot(snap);
+      syncEnhanceUndoButtons();
+      if (restored) {
+        bus.showToast('已撤回并恢复上一版草稿');
+      } else if (snap && snap.plainText) {
+        void writeClipboardText(snap.plainText).then((ok) => {
+          if (ok) bus.showToast('已将上一版草稿恢复到剪贴板，按 Ctrl+V 粘贴');
+        });
+      }
+    }
+
+    function resolveComposerToolbarMountTarget(inputBox) {
+      if (!inputBox) return null;
+      const modelBtn = inputBox.querySelector('button[data-testid="model-selector-trigger"]');
+      const leftGroup = modelBtn
+        ? (modelBtn.closest('div.flex.min-w-0.flex-1.items-center') || modelBtn.parentElement)
+        : inputBox.querySelector('div.flex.min-w-0.flex-1.items-center');
+      const bottomRow = leftGroup && leftGroup.parentElement;
+
+      if (bottomRow && bottomRow.children.length >= 2) {
+        const rightGroup = bottomRow.lastElementChild;
+        if (rightGroup && rightGroup !== leftGroup && rightGroup.tagName === 'DIV') {
+          return { parent: rightGroup, before: rightGroup.firstElementChild, mode: 'right' };
+        }
+      }
+      if (leftGroup) {
+        const metricsPill = leftGroup.querySelector(':scope > #ag-live-metrics-pill');
+        return { parent: leftGroup, before: metricsPill || null, mode: 'left' };
+      }
+      return null;
+    }
+
+    function syncComposerEnhanceToolbar(force = false) {
+      if (disposed || document.hidden) return;
+      if (getPrefs().promptEnhancer === false) {
+        if (document.querySelector('.ag-ps-enhance-wrap')) removeAllComposerEnhanceToolbars();
+        return;
+      }
+
+      const inputBox = getActiveInputBox();
+      if (!inputBox || !inputBox.isConnected) return;
+
+      const existingInActive = inputBox.querySelector('.ag-ps-enhance-wrap');
+      if (!force && typeof bus.isTyping === 'function' && bus.isTyping() && existingInActive) {
+        return;
+      }
+
+      // Remove stale wrappers in non-active composer boxes if split-pane focus changed
+      document.querySelectorAll('.ag-ps-enhance-wrap').forEach((el) => {
+        if (el !== existingInActive) el.remove();
+      });
+
+      const boxWidth = inputBox.clientWidth || 0;
+      const isNarrow = boxWidth > 0 && boxWidth < 430;
+      const mount = resolveComposerToolbarMountTarget(inputBox);
+      if (!mount || !mount.parent) return;
+
+      let wrap = existingInActive;
+      let newlyMounted = false;
+      if (!wrap) {
+        newlyMounted = true;
+        wrap = document.createElement('div');
+        wrap.className = 'ag-ps-enhance-wrap';
+        wrap.setAttribute('data-ag-i18n-ignore', '1');
+
+        const undoBtn = document.createElement('button');
+        undoBtn.type = 'button';
+        undoBtn.className = 'ag-ps-enhance-undo';
+        undoBtn.setAttribute('data-ag-i18n-ignore', '1');
+        undoBtn.setAttribute('title', '撤回并无损恢复上一版草稿');
+        undoBtn.textContent = '↩ 撤回';
+        undoBtn.hidden = draftUndoStack.length === 0;
+        undoBtn.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          triggerDraftUndo();
+        });
+
+        const enhBtn = document.createElement('button');
+        enhBtn.type = 'button';
+        enhBtn.className = 'ag-ps-enhance-btn';
+        enhBtn.setAttribute('data-ag-i18n-ignore', '1');
+        enhBtn.setAttribute('title', '使用零额度闪电模型润色当前草稿 (Alt+E)');
+        if (enhanceReqToken) enhBtn.setAttribute('data-loading', '1');
+
+        const ico = document.createElement('span');
+        ico.className = 'ag-ps-enhance-ico';
+        ico.setAttribute('aria-hidden', 'true');
+        ico.textContent = '🪄';
+
+        const lbl = document.createElement('span');
+        lbl.className = 'ag-ps-enhance-label';
+        lbl.textContent = enhanceReqToken ? '润色中…' : '润色';
+
+        enhBtn.appendChild(ico);
+        enhBtn.appendChild(lbl);
+        enhBtn.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          void triggerPromptEnhance();
+        });
+
+        wrap.appendChild(undoBtn);
+        wrap.appendChild(enhBtn);
+      }
+
+      if (isNarrow) {
+        if (wrap.getAttribute('data-compact') !== '1') wrap.setAttribute('data-compact', '1');
+      } else if (wrap.hasAttribute('data-compact')) {
+        wrap.removeAttribute('data-compact');
+      }
+
+      const undoNode = wrap.querySelector('.ag-ps-enhance-undo');
+      if (undoNode) {
+        const wantHidden = draftUndoStack.length === 0;
+        if (undoNode.hidden !== wantHidden) undoNode.hidden = wantHidden;
+      }
+
+      if (wrap.parentElement !== mount.parent || (mount.before && mount.before !== wrap && wrap.nextElementSibling !== mount.before)) {
+        if (mount.before && mount.before.parentElement === mount.parent && mount.before !== wrap) {
+          mount.parent.insertBefore(wrap, mount.before);
+        } else {
+          mount.parent.appendChild(wrap);
+        }
+        newlyMounted = true;
+      }
+
+      if (newlyMounted && typeof window.__ag_ensure_metrics_pill_fn === 'function') {
+        requestAnimationFrame(() => {
+          if (!disposed && typeof window.__ag_ensure_metrics_pill_fn === 'function') {
+            try { window.__ag_ensure_metrics_pill_fn(true); } catch {}
+          }
+        });
+      }
+    }
+
+    function schedulePostSendUndoCleanup() {
+      if (suppressNextSendUndoClear) {
+        suppressNextSendUndoClear = false;
+        return;
+      }
+      if (!draftUndoStack.length) return;
+      setTimeout(() => {
+        if (disposed || !draftUndoStack.length) return;
+        // Clear consumed undo state only if the composer draft was actually submitted & emptied
+        if (!getComposerText()) {
+          draftUndoStack.length = 0;
+          syncEnhanceUndoButtons();
+        }
+      }, 90);
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (disposed) return;
+      if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        !e.isComposing &&
+        (e.code === 'KeyE' || String(e.key || '').toLowerCase() === 'e')
+      ) {
+        if (getPrefs().promptEnhancer === false) return;
+        const hit = resolveTargetComposerEditor(e.target || document.activeElement);
+        if (!hit) return;
+        e.preventDefault();
+        e.stopPropagation();
+        void triggerPromptEnhance();
+        return;
+      }
+
+      if (
+        e.key === 'Enter' &&
+        !e.shiftKey &&
+        !e.altKey &&
+        !e.isComposing &&
+        draftUndoStack.length > 0
+      ) {
+        const hit = resolveTargetComposerEditor(e.target);
+        if (hit && getComposerText()) {
+          schedulePostSendUndoCleanup();
+        }
+      }
+    }, { capture: true, signal });
+
+    document.addEventListener('click', (e) => {
+      if (disposed || !draftUndoStack.length) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target || target.closest('.ag-ps-enhance-wrap')) return;
+      const sendBtn = target.closest(
+        'button[data-testid*="send"], button[type="submit"], button[aria-label*="Send" i], button[aria-label*="发送"]'
+      );
+      if (sendBtn && sendBtn.closest('[id="antigravity.agentSidePanelInputBox"], [data-testid="composer-container"], form')) {
+        schedulePostSendUndoCleanup();
+      }
+    }, { capture: false, signal });
+
+    /* ========================================================================
      * 7. Popover Section Registration (id: 'workflow', order: 20)
      * ======================================================================== */
     if (typeof bus.registerPanelSection === 'function') {
@@ -3458,6 +4347,13 @@
           const pasteThreshold = clampLongPasteThreshold(p.longPasteThreshold);
           return `
             <div class="ag-ps-toggle-list">
+              <div class="ag-ps-toggle-row">
+                <div class="ag-ps-toggle-label">
+                  <span>输入框草稿闪电润色</span>
+                  <span class="ag-ps-toggle-sub">底栏挂载「🪄 润色」按钮（Alt+E）· 零额度并支持 ↩ 无损撤回</span>
+                </div>
+                <button type="button" class="ag-ps-switch" data-wf-toggle="promptEnhancer" data-on="${p.promptEnhancer !== false ? '1' : '0'}" aria-label="输入框草稿闪电润色"></button>
+              </div>
               <div class="ag-ps-toggle-row">
                 <div class="ag-ps-toggle-label">
                   <span>超长粘贴自动转 .txt 附件</span>
@@ -3543,6 +4439,10 @@
                 window.__agProjectCall('setFastWindowRestoreShortcut', { enabled: nextVal }, 8000).catch(() => {});
               }
               if (key === 'imageContextMenu' && cur) closeImageMenu();
+              if (key === 'promptEnhancer') {
+                if (cur) removeAllComposerEnhanceToolbars();
+                else syncComposerEnhanceToolbar(true);
+              }
               if (key === 'inlineEditHelper' || key === 'sessionFork') {
                 if (key === 'inlineEditHelper' && cur) closeActiveInlineEditor();
                 syncTurnActionBars();
@@ -3592,22 +4492,32 @@
           if (type === 'route') {
             closeImageMenu();
             closeActiveInlineEditor();
+            if (enhanceReqToken) {
+              enhanceReqToken = null;
+              updateEnhanceBtnLoadingVisuals(false);
+            }
+            syncComposerEnhanceToolbar(true);
+            tryConsumePendingForkPrefill();
             syncTurnActionBars();
             runI18nPass();
           } else if (type === 'prefs') {
             if (!getPrefs().imageContextMenu) closeImageMenu();
             if (!getPrefs().inlineEditHelper) closeActiveInlineEditor();
+            syncComposerEnhanceToolbar(true);
             syncTurnActionBars(true);
             runI18nPass();
           } else if (type === 'visibility') {
             if (document.hidden) {
               closeImageMenu();
             } else {
+              syncComposerEnhanceToolbar(true);
               syncTurnActionBars(true);
               runI18nPass();
             }
           } else if (type === 'tick') {
             if (document.hidden) return;
+            syncComposerEnhanceToolbar(false);
+            if (pendingForkPrefill) tryConsumePendingForkPrefill();
             if (typeof bus.isTyping === 'function' && bus.isTyping()) return;
             syncTurnActionBars(false);
             runI18nPass();
@@ -3620,6 +4530,7 @@
     }
 
     // Initial lightweight sync
+    syncComposerEnhanceToolbar(true);
     syncTurnActionBars();
     runI18nPass();
 

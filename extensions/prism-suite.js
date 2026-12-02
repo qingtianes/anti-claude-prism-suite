@@ -117,7 +117,10 @@
     longPasteThreshold: (v) => (Number.isFinite(Number(v)) ? clampRangeInt(v, 500, 100000, 2000) : undefined),
     wslExplorerRevealFix: boolValidator,
     fastWindowRestore: boolValidator,
-    telemetryCapsuleMode: enumValidator(['topbar', 'both', 'composer', 'off'])
+    telemetryCapsuleMode: enumValidator(['topbar', 'both', 'composer', 'off']),
+    promptEnhancer: boolValidator,
+    telCurrency: enumValidator(['USD', 'CNY']),
+    telCapsuleSlots: enumValidator(['all', 'compact', 'minimal'])
   });
 
   const MIN_USER_TS = 1_700_000_000_000;
@@ -228,7 +231,10 @@
     outlineRailMode: 'smart',
     outlinePreviewStyle: 'detailed',
     tokenUnit: 'wan',
-    composerIntentSuggest: false
+    composerIntentSuggest: false,
+    promptEnhancer: true,
+    telCurrency: 'USD',
+    telCapsuleSlots: 'all'
   };
 
   const registeredDefaults = Object.assign({}, DEFAULT_PREFS);
@@ -246,17 +252,37 @@
     }
   }
 
+  function syncTelCurrencyBridge(dispatchEvent = true) {
+    const currency = prefs.telCurrency === 'CNY' ? 'CNY' : 'USD';
+    try {
+      localStorage.setItem('ag_prism_tel_currency', currency);
+    } catch {}
+    if (dispatchEvent) {
+      try {
+        window.dispatchEvent(new CustomEvent('ag-prism-tel-currency-change', { detail: { currency } }));
+      } catch {}
+    }
+  }
+
   function replacePrefsInPlace(cand) {
     const prevTokenUnit = prefs.tokenUnit;
+    const prevTelCurrency = prefs.telCurrency;
     const next = Object.assign({}, registeredDefaults, cand ? cand.clean : null, {
       _ts: cand ? cand.ts : 0,
       _tsOrigin: cand && cand.explicit ? 'explicit' : 'legacy'
     });
+    if (!cand || !hasOwn(cand.clean, 'telCurrency')) {
+      try {
+        const storedCur = localStorage.getItem('ag_prism_tel_currency');
+        if (storedCur === 'CNY' || storedCur === 'USD') next.telCurrency = storedCur;
+      } catch {}
+    }
     for (const k of Object.keys(prefs)) {
       if (!hasOwn(next, k)) delete prefs[k];
     }
     Object.assign(prefs, next);
     syncTokenUnitBridge(prevTokenUnit !== prefs.tokenUnit);
+    syncTelCurrencyBridge(prevTelCurrency !== prefs.telCurrency);
   }
 
   function persistPrefsMirrors(prefsObj) {
@@ -475,6 +501,8 @@
       lightPalette: prefs.lightPalette || 'default',
       darkPalette: prefs.darkPalette || 'default',
       tierBadgeMode: getPrismTierBadgeMode(),
+      telCurrency: prefs.telCurrency === 'CNY' ? 'CNY' : 'USD',
+      tokenUnit: prefs.tokenUnit === 'kmb' ? 'kmb' : 'wan',
       tokens: group[palette]
     };
   }
@@ -703,6 +731,8 @@
 
   function getActiveCascadeId() {
     try {
+      const m = String(window.location.pathname || '').match(/^\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+      if (m) return m[1];
       if (window.__ag_watched_cascade_id) return String(window.__ag_watched_cascade_id);
       const sel = document.querySelector('[data-testid="conversation-row-sidebar"][data-selected="true"]');
       return (sel && sel.getAttribute('data-cascade-id')) || '';
@@ -1409,13 +1439,29 @@
     return drawer;
   }
 
+  function getVisibleRightSidePanelLeftEdge() {
+    try {
+      const spOpen = document.querySelector('[data-side-panel-open="true"], [data-aux-pane-open="true"]');
+      if (!spOpen) return 0;
+      const scope = spOpen.querySelector('[data-side-panel-focus-scope], [data-side-panel-strip]') || spOpen;
+      const r = scope.getBoundingClientRect();
+      const vw = window.innerWidth || 1280;
+      if (r.width >= 160 && r.left >= 260 && r.left < vw - 80) {
+        return Math.round(r.left);
+      }
+    } catch {}
+    return 0;
+  }
+
   function positionFloatingPanel(panelEl, anchorBtn) {
     if (!panelEl) return;
     const rect = anchorBtn && anchorBtn.isConnected ? anchorBtn.getBoundingClientRect() : null;
     const topPx = rect ? Math.max(48, Math.round(rect.bottom + 8)) : 78;
     const widthPx = panelEl.offsetWidth || (panelEl.id === 'ag-ps-outline' ? 292 : 316);
-    let leftPx = rect ? Math.round(rect.right - widthPx) : window.innerWidth - widthPx - 16;
-    leftPx = Math.max(12, Math.min(window.innerWidth - widthPx - 12, leftPx));
+    const sideLeft = getVisibleRightSidePanelLeftEdge();
+    const maxRightEdge = sideLeft > widthPx + 32 ? sideLeft - 10 : window.innerWidth - 12;
+    let leftPx = rect ? Math.round(rect.right - widthPx) : maxRightEdge - widthPx - 4;
+    leftPx = Math.max(12, Math.min(maxRightEdge - widthPx, leftPx));
     panelEl.style.top = `${topPx}px`;
     panelEl.style.left = `${leftPx}px`;
     panelEl.style.right = 'auto';
@@ -4796,7 +4842,7 @@
   function syncWorkbenchTooltip() {
     const wbBtn = document.getElementById('ag-ps-btn-workbench');
     if (!wbBtn) return;
-    const parts = ['快捷打开 Prism 工作台'];
+    const parts = ['点击：右侧分屏工作台开关 · Shift+点击：宽屏全页'];
     const q = sanitizeQuotaPayload(getQuotaState()) || cachedLiveQuota;
     const liveEmail = String(q?.accountEmail || '').trim().toLowerCase();
     const sumEmail = String(cachedAccountSummary?.activeEmail || '').trim().toLowerCase();
@@ -4816,6 +4862,16 @@
       if (qBits.length) parts.push(qBits.join(' · '));
     }
     setAttrIfChanged(wbBtn, 'data-ag-ps-tip', parts.join(' ｜ '));
+  }
+
+  function resolveBridgeFrameSurface(win) {
+    try {
+      const hostFrame = findOwningHostIframe(win);
+      const fk = hostFrame?.closest?.('[data-testid="mcp-app-frame-slot"]')?.getAttribute('data-frame-key') || '';
+      if (fk.startsWith('global:')) return 'fullpage';
+      if (fk.startsWith('cascadeId:')) return 'sidepanel';
+    } catch {}
+    return isFullPageWorkbenchActive() ? 'fullpage' : 'sidepanel';
   }
 
   function pushLiveQuotaToBridge(force = false) {
@@ -4863,6 +4919,7 @@
           : '';
       postBridgeMessage(src, {
         type: 'init-sync',
+        surface: resolveBridgeFrameSurface(src),
         switchTab: wantTab,
         subView: wantTab && pendingWorkbenchNav ? pendingWorkbenchNav.subView : '',
         anaWindow: wantTab && pendingWorkbenchNav ? pendingWorkbenchNav.anaWindow : '',
@@ -4903,7 +4960,9 @@
       const rpcArgs = subView === 'analytics'
         ? {
             window: ALLOWED_BRIDGE_ANA_WINDOWS.has(data.anaWindow) ? data.anaWindow : 'today',
-            force: Boolean(data.force)
+            force: Boolean(data.force),
+            filterModel: typeof data.filterModel === 'string' ? data.filterModel.trim().slice(0, 128) : '',
+            filterWorkspace: typeof data.filterWorkspace === 'string' ? data.filterWorkspace.trim().slice(0, 512) : ''
           }
         : {
             cascadeId: sanitizeBridgeUuid(data.cascadeId) || cachedBridgeTelemetry.activeCascadeId || '',
@@ -4988,11 +5047,30 @@
       return;
     }
 
+    if (data.type === 'open-fullpage-workbench') {
+      if (!isOwnedIframeWindow(src)) return;
+      const tab = ALLOWED_BRIDGE_TABS.has(data.tab) ? data.tab : '';
+      openPrismWorkbenchQuick(tab, {
+        preferFullPage: true,
+        subView: data.subView || '',
+        anaWindow: data.anaWindow || '',
+        rankTab: data.rankTab || ''
+      });
+      return;
+    }
+
     if (data.type === 'set-tier-badge-mode') {
       if (!isOwnedIframeWindow(src)) return;
       if (PRISM_TIER_MODES.includes(data.mode)) {
         setPrismTierBadgeMode(data.mode, 'workbench');
       }
+      return;
+    }
+
+    if (data.type === 'set-tel-currency') {
+      if (!isOwnedIframeWindow(src)) return;
+      const nextCur = data.currency === 'CNY' ? 'CNY' : 'USD';
+      setPref('telCurrency', nextCur);
       return;
     }
 
@@ -5071,6 +5149,10 @@
     } else if (key === 'tokenUnit') {
       syncTokenUnitBridge(true);
       syncUsageExtraMount();
+      broadcastThemeToFrames();
+    } else if (key === 'telCurrency') {
+      syncTelCurrencyBridge(true);
+      broadcastThemeToFrames();
     } else if (key === 'thoughtMode') {
       if (norm === 'off') {
         thoughtTextMemo = new WeakMap();
@@ -5085,6 +5167,15 @@
       renderPopoverContent(pop);
     }
     return true;
+  }
+
+  function updatePrefs(patchObj) {
+    if (!patchObj || typeof patchObj !== 'object' || Array.isArray(patchObj)) return false;
+    let changed = false;
+    for (const [k, v] of Object.entries(patchObj)) {
+      if (setPref(k, v)) changed = true;
+    }
+    return changed;
   }
 
   const EXPERIENCE_PRESETS = [
@@ -5216,6 +5307,7 @@
       activeTab: tabOverride || activePopTab,
       getPrefs: () => Object.assign({}, prefs),
       setPref,
+      updatePrefs,
       refreshPopover: () => {
         const pop = document.getElementById('ag-ps-popover');
         if (pop && pop.getAttribute('data-open') === '1') renderPopoverContent(pop);
@@ -5736,7 +5828,7 @@
       const sw = e.target.closest('[data-toggle]');
       if (sw) {
         const k = sw.getAttribute('data-toggle');
-        prefs[k] = !prefs[k];
+        prefs[k] = (k === 'promptEnhancer' || k === 'showWorkbenchBtn') ? !(prefs[k] !== false) : !prefs[k];
         savePrefs();
         emitBus('prefs');
         const busy = isAgentGenerating();
@@ -5934,8 +6026,11 @@
     if (pBtn) pBtn.setAttribute('data-active', popOpen ? '1' : '0');
     if (oBtn) oBtn.setAttribute('data-active', outOpen ? '1' : '0');
     if (wBtn) {
+      const ctrl = getHostSidePanelController();
       const rightTab = findWorkbenchEntry(document, { skipSidebar: true });
-      const wbOpen = isFullPageWorkbenchActive() || Boolean(rightTab && isAuxWorkbenchTabActive(rightTab));
+      const wbOpen =
+        isFullPageWorkbenchActive() ||
+        (ctrl ? ctrl.isPrismTabActive : Boolean(rightTab && isAuxWorkbenchTabActive(rightTab)));
       wBtn.setAttribute('data-active', wbOpen ? '1' : '0');
     }
   }
@@ -5957,10 +6052,23 @@
 
   let slotSyncTimers = [];
   let lastSlotHealAt = 0;
+  let sidePanelSlotRO = null;
+  let observedSideScopeEl = null;
+  let observedMcpSlotEl = null;
+  let sideSlotResizeRaf = 0;
+  let sideSlotSettleTimer = 0;
 
   function clearSlotSyncTimers() {
     while (slotSyncTimers.length) {
       clearTimeout(slotSyncTimers.pop());
+    }
+    if (sideSlotResizeRaf) {
+      cancelAnimationFrame(sideSlotResizeRaf);
+      sideSlotResizeRaf = 0;
+    }
+    if (sideSlotSettleTimer) {
+      clearTimeout(sideSlotSettleTimer);
+      sideSlotSettleTimer = 0;
     }
   }
 
@@ -5971,8 +6079,67 @@
     } catch {}
   }
 
+  function scheduleDebouncedSlotResizeSync() {
+    if (disposed) return;
+    if (!sideSlotResizeRaf) {
+      sideSlotResizeRaf = requestAnimationFrame(() => {
+        sideSlotResizeRaf = 0;
+        pulseHostResizeForSlotSync();
+      });
+    }
+    if (sideSlotSettleTimer) clearTimeout(sideSlotSettleTimer);
+    sideSlotSettleTimer = setTimeout(() => {
+      sideSlotSettleTimer = 0;
+      pulseHostResizeForSlotSync();
+    }, 90);
+  }
+
+  function ensureSidePanelSlotWatcher() {
+    if (disposed || typeof ResizeObserver !== 'function') return;
+    const scopeEl = document.querySelector('[data-side-panel-focus-scope]');
+    const slotEl = scopeEl ? scopeEl.querySelector('[data-side-panel-body] [data-testid="mcp-app-slot"]') : null;
+    if (scopeEl === observedSideScopeEl && slotEl === observedMcpSlotEl && sidePanelSlotRO) return;
+    if (!sidePanelSlotRO) {
+      sidePanelSlotRO = new ResizeObserver(() => {
+        if (disposed || !isSidePanelExpanded()) return;
+        scheduleDebouncedSlotResizeSync();
+      });
+    } else {
+      try { sidePanelSlotRO.disconnect(); } catch {}
+    }
+    observedSideScopeEl = scopeEl || null;
+    observedMcpSlotEl = slotEl || null;
+    if (scopeEl) {
+      try { sidePanelSlotRO.observe(scopeEl); } catch {}
+    }
+    if (slotEl) {
+      try { sidePanelSlotRO.observe(slotEl); } catch {}
+    }
+  }
+
+  function onSidePanelTransitionEnd(e) {
+    if (disposed || !e || !e.target || !e.target.closest) return;
+    if (
+      e.target.closest('[data-side-panel-open], [data-aux-pane-open], [data-side-panel-focus-scope]') &&
+      (!e.propertyName || /width|flex|transform|left|right/i.test(e.propertyName))
+    ) {
+      scheduleDebouncedSlotResizeSync();
+      setTimeout(syncToolbarActiveStates, 40);
+    }
+  }
+  document.addEventListener('transitionend', onSidePanelTransitionEnd, { passive: true });
+  onCleanup(() => {
+    document.removeEventListener('transitionend', onSidePanelTransitionEnd);
+    if (sidePanelSlotRO) {
+      try { sidePanelSlotRO.disconnect(); } catch {}
+      sidePanelSlotRO = null;
+    }
+    observedSideScopeEl = null;
+    observedMcpSlotEl = null;
+  });
+
   function scheduleRouteToolbarSync() {
-    for (const ms of [65, 240]) {
+    for (const ms of [65, 240, 540]) {
       slotSyncTimers.push(setTimeout(() => {
         if (!disposed) syncToolbarButtons();
       }, ms));
@@ -5981,16 +6148,19 @@
 
   function syncMcpFrameSlotGeometry() {
     clearSlotSyncTimers();
+    ensureSidePanelSlotWatcher();
     pulseHostResizeForSlotSync();
-    for (const ms of [65, 190, 440]) {
+    // Cover the entire 500ms var(--ease-expo-out) host side-panel slide transition so right edge is never clipped
+    for (const ms of [60, 180, 340, 520, 740]) {
       slotSyncTimers.push(setTimeout(pulseHostResizeForSlotSync, ms));
     }
   }
 
   function healMcpFrameSlotIfBlank() {
     if (disposed) return;
+    ensureSidePanelSlotWatcher();
     const now = Date.now();
-    if (now - lastSlotHealAt < 1200) return;
+    if (now - lastSlotHealAt < 1000) return;
     const spOpen = document.querySelector('[data-side-panel-open="true"], [data-aux-pane-open="true"]');
     if (!spOpen) return;
     const mcpSlot = spOpen.querySelector('[data-side-panel-body] [data-testid="mcp-app-slot"]');
@@ -6001,7 +6171,13 @@
     let hasAlignedSlot = false;
     for (let i = 0; i < visibleFrameSlots.length; i++) {
       const fr = visibleFrameSlots[i].getBoundingClientRect();
-      if (fr.width >= 80 && fr.height >= 80 && Math.abs(fr.left - sr.left) < 24) {
+      if (
+        fr.width >= 80 &&
+        fr.height >= 80 &&
+        Math.abs(fr.left - sr.left) < 4 &&
+        Math.abs(fr.width - sr.width) < 6 &&
+        Math.abs(fr.top - sr.top) < 8
+      ) {
         hasAlignedSlot = true;
         break;
       }
@@ -6294,20 +6470,163 @@
     return false;
   }
 
+  const PRISM_AUX_MCP_TAB_ID = 'mcp_app__prism-files%5Ffiles__open%5Fprism%5Ffiles';
+
   function isSidePanelExpanded() {
+    if (document.querySelector('[data-testid="aux-pane-split"][data-split-transition="closing"]')) {
+      return false;
+    }
     if (document.querySelector('[data-side-panel-open="true"], [data-aux-pane-open="true"]')) {
       return true;
     }
-    const exactToggle = document.querySelector('[data-testid="toggle-aux-sidebar"]');
-    if (exactToggle && exactToggle.getAttribute('aria-expanded') === 'false') {
+    if (document.querySelector('[data-side-panel-open="false"], [data-aux-pane-open="false"]')) {
       return false;
     }
-    return !exactToggle;
+    const exactToggle = document.querySelector('[data-testid="toggle-aux-sidebar"]');
+    if (exactToggle) {
+      return exactToggle.getAttribute('aria-expanded') === 'true';
+    }
+    return false;
+  }
+
+  function getHostSidePanelController() {
+    try {
+      const getFiber = (el) => {
+        if (!el) return null;
+        const keys = Object.keys(el);
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i];
+          if (k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')) {
+            return el[k] || null;
+          }
+        }
+        return null;
+      };
+      const stripEl = document.querySelector('[data-side-panel-strip]');
+      const seedEl = stripEl || document.querySelector('[data-testid="pane-titlebar-toolbar"]') || document.body?.firstElementChild;
+      let f = getFiber(seedEl);
+      let store = null;
+      let router = null;
+      let fiberScope = null;
+      for (let d = 0; f && d < 28; d++, f = f.return) {
+        if (!fiberScope && f.memoizedProps && f.memoizedProps.panelScope && typeof f.memoizedProps.panelScope === 'object') {
+          fiberScope = f.memoizedProps.panelScope;
+        }
+        let ctx = f.dependencies && f.dependencies.firstContext;
+        while (ctx) {
+          const v = ctx.memoizedValue;
+          if (!store && v && v.store && typeof v.store.getState === 'function' && typeof v.store.dispatch === 'function') {
+            store = v.store;
+          }
+          if (!router && v && typeof v.buildLocation === 'function' && typeof v.navigate === 'function') {
+            router = v;
+          }
+          ctx = ctx.next;
+        }
+        if (store && router && fiberScope) break;
+      }
+      if (!store) return null;
+      const st = store.getState();
+      if (!st || typeof st !== 'object' || (!st.sidePanelV2 && !st.sidePanel)) return null;
+      const routeCid = sanitizeBridgeUuid(getActiveCascadeId());
+      const panelScope = (fiberScope && fiberScope.kind)
+        ? fiberScope
+        : (routeCid ? { kind: 'cascadeId', cascadeId: routeCid } : null);
+      if (!panelScope) return null;
+      const hasPlugin = Boolean(
+        findSidebarWorkbenchEntry() ||
+        document.querySelector('[data-testid="mcp-app-frame-slot"][data-frame-key*="prism-files"]')
+      );
+      if (!hasPlugin) return null;
+      const scopeCid = panelScope.cascadeId || routeCid || '';
+      const reduxOpen = scopeCid ? st.sidePanel?.conversationPanes?.[scopeCid]?.isPaneOpen : undefined;
+      const isPaneOpen = typeof reduxOpen === 'boolean' ? reduxOpen : isSidePanelExpanded();
+      let urlTab = '';
+      try {
+        urlTab = new URLSearchParams(window.location.search || '').get('tab') || '';
+      } catch {}
+      const domActiveTab = String(stripEl?.getAttribute('data-active-tab-id') || '');
+      const reduxActiveTab = scopeCid ? String(st.sidePanelV2?.conversationPanes?.[scopeCid]?.activeTabId || '') : '';
+      const effectiveActiveTab = domActiveTab || urlTab || reduxActiveTab;
+      const isPrismTabActive = Boolean(
+        isPaneOpen && (effectiveActiveTab === PRISM_AUX_MCP_TAB_ID || /prism[-_%]*files/i.test(effectiveActiveTab))
+      );
+      return { store, router, panelScope, isPaneOpen, isPrismTabActive };
+    } catch {
+      return null;
+    }
+  }
+
+  function openWorkbenchInAuxViaHostStore() {
+    const ctrl = getHostSidePanelController();
+    if (!ctrl) return false;
+    try {
+      const contentPayload = {
+        panelScope: ctrl.panelScope,
+        tabId: PRISM_AUX_MCP_TAB_ID,
+        keepOpen: true,
+        content: {
+          type: 'mcpAppView',
+          mcpAppView: {
+            serverName: 'prism-files_files',
+            toolName: 'open_prism_files',
+            resourceUri: 'ui://prism-files/app.html',
+            title: 'Prism 工作台'
+          }
+        }
+      };
+      ctrl.store.dispatch({ type: 'sidePanelV2/setContent', payload: contentPayload });
+      ctrl.store.dispatch({
+        type: 'sidePanel/setSidePanelOpen',
+        payload: {
+          panelScope: ctrl.panelScope,
+          isOpen: true
+        }
+      });
+      if (ctrl.router && typeof ctrl.router.navigate === 'function') {
+        try {
+          ctrl.router.navigate({
+            to: '.',
+            search: (prev) => Object.assign({}, prev && typeof prev === 'object' ? prev : {}, { tab: PRISM_AUX_MCP_TAB_ID }),
+            replace: true
+          });
+        } catch {}
+      }
+      slotSyncTimers.push(setTimeout(() => {
+        if (disposed) return;
+        const stripTab = document.querySelector('[data-side-panel-strip] [data-tab-id*="prism-files"]');
+        if (stripTab && !isAuxWorkbenchTabActive(stripTab)) {
+          safeClickElement(stripTab);
+        }
+        pulseHostResizeForSlotSync();
+        syncToolbarActiveStates();
+      }, 55));
+      syncMcpFrameSlotGeometry();
+      scheduleRouteToolbarSync();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   function toggleOrClosePrismWorkbench() {
     if (isFullPageWorkbenchActive()) {
       return returnFromFullPageWorkbench();
+    }
+    const ctrl = getHostSidePanelController();
+    if (ctrl && ctrl.isPrismTabActive) {
+      try {
+        ctrl.store.dispatch({
+          type: 'sidePanel/setSidePanelOpen',
+          payload: {
+            panelScope: ctrl.panelScope,
+            isOpen: false
+          }
+        });
+        syncMcpFrameSlotGeometry();
+        setTimeout(syncToolbarActiveStates, 90);
+        return true;
+      } catch {}
     }
     const rightTab = findWorkbenchEntry(document, { skipSidebar: true });
     if (rightTab && isAuxWorkbenchTabActive(rightTab)) {
@@ -6528,7 +6847,18 @@
       return true;
     }
 
-    // 2. Prioritize already-open right-side aux pane tab (strictly skipping left global sidebar & overview panel)
+    // 2. Native Aux-Pane Direct Mount/Activate via Host sidePanelV2 Store (0 menus, never hijacks chat route to full-page!)
+    if (openWorkbenchInAuxViaHostStore()) {
+      if (wantTab) {
+        bridgeRetryTimers.push(setTimeout(() => {
+          if (!disposed && pendingIntentId) dispatchSwitchTabWithRetry(wantTab, opts);
+        }, 160));
+      }
+      setTimeout(syncToolbarActiveStates, 90);
+      return true;
+    }
+
+    // 3. Prioritize already-open right-side aux pane tab (strictly skipping left global sidebar & overview panel)
     const rightTab = findWorkbenchEntry(document, { skipSidebar: true });
     if (rightTab) {
       if (!isAuxWorkbenchTabActive(rightTab)) {
@@ -6544,9 +6874,9 @@
       return true;
     }
 
-    // 3. If Side Panel is currently collapsed AND this conversation already has a cached Prism Workbench aux slot,
+    // 4. If Side Panel is currently collapsed AND this conversation already has a cached Prism Workbench aux slot,
     //    re-expand Side Panel directly (0 menus!) and activate the tab + sync slot geometry.
-    const sidePanelOpen = Boolean(document.querySelector('[data-side-panel-open="true"], [data-aux-pane-open="true"]'));
+    const sidePanelOpen = isSidePanelExpanded();
     const toolbar = document.querySelector('[data-testid="pane-titlebar-toolbar"]');
     const sideToggleBtn = findSidePanelToggleButton(toolbar);
     if (!sidePanelOpen && sideToggleBtn && hasConversationAuxWorkbenchSlot()) {
@@ -6582,7 +6912,7 @@
       return true;
     }
 
-    // 4. Direct zero-menu open via Prism Workbench plugin entry (never opens Overview customize menu or More Actions menu!)
+    // 5. Fallback direct open via Prism Workbench plugin entry when host Redux controller is absent
     const openedFallback = trySidebarFallback({ forceFullPage: Boolean(wantTab) });
     if (openedFallback) {
       if (wantTab) {
@@ -6611,11 +6941,15 @@
         wbBtn.type = 'button';
         wbBtn.className = 'ag-ps-tb-btn';
         wbBtn.setAttribute('data-ag-i18n-ignore', '1');
-        wbBtn.setAttribute('data-ag-ps-tip', '打开 / 收起 Prism 工作台（文件 / 历史检索 / 账号接力 / 电脑操控）');
+        wbBtn.setAttribute('data-ag-ps-tip', '点击：右侧分屏工作台开关 · Shift+点击：宽屏全页打开');
         wbBtn.textContent = '工作台';
         wbBtn.addEventListener('click', (e) => {
           e.stopPropagation();
-          openPrismWorkbenchQuick();
+          if (e.shiftKey) {
+            openPrismWorkbenchQuick('', { preferFullPage: true });
+          } else {
+            openPrismWorkbenchQuick();
+          }
         });
         toolbar.insertBefore(wbBtn, toolbar.firstChild);
       }
@@ -6855,6 +7189,9 @@
             document.documentElement.removeAttribute('data-ag-prism-hidden');
             emitBus('visibility');
             tickAll();
+            if (isSidePanelExpanded() || isFullPageWorkbenchActive()) {
+              syncMcpFrameSlotGeometry();
+            }
           }, 140);
         });
       });
@@ -6911,6 +7248,7 @@
       return true;
     },
     setPref,
+    updatePrefs,
     subscribe(fn) {
       if (typeof fn !== 'function') return () => {};
       busSubscribers.add(fn);

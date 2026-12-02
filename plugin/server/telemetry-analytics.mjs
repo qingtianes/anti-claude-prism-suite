@@ -27,7 +27,7 @@ try {
   DatabaseSync = null;
 }
 
-export const TELEMETRY_LEDGER_SCHEMA = 1;
+export const TELEMETRY_LEDGER_SCHEMA = 2;
 const DB_UUID_FILE_RE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.db$/i;
 const UUID_ONLY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_LEDGER_HORIZON_DAYS = 190; // Covers 26 weeks (182 days) + timezone buffer
@@ -67,13 +67,10 @@ const PUBLIC_PRICING_RULES = [
 ];
 const FALLBACK_PRICING = { inPerM: 1.25, cachePerM: 0.3125, outPerM: 10.0 };
 
-export function estimateTokenCostUsd(modelSlug = '', inTok = 0, cacheRead = 0, outTok = 0, epochSec = 0) {
+export function resolvePricingRates(modelSlug = '', inTok = 0, cacheRead = 0, epochSec = 0) {
   const slug = String(modelSlug || '').toLowerCase();
   const inp = Math.max(0, Number(inTok) || 0);
   const cac = Math.max(0, Number(cacheRead) || 0);
-  const out = Math.max(0, Number(outTok) || 0);
-  if (inp === 0 && cac === 0 && out === 0) return 0;
-
   let rule = FALLBACK_PRICING;
   for (const r of PUBLIC_PRICING_RULES) {
     if (r.match.test(slug)) {
@@ -83,13 +80,34 @@ export function estimateTokenCostUsd(modelSlug = '', inTok = 0, cacheRead = 0, o
   }
   const tsSec = Number(epochSec) > 0 ? Number(epochSec) : Math.floor(Date.now() / 1000);
   if (rule.promoUntilSec && tsSec < rule.promoUntilSec) {
-    return (inp * rule.promoInPerM + cac * rule.promoCachePerM + out * rule.promoOutPerM) / 1_000_000;
+    return {
+      inPerM: rule.promoInPerM,
+      cachePerM: rule.promoCachePerM,
+      outPerM: rule.promoOutPerM
+    };
   }
   const hiCtx = inp + cac > 200000 && rule.hiCtxInPerM;
-  const inRate = hiCtx ? rule.hiCtxInPerM : rule.inPerM;
-  const cacheRate = hiCtx ? rule.hiCtxCachePerM : rule.cachePerM;
-  const outRate = hiCtx ? rule.hiCtxOutPerM : rule.outPerM;
-  return (inp * inRate + cac * cacheRate + out * outRate) / 1_000_000;
+  return {
+    inPerM: hiCtx ? rule.hiCtxInPerM : rule.inPerM,
+    cachePerM: hiCtx ? rule.hiCtxCachePerM : rule.cachePerM,
+    outPerM: hiCtx ? rule.hiCtxOutPerM : rule.outPerM
+  };
+}
+
+export function estimateCacheSavedUsd(modelSlug = '', inTok = 0, cacheRead = 0, epochSec = 0) {
+  const cac = Math.max(0, Number(cacheRead) || 0);
+  if (cac === 0) return 0;
+  const { inPerM, cachePerM } = resolvePricingRates(modelSlug, inTok, cac, epochSec);
+  return Math.max(0, ((inPerM - cachePerM) * cac) / 1_000_000);
+}
+
+export function estimateTokenCostUsd(modelSlug = '', inTok = 0, cacheRead = 0, outTok = 0, epochSec = 0) {
+  const inp = Math.max(0, Number(inTok) || 0);
+  const cac = Math.max(0, Number(cacheRead) || 0);
+  const out = Math.max(0, Number(outTok) || 0);
+  if (inp === 0 && cac === 0 && out === 0) return 0;
+  const { inPerM, cachePerM, outPerM } = resolvePricingRates(modelSlug, inp, cac, epochSec);
+  return (inp * inPerM + cac * cachePerM + out * outPerM) / 1_000_000;
 }
 
 export function normalizeModelSlug(rawSlug = '', rawDisplay = '') {
@@ -138,6 +156,28 @@ export function computeMedian(values = []) {
   nums.sort((a, b) => a - b);
   const mid = nums.length >> 1;
   return nums.length % 2 === 1 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
+}
+
+export function computePercentile(values = [], p = 50) {
+  const nums = [];
+  for (const v of values) {
+    const n = Number(v);
+    if (Number.isFinite(n) && n > 0) nums.push(n);
+  }
+  if (!nums.length) return 0;
+  nums.sort((a, b) => a - b);
+  const clamped = Math.max(0, Math.min(100, Number(p) || 0));
+  if (clamped <= 0) return nums[0];
+  if (clamped >= 100) return nums[nums.length - 1];
+  if (clamped === 50) {
+    const mid = nums.length >> 1;
+    return nums.length % 2 === 1 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
+  }
+  const pos = (clamped / 100) * (nums.length - 1);
+  const lower = Math.floor(pos);
+  const upper = Math.ceil(pos);
+  if (lower === upper) return nums[lower];
+  return nums[lower] + (pos - lower) * (nums[upper] - nums[lower]);
 }
 
 export function evaluatePureDecodeStep({ outTok = 0, ttftSec = 0, streamSec = 0 } = {}) {
@@ -255,6 +295,7 @@ export function parseTelemetryGenRow(row) {
   const decode = evaluatePureDecodeStep({ outTok, ttftSec, streamSec });
   const ctx = inTok + cacheRead;
   const costUsd = estimateTokenCostUsd(modelSlug, inTok, cacheRead, outTok);
+  const cacheSavedUsd = estimateCacheSavedUsd(modelSlug, inTok, cacheRead);
 
   return {
     genIdx: Number(row?.idx) || 0,
@@ -276,7 +317,8 @@ export function parseTelemetryGenRow(row) {
     pureTps: decode.pureTps,
     effectiveTps: decode.effectiveTps,
     cacheHitPct: ctx > 0 ? Number(((cacheRead / ctx) * 100).toFixed(1)) : 0,
-    costUsd
+    costUsd,
+    cacheSavedUsd
   };
 }
 
@@ -882,9 +924,29 @@ export function createTelemetryEngine({
           orderedStepSecs[Math.min(ordIdx, Math.max(0, orderedStepSecs.length - 1))] ||
           fallbackSec;
         const datedCostUsd = estimateTokenCostUsd(parsed.modelSlug, parsed.inTok, parsed.cacheRead, parsed.outTok, epochSec);
+        const datedCacheSavedUsd = estimateCacheSavedUsd(parsed.modelSlug, parsed.inTok, parsed.cacheRead, epochSec);
+        const prevStep = steps.length > 0 ? steps[steps.length - 1] : null;
+        const sameCtxWindow = Boolean(prevStep && (prevStep.chatStartIdx || 0) === (parsed.chatStartIdx || 0));
+        const sameModel = Boolean(prevStep && prevStep.modelSlug && prevStep.modelSlug === parsed.modelSlug);
+        const dtSec = prevStep ? epochSec - (Number(prevStep.epochSec) || 0) : -1;
+        const dropRaw = prevStep ? (Number(prevStep.cacheHitPct) || 0) - parsed.cacheHitPct : 0;
+        const isCacheBust = Boolean(
+          sameCtxWindow &&
+          sameModel &&
+          dtSec >= 0 &&
+          dtSec <= 300 &&
+          (Number(prevStep.cacheHitPct) || 0) >= 60 &&
+          (Number(prevStep.ctx) || 0) >= 8000 &&
+          parsed.cacheHitPct < 25 &&
+          dropRaw >= 35 &&
+          parsed.inTok >= 4000
+        );
         steps.push({
           ...parsed,
           costUsd: datedCostUsd,
+          cacheSavedUsd: datedCacheSavedUsd,
+          cacheBust: isCacheBust,
+          cacheDropPct: isCacheBust ? Math.round(dropRaw * 10) / 10 : 0,
           stepNum: steps.length + 1,
           epochSec,
           timeLabel: formatLocalTimeHms(epochSec)
@@ -965,13 +1027,18 @@ export function createTelemetryEngine({
       const fallbackTpsList = steps.filter((s) => s.outTok > 0).map((s) => s.effectiveTps).filter((v) => v > 0);
       const medianDecodeTps = Number((pureTpsList.length ? computeMedian(pureTpsList) : computeMedian(fallbackTpsList)).toFixed(1));
       const ttftSampleList = steps.filter((s) => s.outTok > 0 && s.ttftSec > 0).map((s) => s.ttftSec);
-      const medianTtftSec = Number(computeMedian(ttftSampleList.length ? ttftSampleList : steps.map((s) => s.ttftSec)).toFixed(2));
+      const ttftBasis = ttftSampleList.length ? ttftSampleList : steps.map((s) => s.ttftSec);
+      const medianTtftSec = Number(computeMedian(ttftBasis).toFixed(2));
+      const p50TtftSec = medianTtftSec;
+      const p90TtftSec = Number(computePercentile(ttftBasis, 90).toFixed(2));
 
       let totalIn = 0;
       let totalCache = 0;
       let totalOut = 0;
       let totalThink = 0;
       let totalCostUsd = 0;
+      let totalCacheSavedUsd = 0;
+      let cacheBustCount = 0;
       const modelsSet = new Set();
       for (const s of steps) {
         totalIn += s.inTok;
@@ -979,6 +1046,8 @@ export function createTelemetryEngine({
         totalOut += s.outTok;
         totalThink += s.thinkTok;
         totalCostUsd += s.costUsd;
+        totalCacheSavedUsd += s.cacheSavedUsd || 0;
+        if (s.cacheBust) cacheBustCount += 1;
         if (s.modelShort && s.modelShort !== 'unknown') modelsSet.add(s.modelShort);
       }
       const totalPrompt = totalIn + totalCache;
@@ -991,11 +1060,16 @@ export function createTelemetryEngine({
         medianDecodeTps,
         latestDecodeTps: Number((lastOutputStep.pureTps || lastOutputStep.effectiveTps || 0).toFixed(1)),
         medianTtftSec,
+        p50TtftSec,
+        p90TtftSec,
         latestTtftSec: Number((lastOutputStep.ttftSec || 0).toFixed(2)),
         sessionCacheHitPct,
         latestCacheHitPct: last.cacheHitPct,
         sessionCostUsd: Number(totalCostUsd.toFixed(4)),
         latestCostUsd: Number(last.costUsd.toFixed(4)),
+        sessionCacheSavedUsd: Number(totalCacheSavedUsd.toFixed(4)),
+        latestCacheSavedUsd: Number((last.cacheSavedUsd || 0).toFixed(4)),
+        cacheBustCount,
         totalInTokens: totalIn,
         totalCacheTokens: totalCache,
         totalOutTokens: totalOut,
@@ -1204,6 +1278,7 @@ export function createTelemetryEngine({
             c: 0,
             o: 0,
             u: 0,
+            saved: 0,
             n: 0,
             tpsSum: 0,
             tpsCnt: 0,
@@ -1213,10 +1288,12 @@ export function createTelemetryEngine({
           bucketMap.set(key, b);
         }
         const datedUsd = estimateTokenCostUsd(p.modelSlug, p.inTok, p.cacheRead, p.outTok, sec);
+        const datedSaved = estimateCacheSavedUsd(p.modelSlug, p.inTok, p.cacheRead, sec);
         b.i += p.inTok;
         b.c += p.cacheRead;
         b.o += p.outTok;
         b.u = Number((b.u + datedUsd).toFixed(6));
+        b.saved = Number((b.saved + datedSaved).toFixed(6));
         b.n += 1;
         if (p.outTok > 0) {
           const tps = p.pureTps || p.effectiveTps;
@@ -1239,11 +1316,16 @@ export function createTelemetryEngine({
     nowMs: injectedNowMs = 0,
     maxUncachedBatch = 48,
     force = false,
-    convDirs = null
+    convDirs = null,
+    filterModel: rawFilterModel = '',
+    filterWorkspace: rawFilterWorkspace = ''
   } = {}) {
     if (!DatabaseSync) return { ok: false, error: 'sqlite_unavailable' };
     const nowMs = injectedNowMs > 0 ? Number(injectedNowMs) : Date.now();
     const win = ['today', '24h', '7d', '14d', '30d', 'all'].includes(rawWindow) ? rawWindow : 'today';
+    const filterModel = typeof rawFilterModel === 'string' ? rawFilterModel.trim() : '';
+    const filterModelLower = filterModel.toLowerCase();
+    const filterWorkspace = typeof rawFilterWorkspace === 'string' ? rawFilterWorkspace.trim() : '';
     const dirs = getConversationDirs(convDirs);
 
     const horizonCutoffMs = nowMs - MAX_LEDGER_HORIZON_DAYS * 86400000;
@@ -1319,13 +1401,14 @@ export function createTelemetryEngine({
       }
     }
 
+    let ledgerDirty = dirty;
     for (const [fp, entry] of Array.from(ledger.entries())) {
-      if (!liveDbPaths.has(fp) && (Number(entry?.mtimeMs) || 0) < horizonCutoffMs) {
+      if ((dirs.length > 0 && !liveDbPaths.has(fp)) || (Number(entry?.mtimeMs) || 0) < horizonCutoffMs) {
         ledger.delete(fp);
-        dirty = true;
+        ledgerDirty = true;
       }
     }
-    if (dirty) saveDiskLedger(ledger);
+    if (ledgerDirty) saveDiskLedger(ledger);
 
     // Compute exact window bounds & time-series slots
     const todayMidnight = new Date(nowMs);
@@ -1344,7 +1427,7 @@ export function createTelemetryEngine({
         const slotHour = Math.floor((todayMidnight.getTime() + h * 3600000) / 3600000);
         const label = `${pad2(h)}:00`;
         slotIndexByKey.set(slotHour, seriesSlots.length);
-        seriesSlots.push({ key: String(slotHour), label, totalTokens: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, calls: 0 });
+        seriesSlots.push({ key: String(slotHour), label, totalTokens: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, cacheSavedUsd: 0, calls: 0 });
       }
     } else if (win === '24h') {
       granularity = 'hour';
@@ -1355,7 +1438,7 @@ export function createTelemetryEngine({
         const d = new Date(slotHour * 3600000);
         const label = `${pad2(d.getHours())}:00`;
         slotIndexByKey.set(slotHour, seriesSlots.length);
-        seriesSlots.push({ key: String(slotHour), label, totalTokens: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, calls: 0 });
+        seriesSlots.push({ key: String(slotHour), label, totalTokens: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: 0, cacheSavedUsd: 0, calls: 0 });
       }
     } else {
       granularity = 'day';
@@ -1375,6 +1458,7 @@ export function createTelemetryEngine({
           cacheReadTokens: 0,
           outputTokens: 0,
           costUsd: 0,
+          cacheSavedUsd: 0,
           calls: 0,
           activeSessions: 0
         });
@@ -1385,11 +1469,14 @@ export function createTelemetryEngine({
     let totalCache = 0;
     let totalOutput = 0;
     let totalCostUsd = 0;
+    let totalCacheSavedUsd = 0;
     let totalCalls = 0;
     let globalTpsWeightedSum = 0;
     let globalTpsCnt = 0;
     let globalTtftWeightedSum = 0;
     let globalTtftCnt = 0;
+    let modelScopeTotalTokens = 0;
+    let workspaceScopeTotalTokens = 0;
 
     const modelAgg = new Map();
     const workspaceAgg = new Map();
@@ -1419,8 +1506,14 @@ export function createTelemetryEngine({
       const rootMeta = summaryByUuid.get(rootUuid) || sumMeta;
       const wsName = rootMeta?.workspaceName || '未关联工作区';
       const wsPath = rootMeta?.workspacePath || '';
+      const wsKey = wsPath || wsName;
       const sessTitle = rootMeta?.title || `会话 ${rootUuid.slice(0, 8)}`;
       const touchedDaysForThisDb = new Set();
+      const passWorkspace =
+        !filterWorkspace ||
+        wsKey === filterWorkspace ||
+        wsName === filterWorkspace ||
+        wsPath === filterWorkspace;
 
       const endCutoffSec = Math.floor((todayMidnight.getTime() + 86400000) / 1000);
       for (const b of entry.buckets) {
@@ -1431,142 +1524,163 @@ export function createTelemetryEngine({
         const out = Number(b.o) || 0;
         const tot = inp + cac + out;
         if (tot <= 0) continue;
-        const usd = estimateTokenCostUsd(b.m, inp, cac, out, bucketSec);
+        const mSlug = b.m || 'unknown';
+        const passModel = !filterModel || mSlug === filterModel || mSlug === filterModelLower;
+        if (!passModel && !passWorkspace) continue;
+
+        const usd = estimateTokenCostUsd(mSlug, inp, cac, out, bucketSec);
+        const savedUsd = b.saved !== undefined ? (Number(b.saved) || 0) : estimateCacheSavedUsd(mSlug, inp, cac, bucketSec);
         const calls = Number(b.n) || 1;
 
-        totalInput += inp;
-        totalCache += cac;
-        totalOutput += out;
-        totalCostUsd += usd;
-        totalCalls += calls;
-        globalTpsWeightedSum += Number(b.tpsSum) || 0;
-        globalTpsCnt += Number(b.tpsCnt) || 0;
-        globalTtftWeightedSum += Number(b.ttftSum) || 0;
-        globalTtftCnt += Number(b.ttftCnt) || 0;
-        activeRootSessions.add(rootUuid);
-
-        if (granularity === 'hour') {
-          const sIdx = slotIndexByKey.get(Number(b.h));
-          if (sIdx !== undefined) {
-            const slot = seriesSlots[sIdx];
-            slot.totalTokens += tot;
-            slot.inputTokens += inp;
-            slot.cacheReadTokens += cac;
-            slot.outputTokens += out;
-            slot.costUsd = Number((slot.costUsd + usd).toFixed(4));
-            slot.calls += calls;
+        // 1. Model leaderboard (filtered by filterWorkspace, keeping all models selectable)
+        if (passWorkspace) {
+          modelScopeTotalTokens += tot;
+          let ma = modelAgg.get(mSlug);
+          if (!ma) {
+            ma = {
+              modelSlug: mSlug,
+              modelShort: formatCompactModelLabel(mSlug),
+              totalTokens: 0,
+              inputTokens: 0,
+              cacheReadTokens: 0,
+              outputTokens: 0,
+              costUsd: 0,
+              cacheSavedUsd: 0,
+              calls: 0,
+              tpsSum: 0,
+              tpsCnt: 0,
+              ttftSum: 0,
+              ttftCnt: 0
+            };
+            modelAgg.set(mSlug, ma);
           }
-        } else {
-          const dayKey = formatLocalDateKey(bucketSec * 1000);
-          const sIdx = slotIndexByKey.get(dayKey);
-          if (sIdx !== undefined) {
-            const slot = seriesSlots[sIdx];
-            slot.totalTokens += tot;
-            slot.inputTokens += inp;
-            slot.cacheReadTokens += cac;
-            slot.outputTokens += out;
-            slot.costUsd = Number((slot.costUsd + usd).toFixed(4));
-            slot.calls += calls;
-            if (!touchedDaysForThisDb.has(dayKey)) {
-              touchedDaysForThisDb.add(dayKey);
-              slot.activeSessions += 1;
+          ma.totalTokens += tot;
+          ma.inputTokens += inp;
+          ma.cacheReadTokens += cac;
+          ma.outputTokens += out;
+          ma.costUsd += usd;
+          ma.cacheSavedUsd += savedUsd;
+          ma.calls += calls;
+          ma.tpsSum += Number(b.tpsSum) || 0;
+          ma.tpsCnt += Number(b.tpsCnt) || 0;
+          ma.ttftSum += Number(b.ttftSum) || 0;
+          ma.ttftCnt += Number(b.ttftCnt) || 0;
+        }
+
+        // 2. Workspace leaderboard (filtered by filterModel, keeping all workspaces selectable)
+        if (passModel) {
+          workspaceScopeTotalTokens += tot;
+          let wa = workspaceAgg.get(wsKey);
+          if (!wa) {
+            wa = {
+              key: wsKey,
+              workspaceName: wsName,
+              workspacePath: wsPath,
+              totalTokens: 0,
+              inputTokens: 0,
+              cacheReadTokens: 0,
+              outputTokens: 0,
+              costUsd: 0,
+              cacheSavedUsd: 0,
+              calls: 0,
+              tpsSum: 0,
+              tpsCnt: 0,
+              sessionsSet: new Set()
+            };
+            workspaceAgg.set(wsKey, wa);
+          }
+          wa.totalTokens += tot;
+          wa.inputTokens += inp;
+          wa.cacheReadTokens += cac;
+          wa.outputTokens += out;
+          wa.costUsd += usd;
+          wa.cacheSavedUsd += savedUsd;
+          wa.calls += calls;
+          wa.tpsSum += Number(b.tpsSum) || 0;
+          wa.tpsCnt += Number(b.tpsCnt) || 0;
+          wa.sessionsSet.add(rootUuid);
+        }
+
+        // 3. Totals, Series / Heatmap & Session leaderboard (strictly filtered by both filterModel & filterWorkspace)
+        if (passModel && passWorkspace) {
+          totalInput += inp;
+          totalCache += cac;
+          totalOutput += out;
+          totalCostUsd += usd;
+          totalCacheSavedUsd += savedUsd;
+          totalCalls += calls;
+          globalTpsWeightedSum += Number(b.tpsSum) || 0;
+          globalTpsCnt += Number(b.tpsCnt) || 0;
+          globalTtftWeightedSum += Number(b.ttftSum) || 0;
+          globalTtftCnt += Number(b.ttftCnt) || 0;
+          activeRootSessions.add(rootUuid);
+
+          if (granularity === 'hour') {
+            const sIdx = slotIndexByKey.get(Number(b.h));
+            if (sIdx !== undefined) {
+              const slot = seriesSlots[sIdx];
+              slot.totalTokens += tot;
+              slot.inputTokens += inp;
+              slot.cacheReadTokens += cac;
+              slot.outputTokens += out;
+              slot.costUsd = Number((slot.costUsd + usd).toFixed(4));
+              slot.cacheSavedUsd = Number((slot.cacheSavedUsd + savedUsd).toFixed(4));
+              slot.calls += calls;
+            }
+          } else {
+            const dayKey = formatLocalDateKey(bucketSec * 1000);
+            const sIdx = slotIndexByKey.get(dayKey);
+            if (sIdx !== undefined) {
+              const slot = seriesSlots[sIdx];
+              slot.totalTokens += tot;
+              slot.inputTokens += inp;
+              slot.cacheReadTokens += cac;
+              slot.outputTokens += out;
+              slot.costUsd = Number((slot.costUsd + usd).toFixed(4));
+              slot.cacheSavedUsd = Number((slot.cacheSavedUsd + savedUsd).toFixed(4));
+              slot.calls += calls;
+              if (!touchedDaysForThisDb.has(dayKey)) {
+                touchedDaysForThisDb.add(dayKey);
+                slot.activeSessions += 1;
+              }
             }
           }
-        }
 
-        // 1. Model leaderboard
-        const mSlug = b.m || 'unknown';
-        let ma = modelAgg.get(mSlug);
-        if (!ma) {
-          ma = {
-            modelSlug: mSlug,
-            modelShort: formatCompactModelLabel(mSlug),
-            totalTokens: 0,
-            inputTokens: 0,
-            cacheReadTokens: 0,
-            outputTokens: 0,
-            costUsd: 0,
-            calls: 0,
-            tpsSum: 0,
-            tpsCnt: 0,
-            ttftSum: 0,
-            ttftCnt: 0
-          };
-          modelAgg.set(mSlug, ma);
+          let sa = sessionAgg.get(rootUuid);
+          if (!sa) {
+            sa = {
+              cascadeId: rootUuid,
+              shortId: rootUuid.slice(0, 8),
+              title: sessTitle,
+              workspaceName: wsName,
+              lastEpochSec: bucketSec,
+              totalTokens: 0,
+              inputTokens: 0,
+              cacheReadTokens: 0,
+              outputTokens: 0,
+              costUsd: 0,
+              cacheSavedUsd: 0,
+              calls: 0,
+              tpsSum: 0,
+              tpsCnt: 0,
+              ttftSum: 0,
+              ttftCnt: 0
+            };
+            sessionAgg.set(rootUuid, sa);
+          }
+          if (bucketSec > sa.lastEpochSec) sa.lastEpochSec = bucketSec;
+          sa.totalTokens += tot;
+          sa.inputTokens += inp;
+          sa.cacheReadTokens += cac;
+          sa.outputTokens += out;
+          sa.costUsd += usd;
+          sa.cacheSavedUsd += savedUsd;
+          sa.calls += calls;
+          sa.tpsSum += Number(b.tpsSum) || 0;
+          sa.tpsCnt += Number(b.tpsCnt) || 0;
+          sa.ttftSum += Number(b.ttftSum) || 0;
+          sa.ttftCnt += Number(b.ttftCnt) || 0;
         }
-        ma.totalTokens += tot;
-        ma.inputTokens += inp;
-        ma.cacheReadTokens += cac;
-        ma.outputTokens += out;
-        ma.costUsd += usd;
-        ma.calls += calls;
-        ma.tpsSum += Number(b.tpsSum) || 0;
-        ma.tpsCnt += Number(b.tpsCnt) || 0;
-        ma.ttftSum += Number(b.ttftSum) || 0;
-        ma.ttftCnt += Number(b.ttftCnt) || 0;
-
-        // 2. Workspace leaderboard
-        const wsKey = wsPath || wsName;
-        let wa = workspaceAgg.get(wsKey);
-        if (!wa) {
-          wa = {
-            workspaceName: wsName,
-            workspacePath: wsPath,
-            totalTokens: 0,
-            inputTokens: 0,
-            cacheReadTokens: 0,
-            outputTokens: 0,
-            costUsd: 0,
-            calls: 0,
-            tpsSum: 0,
-            tpsCnt: 0,
-            sessionsSet: new Set()
-          };
-          workspaceAgg.set(wsKey, wa);
-        }
-        wa.totalTokens += tot;
-        wa.inputTokens += inp;
-        wa.cacheReadTokens += cac;
-        wa.outputTokens += out;
-        wa.costUsd += usd;
-        wa.calls += calls;
-        wa.tpsSum += Number(b.tpsSum) || 0;
-        wa.tpsCnt += Number(b.tpsCnt) || 0;
-        wa.sessionsSet.add(rootUuid);
-
-        // 3. Session leaderboard
-        let sa = sessionAgg.get(rootUuid);
-        if (!sa) {
-          sa = {
-            cascadeId: rootUuid,
-            shortId: rootUuid.slice(0, 8),
-            title: sessTitle,
-            workspaceName: wsName,
-            lastEpochSec: bucketSec,
-            totalTokens: 0,
-            inputTokens: 0,
-            cacheReadTokens: 0,
-            outputTokens: 0,
-            costUsd: 0,
-            calls: 0,
-            tpsSum: 0,
-            tpsCnt: 0,
-            ttftSum: 0,
-            ttftCnt: 0
-          };
-          sessionAgg.set(rootUuid, sa);
-        }
-        if (bucketSec > sa.lastEpochSec) sa.lastEpochSec = bucketSec;
-        sa.totalTokens += tot;
-        sa.inputTokens += inp;
-        sa.cacheReadTokens += cac;
-        sa.outputTokens += out;
-        sa.costUsd += usd;
-        sa.calls += calls;
-        sa.tpsSum += Number(b.tpsSum) || 0;
-        sa.tpsCnt += Number(b.tpsCnt) || 0;
-        sa.ttftSum += Number(b.ttftSum) || 0;
-        sa.ttftCnt += Number(b.ttftCnt) || 0;
       }
     }
 
@@ -1579,7 +1693,7 @@ export function createTelemetryEngine({
     let peakSlot = null;
     for (const s of seriesSlots) {
       if (s.totalTokens > 0 && (!peakSlot || s.totalTokens > peakSlot.totalTokens)) {
-        peakSlot = { label: s.label, totalTokens: s.totalTokens, costUsd: Number(s.costUsd.toFixed(2)) };
+        peakSlot = { label: s.label, totalTokens: s.totalTokens, costUsd: Number(s.costUsd.toFixed(2)), cacheSavedUsd: Number(s.cacheSavedUsd.toFixed(2)) };
       }
     }
 
@@ -1590,12 +1704,13 @@ export function createTelemetryEngine({
         return {
           modelSlug: m.modelSlug,
           modelShort: m.modelShort,
-          sharePct: grandTotal > 0 ? Number(((m.totalTokens / grandTotal) * 100).toFixed(1)) : 0,
+          sharePct: modelScopeTotalTokens > 0 ? Number(((m.totalTokens / modelScopeTotalTokens) * 100).toFixed(1)) : 0,
           totalTokens: m.totalTokens,
           inputTokens: m.inputTokens,
           cacheReadTokens: m.cacheReadTokens,
           outputTokens: m.outputTokens,
           costUsd: Number(m.costUsd.toFixed(3)),
+          cacheSavedUsd: Number(m.cacheSavedUsd.toFixed(3)),
           cacheHitPct: prompt > 0 ? Number(((m.cacheReadTokens / prompt) * 100).toFixed(1)) : 0,
           avgTps: m.tpsCnt > 0 ? Number((m.tpsSum / m.tpsCnt).toFixed(1)) : 0,
           avgTtftSec: m.ttftCnt > 0 ? Number((m.ttftSum / m.ttftCnt).toFixed(2)) : 0,
@@ -1608,11 +1723,13 @@ export function createTelemetryEngine({
       .map((w) => {
         const prompt = w.inputTokens + w.cacheReadTokens;
         return {
+          key: w.key,
           workspaceName: w.workspaceName,
           workspacePath: w.workspacePath,
-          sharePct: grandTotal > 0 ? Number(((w.totalTokens / grandTotal) * 100).toFixed(1)) : 0,
+          sharePct: workspaceScopeTotalTokens > 0 ? Number(((w.totalTokens / workspaceScopeTotalTokens) * 100).toFixed(1)) : 0,
           totalTokens: w.totalTokens,
           costUsd: Number(w.costUsd.toFixed(3)),
+          cacheSavedUsd: Number(w.cacheSavedUsd.toFixed(3)),
           cacheHitPct: prompt > 0 ? Number(((w.cacheReadTokens / prompt) * 100).toFixed(1)) : 0,
           avgTps: w.tpsCnt > 0 ? Number((w.tpsSum / w.tpsCnt).toFixed(1)) : 0,
           sessions: w.sessionsSet.size,
@@ -1634,6 +1751,7 @@ export function createTelemetryEngine({
           sharePct: grandTotal > 0 ? Number(((s.totalTokens / grandTotal) * 100).toFixed(1)) : 0,
           totalTokens: s.totalTokens,
           costUsd: Number(s.costUsd.toFixed(3)),
+          cacheSavedUsd: Number(s.cacheSavedUsd.toFixed(3)),
           cacheHitPct: prompt > 0 ? Number(((s.cacheReadTokens / prompt) * 100).toFixed(1)) : 0,
           avgTps: s.tpsCnt > 0 ? Number((s.tpsSum / s.tpsCnt).toFixed(1)) : 0,
           avgTtftSec: s.ttftCnt > 0 ? Number((s.ttftSum / s.ttftCnt).toFixed(2)) : 0,
@@ -1647,12 +1765,17 @@ export function createTelemetryEngine({
       granularity,
       partial: remainingUncached > 0,
       remainingUncached,
+      activeFilters: {
+        model: filterModel || '',
+        workspace: filterWorkspace || ''
+      },
       totals: {
         totalTokens: grandTotal,
         inputTokens: totalInput,
         cacheReadTokens: totalCache,
         outputTokens: totalOutput,
         costUsd: Number(totalCostUsd.toFixed(2)),
+        cacheSavedUsd: Number(totalCacheSavedUsd.toFixed(2)),
         cacheHitPct,
         avgDecodeTps,
         avgTtftSec,

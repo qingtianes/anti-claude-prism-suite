@@ -3670,7 +3670,9 @@ export function createPrismFilesServer({
         type: 'object',
         properties: {
           window: { type: 'string', enum: ['today', '24h', '7d', '14d', '30d', 'all'] },
-          force: { type: 'boolean' }
+          force: { type: 'boolean' },
+          filterModel: { type: 'string' },
+          filterWorkspace: { type: 'string' }
         }
       },
       _meta: { ui: { visibility: ['app'] } }
@@ -4882,7 +4884,9 @@ export function createPrismFilesServer({
     if (name === 'telemetry_analytics') {
       const snap = telemetryEngine.getTelemetryAnalytics({
         window: typeof args?.window === 'string' ? args.window : 'today',
-        force: Boolean(args?.force)
+        force: Boolean(args?.force),
+        filterModel: typeof args?.filterModel === 'string' ? args.filterModel.trim() : '',
+        filterWorkspace: typeof args?.filterWorkspace === 'string' ? args.filterWorkspace.trim() : ''
       });
       return {
         content: [{ type: 'text', text: snap.ok ? `Telemetry analytics (${snap.window}): ${snap.totals?.totalTokens ?? 0} tokens` : (snap.error || 'unavailable') }],

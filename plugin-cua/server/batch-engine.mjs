@@ -515,7 +515,7 @@ export function evaluateAssertion(assertion, observation) {
   }
 
   if (typeof assertion.textContains === 'string') {
-    if (!haystack.includes(assertion.textContains)) {
+    if (!matchesTextOrFormattedScalar(haystack, assertion.textContains)) {
       return {
         passed: false,
         code: 'ASSERTION_FAILED',
@@ -527,6 +527,33 @@ export function evaluateAssertion(assertion, observation) {
   }
 
   return { passed: true };
+}
+
+/**
+ * Clean-Room formatted-input match helper:
+ * First checks literal substring match. If `expected` is a contiguous alphanumeric sequence
+ * (>= 3 chars, e.g. typed "1234567", "20261202", or "4155550199") and UI auto-formatted the
+ * field with standard scalar separators (thousands commas, date dashes/slashes, phone spaces/parens),
+ * matches within any single formatted scalar token on the same line without merging unrelated lines.
+ */
+export function matchesTextOrFormattedScalar(haystack, expected) {
+  const hay = String(haystack ?? '');
+  const exp = String(expected ?? '');
+  if (!exp) return true;
+  if (hay.includes(exp)) return true;
+  if (!/^[A-Za-z0-9]{3,128}$/.test(exp)) return false;
+  const formattedTokenRe = /\(?[A-Za-z0-9]+\)?(?:[,.\-_/(): ]+\(?[A-Za-z0-9]+\)?)+/g;
+  const lines = hay.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let m;
+    formattedTokenRe.lastIndex = 0;
+    while ((m = formattedTokenRe.exec(line)) !== null) {
+      const alnumOnly = m[0].replace(/[^A-Za-z0-9]/g, '');
+      if (alnumOnly.includes(exp)) return true;
+    }
+  }
+  return false;
 }
 
 /**

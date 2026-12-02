@@ -6,6 +6,8 @@
  * disappeared refs, and value/state transitions, strictly capped at <= 30 lines.
  */
 
+import { redactSensitiveUrlParams } from './safety-policy.mjs';
+
 const DEFAULT_MAX_LINES = 30;
 
 function compactText(raw, maxLen = 48) {
@@ -27,10 +29,14 @@ function extractTitle(obs) {
 
 function extractUrl(obs) {
   if (!obs || typeof obs !== 'object') return '';
-  return compactText(
-    obs.url ?? obs.tabUrl ?? obs.window?.url ?? '',
-    96
-  );
+  const raw =
+    obs.url ??
+    obs.tabUrl ??
+    obs.currentUrl ??
+    obs.pageUrl ??
+    obs.window?.url ??
+    '';
+  return compactText(redactSensitiveUrlParams(raw), 96);
 }
 
 function normalizeRole(el) {

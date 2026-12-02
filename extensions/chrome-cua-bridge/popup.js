@@ -7,6 +7,7 @@
   const originBox = document.getElementById('origin-box');
   const blockNotice = document.getElementById('block-notice');
   const btnToggleArm = document.getElementById('btn-toggle-arm');
+  const btnPickElement = document.getElementById('btn-pick-element');
   const btnDisarmAll = document.getElementById('btn-disarm-all');
 
   function sendBgMessage(payload) {
@@ -31,6 +32,7 @@
       nmBadge.innerHTML = '<span class="dot"></span><span>后台未就绪</span>';
       originBox.textContent = st?.error || '无法读取当前标签页状态';
       btnToggleArm.disabled = true;
+      if (btnPickElement) btnPickElement.disabled = true;
       btnDisarmAll.disabled = true;
       return;
     }
@@ -93,6 +95,15 @@
       }
     }
 
+    const canPickElement = Boolean(
+      tab &&
+      !tab.blockReason &&
+      (tab.origin || /^https?:\/\//i.test(String(tab.url || '')))
+    );
+    if (btnPickElement) {
+      btnPickElement.disabled = !canPickElement;
+    }
+
     btnDisarmAll.disabled = false;
     btnDisarmAll.textContent = isAuto
       ? `切换为逐页手动模式 (当前自动 ${armedCount} 页)`
@@ -113,6 +124,22 @@
     }
     await refresh();
   });
+
+  if (btnPickElement) {
+    btnPickElement.addEventListener('click', async () => {
+      btnPickElement.disabled = true;
+      const res = await sendBgMessage({ type: 'popup_start_picker' });
+      if (res?.ok) {
+        window.close();
+        return;
+      }
+      if (res?.error) {
+        blockNotice.textContent = res.error;
+        blockNotice.hidden = false;
+      }
+      await refresh();
+    });
+  }
 
   btnDisarmAll.addEventListener('click', async () => {
     btnDisarmAll.disabled = true;

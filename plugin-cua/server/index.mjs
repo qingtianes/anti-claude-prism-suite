@@ -29,6 +29,7 @@ import {
   detectCaptchaOrChallenge,
   evaluateUrlSafety,
   evaluateWindowSafety,
+  redactSensitiveUrlParams,
   sanitizeObservationTree
 } from './safety-policy.mjs';
 import { computeObservationDiff } from './state-diff.mjs';
@@ -478,7 +479,14 @@ export function formatUntrustedObservationBlock(observation, diff, extraHeader =
       .replace(/\s+/g, ' ')
       .trim()
   );
-  const url = escapeUntrustedBoundaryTags(String(observation?.url ?? observation?.tabUrl ?? '').trim());
+  const rawUrl = String(
+    observation?.url ??
+    observation?.tabUrl ??
+    observation?.currentUrl ??
+    observation?.pageUrl ??
+    ''
+  ).trim();
+  const url = escapeUntrustedBoundaryTags(rawUrl ? redactSensitiveUrlParams(rawUrl) : '');
   const proc = escapeUntrustedBoundaryTags(
     String(
       observation?.processName ?? observation?.window?.processName ?? ''
@@ -774,7 +782,8 @@ export function createPrismCuaServer({
 
     const armedTabs = Array.isArray(rawStatus?.armedTabs ?? rawStatus?.tabs) && includeTabs
       ? (rawStatus.armedTabs ?? rawStatus.tabs).map((t) => {
-          const safety = evaluateUrlSafety(String(t.url ?? ''), { mode: 'observe', readOnly: true });
+          const rawTabUrl = String(t.url ?? t.tabUrl ?? '');
+          const safety = evaluateUrlSafety(rawTabUrl, { mode: 'observe', readOnly: true });
           if (!safety.allowed) {
             return {
               tabId: t.tabId ?? t.id ?? null,
@@ -784,12 +793,13 @@ export function createPrismCuaServer({
               url: '[PROTECTED_URL]'
             };
           }
+          const safeTabUrl = redactSensitiveUrlParams(rawTabUrl).slice(0, 200);
           return {
             tabId: t.tabId ?? t.id ?? null,
             armed: Boolean(t.armed ?? true),
             active: Boolean(t.active),
             title: String(t.title ?? '').slice(0, 120),
-            url: String(t.url ?? '').slice(0, 200),
+            url: safeTabUrl,
             blocked: false
           };
         })
