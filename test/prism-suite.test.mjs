@@ -7967,6 +7967,11 @@ test('43. Upstream highlights & overlap polish: T4 Prompt Enhancer + draft guard
   assert.match(wfSrc, /buildBranchContextPack/, 'Includes structured branch context handoff builder');
   assert.match(customJsSrc, /ag-claude-row-pending-pill/, 'Expanded & pinned sidebar rows render pending approval pill');
   assert.match(customCssSrc, /@keyframes agPendingBreath/, 'GPU opacity-only amber breath animation for pending approval');
+  assert.match(
+    customCssSrc,
+    /\[data-ag-pending-subkind\]\s+\.agy-row-status\s*\{\s*display:\s*none\s*!important;/,
+    'Hides native duplicate .agy-row-status icon while custom amber pending pill is active'
+  );
 
   // 3. Telemetry pure-arithmetic savings, P50/P90, same-model cacheBust & cross-dimensional filters
   const telMod = await import(

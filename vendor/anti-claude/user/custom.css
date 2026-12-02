@@ -2814,32 +2814,44 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) #ag-claude-recent-section 
   box-shadow: none !important;
 }
 
-/* Native expanded & pinned sidebar rows: mount amber pending pill flush-right and gracefully shift left on hover */
+/* Native expanded & pinned sidebar rows: place amber pending pill in normal flex flow and hide duplicate native .agy-row-status */
 :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-ag-pending-subkind] {
   position: relative !important;
+  align-items: center !important;
 }
 
-:is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-ag-pending-subkind] :is(a[href], .flex-col) {
-  padding-right: 60px !important;
+:is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-ag-pending-subkind] .agy-row-status {
+  display: none !important;
+}
+
+:is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-ag-pending-subkind] > div:has(.agy-row-actions, .agy-row-status) {
+  order: 2 !important;
+  margin-left: 0 !important;
 }
 
 .ag-claude-row-pending-pill[data-ag-native-row="1"] {
-  position: absolute !important;
-  right: 8px !important;
-  top: 50% !important;
-  transform: translate3d(0, -50%, 0) !important;
-  z-index: 3 !important;
-  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease !important;
+  position: relative !important;
+  right: auto !important;
+  top: auto !important;
+  transform: none !important;
+  order: 1 !important;
+  margin-left: 6px !important;
+  align-self: center !important;
+  z-index: 1 !important;
+  transition: opacity 120ms ease !important;
+}
+
+:is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-ag-pending-subkind]:is(:hover, :focus-within):has(button, .agy-row-actions) {
+  box-shadow: inset 2.5px 0 0 rgba(217, 119, 6, 0.72) !important;
+}
+
+:is(html[data-ag-theme-mode="dark"] body, body.dark) :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-ag-pending-subkind]:is(:hover, :focus-within):has(button, .agy-row-actions) {
+  box-shadow: inset 2.5px 0 0 rgba(251, 191, 36, 0.78) !important;
 }
 
 :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-ag-pending-subkind]:is(:hover, :focus-within):has(button, .agy-row-actions) > .ag-claude-row-pending-pill[data-ag-native-row="1"] {
-  opacity: 1 !important;
-  transform: translate3d(-26px, -50%, 0) !important;
-}
-
-:is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-ag-pending-subkind]:is(:hover, :focus-within):has(button ~ button) > .ag-claude-row-pending-pill[data-ag-native-row="1"] {
-  opacity: 1 !important;
-  transform: translate3d(-48px, -50%, 0) !important;
+  opacity: 0 !important;
+  animation: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3281,6 +3293,14 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) #ag-claude-recent-section 
 :is(#ag-claude-recent-section[data-mode="unified"], #ag-claude-recent-section[data-archived="true"]) .ag-recent-row:not([data-renaming="true"]):not([data-ag-pending-subkind]):hover .ag-recent-side,
 :is(#ag-claude-recent-section[data-mode="unified"], #ag-claude-recent-section[data-archived="true"]) .ag-recent-row:not([data-renaming="true"]):not([data-ag-pending-subkind]):focus-within .ag-recent-side {
   display: none !important;
+}
+
+:is(#ag-claude-recent-section[data-mode="unified"], #ag-claude-recent-section[data-archived="true"]) .ag-recent-row[data-ag-pending-subkind]:not([data-renaming="true"]):is(:hover, :focus-within) .ag-claude-row-pending-text {
+  display: none !important;
+}
+
+:is(#ag-claude-recent-section[data-mode="unified"], #ag-claude-recent-section[data-archived="true"]) .ag-recent-row[data-ag-pending-subkind]:not([data-renaming="true"]):is(:hover, :focus-within) .ag-claude-row-pending-pill {
+  padding: 0 4px !important;
 }
 
 :is(#ag-claude-recent-section[data-mode="unified"], #ag-claude-recent-section[data-archived="true"]) .ag-recent-row:not([data-renaming="true"]):hover .ag-recent-actions,
