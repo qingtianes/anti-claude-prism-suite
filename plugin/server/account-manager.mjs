@@ -25,6 +25,52 @@ function clampInt(val, min, max, fallback) {
   return Math.max(min, Math.min(max, n));
 }
 
+function defaultAutoSwitchPolicy() {
+  return {
+    enabled: false,
+    enable5h: true,
+    threshold5hPct: 5,
+    enable7d: true,
+    threshold7dPct: 5,
+    countdownSeconds: 15,
+    waitForIdle: true,
+    autoResumeAfterRelaunch: true,
+    resumePrompt: '继续',
+    cooldownMinutes: 10,
+    lastAutoSwitchAt: '',
+    lastAutoSwitchFrom: '',
+    lastAutoSwitchTo: ''
+  };
+}
+
+function normalizeAutoSwitchPolicy(raw, prev = null) {
+  const base = prev && typeof prev === 'object' ? { ...defaultAutoSwitchPolicy(), ...prev } : defaultAutoSwitchPolicy();
+  if (!raw || typeof raw !== 'object') return base;
+  const cleanPrompt = raw.resumePrompt !== undefined
+    ? redactMemoryText(String(raw.resumePrompt || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 120))
+    : base.resumePrompt;
+  const cleanIso = (v, fb) => {
+    if (v === undefined) return fb;
+    const s = String(v || '').trim();
+    return s && Number.isFinite(Date.parse(s)) ? new Date(Date.parse(s)).toISOString() : '';
+  };
+  return {
+    enabled: raw.enabled === undefined ? Boolean(base.enabled) : Boolean(raw.enabled),
+    enable5h: raw.enable5h === undefined ? base.enable5h !== false : Boolean(raw.enable5h),
+    threshold5hPct: raw.threshold5hPct === undefined ? clampInt(base.threshold5hPct, 0, 50, 5) : clampInt(raw.threshold5hPct, 0, 50, 5),
+    enable7d: raw.enable7d === undefined ? base.enable7d !== false : Boolean(raw.enable7d),
+    threshold7dPct: raw.threshold7dPct === undefined ? clampInt(base.threshold7dPct, 0, 50, 5) : clampInt(raw.threshold7dPct, 0, 50, 5),
+    countdownSeconds: raw.countdownSeconds === undefined ? clampInt(base.countdownSeconds, 5, 60, 15) : clampInt(raw.countdownSeconds, 5, 60, 15),
+    waitForIdle: raw.waitForIdle === undefined ? base.waitForIdle !== false : Boolean(raw.waitForIdle),
+    autoResumeAfterRelaunch: raw.autoResumeAfterRelaunch === undefined ? base.autoResumeAfterRelaunch !== false : Boolean(raw.autoResumeAfterRelaunch),
+    resumePrompt: cleanPrompt || '继续',
+    cooldownMinutes: raw.cooldownMinutes === undefined ? clampInt(base.cooldownMinutes, 3, 60, 10) : clampInt(raw.cooldownMinutes, 3, 60, 10),
+    lastAutoSwitchAt: cleanIso(raw.lastAutoSwitchAt, base.lastAutoSwitchAt || ''),
+    lastAutoSwitchFrom: raw.lastAutoSwitchFrom === undefined ? String(base.lastAutoSwitchFrom || '') : String(raw.lastAutoSwitchFrom || '').slice(0, 64),
+    lastAutoSwitchTo: raw.lastAutoSwitchTo === undefined ? String(base.lastAutoSwitchTo || '') : String(raw.lastAutoSwitchTo || '').slice(0, 64)
+  };
+}
+
 function defaultAccountState(stateDir) {
   return {
     version: 1,
@@ -32,6 +78,7 @@ function defaultAccountState(stateDir) {
     countdownSeconds: 5,
     primaryHysteresisPct: 20,
     autoRelaunchAfterSwitch: true,
+    autoSwitch: defaultAutoSwitchPolicy(),
     activeAccountId: '',
     accounts: [],
     pendingSwitch: null,
@@ -1215,6 +1262,7 @@ export function createAccountManager(options = {}) {
         countdownSeconds: clampInt(parsed.countdownSeconds, 3, 15, 5),
         primaryHysteresisPct: clampInt(parsed.primaryHysteresisPct, 5, 50, 20),
         autoRelaunchAfterSwitch: parsed.autoRelaunchAfterSwitch === undefined ? true : Boolean(parsed.autoRelaunchAfterSwitch),
+        autoSwitch: normalizeAutoSwitchPolicy(parsed.autoSwitch),
         activeAccountId: typeof parsed.activeAccountId === 'string' ? parsed.activeAccountId : '',
         accounts: Array.isArray(parsed.accounts) ? parsed.accounts.filter((a) => a && typeof a.id === 'string') : [],
         pendingSwitch: parsed.pendingSwitch && typeof parsed.pendingSwitch === 'object' ? parsed.pendingSwitch : null,
@@ -1236,6 +1284,7 @@ export function createAccountManager(options = {}) {
       countdownSeconds: clampInt(nextState.countdownSeconds, 3, 15, 5),
       primaryHysteresisPct: clampInt(nextState.primaryHysteresisPct, 5, 50, 20),
       autoRelaunchAfterSwitch: nextState.autoRelaunchAfterSwitch === undefined ? true : Boolean(nextState.autoRelaunchAfterSwitch),
+      autoSwitch: normalizeAutoSwitchPolicy(nextState.autoSwitch),
       activeAccountId: String(nextState.activeAccountId || ''),
       accounts: Array.isArray(nextState.accounts) ? nextState.accounts : [],
       pendingSwitch: nextState.pendingSwitch || null,
@@ -1431,6 +1480,137 @@ export function createAccountManager(options = {}) {
     };
   }
 
+  function evaluateAutoSwitch({ currentId = '', activeModel = '', quotaHints = null, nowMs = Date.now(), state: providedState = null, recommendation: providedRec = null } = {}) {
+    const state = providedState || loadState();
+    const policy = normalizeAutoSwitchPolicy(state.autoSwitch);
+    const baseOut = {
+      enabled: Boolean(state.enabled && policy.enabled),
+      policy,
+      shouldSwitch: false,
+      reasonCode: 'DISABLED',
+      reason: '低额度自动切号未开启',
+      cooldownRemainSec: 0,
+      triggerWindow: '',
+      triggerPct: null,
+      thresholdPct: null,
+      targetId: '',
+      targetAlias: '',
+      targetEmail: '',
+      targetIsStarter: false
+    };
+    if (!state.enabled) {
+      return { ...baseOut, reasonCode: 'RELAY_DISABLED', reason: '账号接力总开关未开启' };
+    }
+    if (!policy.enabled) {
+      return baseOut;
+    }
+    if (!policy.enable5h && !policy.enable7d) {
+      return { ...baseOut, reasonCode: 'NO_TRIGGER_WINDOW', reason: '未启用 5h 或 7d 触发阈值' };
+    }
+
+    const lastAutoMs = policy.lastAutoSwitchAt ? Date.parse(policy.lastAutoSwitchAt) : NaN;
+    const cooldownMs = policy.cooldownMinutes * 60 * 1000;
+    if (Number.isFinite(lastAutoMs) && nowMs - lastAutoMs >= 0 && nowMs - lastAutoMs < cooldownMs) {
+      const remainSec = Math.max(1, Math.ceil((cooldownMs - (nowMs - lastAutoMs)) / 1000));
+      return {
+        ...baseOut,
+        reasonCode: 'COOLDOWN_ACTIVE',
+        cooldownRemainSec: remainSec,
+        reason: `防循环冷却保护中（剩余约 ${Math.ceil(remainSec / 60)} 分钟）`
+      };
+    }
+
+    const effActiveId = currentId || state.activeAccountId || '';
+    const activeAcc = effActiveId ? state.accounts.find((a) => a.id === effActiveId) || null : null;
+    const activeEff = activeAcc ? computeEffectiveQuota(activeAcc.lastQuota, nowMs) : null;
+    const toPct = (v) => {
+      if (v === undefined || v === null || typeof v === 'boolean' || (typeof v === 'string' && v.trim() === '')) return null;
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n * 10) / 10)) : null;
+    };
+
+    const hint5h = toPct(quotaHints?.pct5h ?? quotaHints?.window5hPct);
+    const hint7d = toPct(quotaHints?.pct7d ?? quotaHints?.window7dPct);
+    const pct5h = hint5h !== null ? hint5h : toPct(activeEff?.effective5hPct);
+    const pct7d = hint7d !== null ? hint7d : toPct(activeEff?.effective7dPct);
+
+    let triggerWindow = '';
+    let triggerPct = null;
+    let thresholdPct = null;
+    if (policy.enable7d && pct7d !== null && pct7d <= policy.threshold7dPct) {
+      triggerWindow = '7d';
+      triggerPct = pct7d;
+      thresholdPct = policy.threshold7dPct;
+    } else if (policy.enable5h && pct5h !== null && pct5h <= policy.threshold5hPct) {
+      triggerWindow = '5h';
+      triggerPct = pct5h;
+      thresholdPct = policy.threshold5hPct;
+    }
+
+    if (!triggerWindow) {
+      return {
+        ...baseOut,
+        reasonCode: 'ABOVE_THRESHOLD',
+        reason: '当前账号额度高于自动切号阈值'
+      };
+    }
+
+    const rec = providedRec || pickRecommendedTarget({
+      currentId: effActiveId,
+      reason: triggerWindow === '7d' ? 'quota_7d_low' : 'quota_5h_low',
+      activeModel,
+      quotaSnapshot: quotaHints,
+      state
+    });
+    const best = rec?.recommended || null;
+    if (!best || !best.accountId) {
+      return {
+        ...baseOut,
+        triggerWindow,
+        triggerPct,
+        thresholdPct,
+        reasonCode: 'NO_HEALTHY_TARGET',
+        reason: '所有备用账号均已耗尽或不可用，已中止自动切号'
+      };
+    }
+
+    const targetAcc = state.accounts.find((a) => a.id === best.accountId) || null;
+    const targetIsStarter = Boolean(best.fallbackStarterOnly || (targetAcc && isLowTierStarterAccount(targetAcc.lastQuota)));
+    // Never auto-demote a paid account with remaining > 0% into a Starter/Free fallback slot
+    if (targetIsStarter && triggerPct > 0) {
+      return {
+        ...baseOut,
+        triggerWindow,
+        triggerPct,
+        thresholdPct,
+        targetId: best.accountId,
+        targetAlias: best.alias || targetAcc?.alias || '',
+        targetEmail: best.email || targetAcc?.email || '',
+        targetIsStarter: true,
+        reasonCode: 'ONLY_STARTER_LEFT',
+        reason: '仅剩 Starter/Free 兜底号且当前尚未彻底耗尽（>0%），暂不自动降级切换'
+      };
+    }
+
+    return {
+      ...baseOut,
+      shouldSwitch: true,
+      reasonCode: 'READY',
+      triggerWindow,
+      triggerPct,
+      thresholdPct,
+      targetId: best.accountId,
+      targetAlias: best.alias || targetAcc?.alias || best.email || '',
+      targetEmail: best.email || targetAcc?.email || '',
+      targetIsStarter,
+      countdownSeconds: policy.countdownSeconds,
+      waitForIdle: policy.waitForIdle,
+      autoResumeAfterRelaunch: policy.autoResumeAfterRelaunch,
+      resumePrompt: policy.resumePrompt,
+      reason: `${triggerWindow} 额度已降至 ${triggerPct}%（≤ ${thresholdPct}%），推荐自动切至 ${best.alias || best.email}`
+    };
+  }
+
   function getStatus({ activeModel = '', quotaHints = null, forceRefresh = false } = {}) {
     const state = loadState();
     const force = Boolean(forceRefresh);
@@ -1518,12 +1698,23 @@ export function createAccountManager(options = {}) {
       state
     });
 
+    const autoSwitch = normalizeAutoSwitchPolicy(state.autoSwitch);
+    const autoSwitchDecision = evaluateAutoSwitch({
+      currentId: effectiveActiveId,
+      activeModel,
+      quotaHints,
+      state,
+      recommendation
+    });
+
     return {
       ok: true,
       enabled: state.enabled,
       countdownSeconds: state.countdownSeconds,
       primaryHysteresisPct: state.primaryHysteresisPct,
       autoRelaunchAfterSwitch: state.autoRelaunchAfterSwitch !== false,
+      autoSwitch,
+      autoSwitchDecision,
       stateDir,
       vault: vaultProbe,
       activeCredential: {
@@ -1542,7 +1733,7 @@ export function createAccountManager(options = {}) {
     };
   }
 
-  function setEnabled(enabled, { countdownSeconds, primaryHysteresisPct, autoRelaunchAfterSwitch } = {}) {
+  function setEnabled(enabled, { countdownSeconds, primaryHysteresisPct, autoRelaunchAfterSwitch, autoSwitch } = {}) {
     const state = loadState();
     if (enabled !== undefined && enabled !== null) {
       state.enabled = Boolean(enabled);
@@ -1555,6 +1746,9 @@ export function createAccountManager(options = {}) {
     }
     if (autoRelaunchAfterSwitch !== undefined) {
       state.autoRelaunchAfterSwitch = Boolean(autoRelaunchAfterSwitch);
+    }
+    if (autoSwitch && typeof autoSwitch === 'object') {
+      state.autoSwitch = normalizeAutoSwitchPolicy(autoSwitch, state.autoSwitch);
     }
     return saveState(state);
   }
@@ -1831,7 +2025,7 @@ export function createAccountManager(options = {}) {
     return { ok: true, snapshot: safeSnapshot, memoryEntry };
   }
 
-  function switchAccount(targetId, { dryRun = false, saveSnapshot = true, allowUncapturedActive = false, autoCaptureUncaptured = false, handoff = {} } = {}) {
+  function switchAccount(targetId, { dryRun = false, saveSnapshot = true, allowUncapturedActive = false, autoCaptureUncaptured = false, isAutoSwitch = false, handoff = {} } = {}) {
     const cleanTargetId = sanitizeAccountId(targetId);
     const releaseLock = acquireSwitchLock(cleanTargetId);
     try {
@@ -1997,8 +2191,16 @@ export function createAccountManager(options = {}) {
         switchedAtMs: nowMs,
         originPid: serverPid,
         originBootMs: serverBootMs,
+        isAutoSwitch: Boolean(isAutoSwitch),
         expiresAt: nowMs + PENDING_SWITCH_TTL_MS
       };
+      if (isAutoSwitch) {
+        state.autoSwitch = normalizeAutoSwitchPolicy({
+          lastAutoSwitchAt: nowIso,
+          lastAutoSwitchFrom: backupOwner?.id || active.email || '',
+          lastAutoSwitchTo: target.id
+        }, state.autoSwitch);
+      }
       saveState(state);
       // Persist latest UI preferences to disk seed before Antigravity restarts on a new random localhost port
       try { syncPrismPrefsSeed({ writeExtensionSeed: true }); } catch {}
@@ -2111,6 +2313,7 @@ export function createAccountManager(options = {}) {
     syncActiveAccountQuota,
     syncPrismPrefsSeed,
     pickRecommendedTarget,
+    evaluateAutoSwitch,
     saveHandoffSnapshot,
     switchAccount,
     deleteAccount,

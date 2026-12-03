@@ -4174,10 +4174,31 @@
         }, replyWin, replyOrigin);
       }
 
+      const processedAutoSwitchNonces = new Set();
+      let autoSwitchInFlight = false;
+      let pendingAutoSwitchPayload = null;
+
+      function isAccountStarterTierGlobal(acc) {
+        if (!acc || typeof acc !== 'object') return false;
+        const eff = acc.effectiveQuota || acc.lastQuota || {};
+        const tier = String(eff.tierName || acc.lastQuota?.tierName || '').trim();
+        if (!tier) return false;
+        if (/\b(ultra|pro|team|enterprise|business|plus|advanced)\b/i.test(tier)) return false;
+        if (!/\b(starter|free)\b|free-tier/i.test(tier)) return false;
+        const fams = eff.families;
+        if (fams && fams.claude && (typeof fams.claude.pct5h === 'number' || typeof fams.claude.pct7d === 'number')) return false;
+        const has5 = typeof eff.effective5hPct === 'number' || typeof acc.lastQuota?.window5hPct === 'number';
+        const has7 = typeof eff.effective7dPct === 'number' || typeof acc.lastQuota?.window7dPct === 'number';
+        return !(has5 && has7);
+      }
+
       function broadcastAccountSummary(d) {
         if (!d || typeof d !== 'object') return;
         const accs = Array.isArray(d.accounts) ? d.accounts : [];
         const activeAcc = accs.find((a) => a.isCurrentActive) || accs.find((a) => a.id === d.activeCredential?.matchedAccountId) || null;
+        const recBest = d.recommendation?.recommended || null;
+        const recAcc = recBest?.accountId ? accs.find((a) => a.id === recBest.accountId) : null;
+        const as = d.autoSwitch && typeof d.autoSwitch === 'object' ? d.autoSwitch : null;
         postBridgeToMain({
           type: 'account-summary',
           summary: {
@@ -4186,9 +4207,139 @@
             activeEmail: d.activeCredential?.email || activeAcc?.email || '',
             activeRole: activeAcc?.role || '',
             accountCount: accs.length,
-            pendingSwitchEmail: d.pendingSwitch?.phase === 'active-swapped' ? (d.pendingSwitch.targetEmail || '') : ''
+            pendingSwitchEmail: d.pendingSwitch?.phase === 'active-swapped' ? (d.pendingSwitch.targetEmail || '') : '',
+            recommendedTarget: recBest?.accountId
+              ? {
+                  id: recBest.accountId,
+                  alias: recBest.alias || recAcc?.alias || '',
+                  email: recBest.email || recAcc?.email || '',
+                  isStarter: Boolean(recBest.fallbackStarterOnly || (recAcc && isAccountStarterTierGlobal(recAcc)))
+                }
+              : null,
+            autoSwitch: as
+              ? {
+                  enabled: Boolean(as.enabled),
+                  enable5h: as.enable5h !== false,
+                  threshold5hPct: Number.isFinite(Number(as.threshold5hPct)) ? Number(as.threshold5hPct) : 5,
+                  enable7d: as.enable7d !== false,
+                  threshold7dPct: Number.isFinite(Number(as.threshold7dPct)) ? Number(as.threshold7dPct) : 5,
+                  countdownSeconds: Number.isFinite(Number(as.countdownSeconds)) ? Number(as.countdownSeconds) : 15,
+                  waitForIdle: as.waitForIdle !== false,
+                  autoResumeAfterRelaunch: as.autoResumeAfterRelaunch !== false,
+                  resumePrompt: String(as.resumePrompt || '继续').slice(0, 120),
+                  cooldownMinutes: Number.isFinite(Number(as.cooldownMinutes)) ? Number(as.cooldownMinutes) : 10,
+                  lastAutoSwitchAt: String(as.lastAutoSwitchAt || '')
+                }
+              : null
           }
         });
+      }
+
+      async function handleAutoSwitchExecute(payload, replyWin = null, replyOrigin = '*') {
+        if (!payload || typeof payload !== 'object') return;
+        const nonce = String(payload.nonce || payload.intentId || '').trim();
+        if (nonce && processedAutoSwitchNonces.has(nonce)) return;
+        if (!appState.initialized) {
+          pendingAutoSwitchPayload = { payload, replyWin, replyOrigin };
+          return;
+        }
+        if (autoSwitchInFlight || appState.accounts.switching) return;
+        if (nonce) {
+          processedAutoSwitchNonces.add(nonce);
+          if (processedAutoSwitchNonces.size > 32) {
+            const first = processedAutoSwitchNonces.values().next().value;
+            processedAutoSwitchNonces.delete(first);
+          }
+        }
+        autoSwitchInFlight = true;
+        try {
+          switchTab('accounts', { persist: false, fromExternal: true });
+          const quotaHints = payload.quota && typeof payload.quota === 'object' ? payload.quota : latestBridgeQuota;
+          const statusRes = await callServerTool('accounts_status', {
+            activeModel: String(payload.activeModel || ''),
+            quotaHints: quotaHints || undefined,
+            forceRefresh: true
+          });
+          if (statusRes && statusRes.ok) {
+            appState.accounts.data = statusRes;
+            appState.accounts.loaded = true;
+            broadcastAccountSummary(statusRes);
+            renderAccounts();
+          }
+          const decision = statusRes?.autoSwitchDecision;
+          if (!statusRes?.ok || !decision?.shouldSwitch || !decision.targetId) {
+            const abortReason = decision?.reason || '当前不满足自动切号条件，已安全中止';
+            showToast(abortReason, false);
+            postBridgeToMain({
+              type: 'auto-switch-aborted',
+              nonce,
+              reasonCode: decision?.reasonCode || 'ABORTED',
+              reason: abortReason
+            }, replyWin, replyOrigin);
+            return;
+          }
+
+          appState.accounts.switching = true;
+          stopCountdown(false);
+          renderAccounts();
+          const swRes = await callServerTool('accounts_switch', {
+            targetId: decision.targetId,
+            dryRun: false,
+            saveSnapshot: true,
+            autoCaptureUncaptured: true,
+            autoRelaunch: true,
+            isAutoSwitch: true,
+            handoff: {
+              cwd: appState.browse.dir || appState.homeDir || '',
+              conversationPath: String(payload.convPath || ''),
+              verifiedSummary: `低额度自动切号触发（${decision.triggerWindow} ${decision.triggerPct}% ≤ ${decision.thresholdPct}%）`,
+              nextAction: decision.autoResumeAfterRelaunch
+                ? `重启 Antigravity 后自动返航原会话并发送「${decision.resumePrompt || '继续'}」续跑`
+                : '重启 Antigravity 后回到原会话继续执行'
+            }
+          });
+          appState.accounts.switching = false;
+          if (swRes && swRes.ok) {
+            appState.accounts.lastSwitchResult = swRes;
+            postBridgeToMain({
+              type: 'auto-switch-committed',
+              nonce,
+              ts: Date.now(),
+              targetId: decision.targetId,
+              targetAlias: decision.targetAlias || swRes.target?.alias || '',
+              targetEmail: decision.targetEmail || swRes.target?.email || '',
+              convPath: String(payload.convPath || ''),
+              autoResumeAfterRelaunch: Boolean(decision.autoResumeAfterRelaunch),
+              resumePrompt: String(decision.resumePrompt || '继续')
+            }, replyWin, replyOrigin);
+            postBridgeToMain({ type: 'account-switched', ts: Date.now() }, replyWin, replyOrigin);
+            showToast(swRes.message || `已自动切换至 ${decision.targetAlias || decision.targetId}，正在重启…`);
+            await loadAccountsTab({ forceRefresh: false });
+          } else {
+            const errMsg = swRes?.error || '低额度自动切号失败';
+            showToast(errMsg, true);
+            postBridgeToMain({
+              type: 'auto-switch-aborted',
+              nonce,
+              reasonCode: swRes?.code || 'SWITCH_FAILED',
+              reason: errMsg
+            }, replyWin, replyOrigin);
+            renderAccounts();
+          }
+        } catch (err) {
+          appState.accounts.switching = false;
+          const errMsg = String(err?.message || err || '自动切号异常');
+          showToast(errMsg, true);
+          postBridgeToMain({
+            type: 'auto-switch-aborted',
+            nonce,
+            reasonCode: 'EXCEPTION',
+            reason: errMsg
+          }, replyWin, replyOrigin);
+          renderAccounts();
+        } finally {
+          autoSwitchInFlight = false;
+        }
       }
 
       async function syncLiveQuotaFromMain(quota, { force = false } = {}) {
@@ -7206,7 +7357,7 @@
           accountsWrap.innerHTML = isStaleServer
             ? `<article class="relay-card is-warn">` +
                 `<div class="relay-card-head"><span class="relay-title">🔄 后台插件进程仍为旧版本</span><button type="button" class="mini-btn is-primary" data-acc-action="reload-tab">重新检测</button></div>` +
-                `<p class="relay-sub">界面已更新到 v1.1.0，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程。</p>` +
+                `<p class="relay-sub">界面已更新到 v1.2.0，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程。</p>` +
                 `<p class="relay-sub"><strong>生效方法：</strong>在 <strong>Plugins Manager</strong> 中把 <code>prism-files</code> 关闭再重新开启，或直接重启一次 Antigravity 即可恢复。</p>` +
                 `<p class="relay-sub" style="opacity:0.78;">原始信息：<code>${escapeHtml(st.error)}</code></p>` +
               `</article>`
@@ -7762,6 +7913,86 @@
             }
           }
 
+          const asCfg = d.autoSwitch || {
+            enabled: false,
+            enable5h: true,
+            threshold5hPct: 5,
+            enable7d: true,
+            threshold7dPct: 5,
+            countdownSeconds: 15,
+            waitForIdle: true,
+            autoResumeAfterRelaunch: true,
+            resumePrompt: '继续',
+            cooldownMinutes: 10,
+            lastAutoSwitchAt: ''
+          };
+          const asDecision = d.autoSwitchDecision || null;
+          const asSummaryPills = [];
+          if (asCfg.enabled) {
+            if (asCfg.enable5h) asSummaryPills.push(`5h≤${asCfg.threshold5hPct}%`);
+            if (asCfg.enable7d) asSummaryPills.push(`7d≤${asCfg.threshold7dPct}%`);
+            asSummaryPills.push(`${asCfg.countdownSeconds}s`);
+          }
+          const asStatusBadge = asCfg.enabled
+            ? (asDecision?.reasonCode === 'COOLDOWN_ACTIVE'
+                ? `<span class="pill pill-warn">冷却中 · 约 ${Math.ceil((asDecision.cooldownRemainSec || 60) / 60)}m</span>`
+                : `<span class="pill pill-ok">已开启 · ${escapeHtml(asSummaryPills.join(' · '))}</span>`)
+            : '<span class="pill">未开启</span>';
+          const autoSwitchOpen = Boolean(st.openSections?.autoSwitch || asCfg.enabled);
+          mainParts.push(
+            `<article class="relay-card${asCfg.enabled ? ' is-accent' : ''}">` +
+              `<div class="relay-card-head">` +
+                `<span class="relay-title">🤖 低额度自动切号（无人值守）</span>` +
+                `<div class="relay-form-row" style="gap:6px;">` +
+                  asStatusBadge +
+                  `<label style="font-size:11.5px;display:inline-flex;align-items:center;gap:4px;cursor:pointer;">` +
+                    `<input type="checkbox" id="acc-auto-sw-enabled" ${asCfg.enabled ? 'checked' : ''}>开启` +
+                  `</label>` +
+                `</div>` +
+              `</div>` +
+              `<p class="relay-sub">触达阈值后先等待当前回合空闲再倒计时，按推荐优先级（Starter 末位兜底）原子切号并重启；内置 ${escapeHtml(String(asCfg.cooldownMinutes || 10))} 分钟防循环冷却。</p>` +
+              `<details class="relay-accordion" data-sec="autoSwitch" ${autoSwitchOpen ? 'open' : ''} style="margin-top:6px;">` +
+                `<summary>` +
+                  `<span>⚙️ 触发阈值、倒计时与重启续跑规则</span>` +
+                  `<span class="relay-acc-summary-right"><span class="relay-acc-chevron" aria-hidden="true">▸</span></span>` +
+                `</summary>` +
+                `<div class="relay-acc-body" style="display:flex;flex-direction:column;gap:8px;">` +
+                  `<div class="relay-form-row" style="flex-wrap:wrap;gap:8px;">` +
+                    `<label style="font-size:11.5px;display:inline-flex;align-items:center;gap:4px;">` +
+                      `<input type="checkbox" id="acc-auto-sw-en5h" ${asCfg.enable5h !== false ? 'checked' : ''}>5h ≤` +
+                      `<input type="number" id="acc-auto-sw-th5h" class="text-input" min="0" max="50" step="1" value="${escapeHtml(String(asCfg.threshold5hPct ?? 5))}" style="width:56px;padding:2px 6px;">%` +
+                    `</label>` +
+                    `<label style="font-size:11.5px;display:inline-flex;align-items:center;gap:4px;">` +
+                      `<input type="checkbox" id="acc-auto-sw-en7d" ${asCfg.enable7d !== false ? 'checked' : ''}>7d ≤` +
+                      `<input type="number" id="acc-auto-sw-th7d" class="text-input" min="0" max="50" step="1" value="${escapeHtml(String(asCfg.threshold7dPct ?? 5))}" style="width:56px;padding:2px 6px;">%` +
+                    `</label>` +
+                    `<label style="font-size:11.5px;display:inline-flex;align-items:center;gap:4px;">` +
+                      `倒计时` +
+                      `<input type="number" id="acc-auto-sw-cd" class="text-input" min="5" max="60" step="1" value="${escapeHtml(String(asCfg.countdownSeconds ?? 15))}" style="width:56px;padding:2px 6px;">秒` +
+                    `</label>` +
+                    `<label style="font-size:11.5px;display:inline-flex;align-items:center;gap:4px;">` +
+                      `防循环冷却` +
+                      `<input type="number" id="acc-auto-sw-cool" class="text-input" min="3" max="60" step="1" value="${escapeHtml(String(asCfg.cooldownMinutes ?? 10))}" style="width:56px;padding:2px 6px;">分钟` +
+                    `</label>` +
+                  `</div>` +
+                  `<div class="relay-form-row" style="flex-wrap:wrap;gap:10px;">` +
+                    `<label style="font-size:11.5px;display:inline-flex;align-items:center;gap:4px;">` +
+                      `<input type="checkbox" id="acc-auto-sw-idle" ${asCfg.waitForIdle !== false ? 'checked' : ''}>等待当前回合空闲再开始倒计时（推荐）` +
+                    `</label>` +
+                    `<label style="font-size:11.5px;display:inline-flex;align-items:center;gap:4px;">` +
+                      `<input type="checkbox" id="acc-auto-sw-resume" ${asCfg.autoResumeAfterRelaunch !== false ? 'checked' : ''}>重启后自动返回原会话并续跑` +
+                    `</label>` +
+                  `</div>` +
+                  `<div class="relay-form-row" style="gap:6px;align-items:center;">` +
+                    `<span style="font-size:11.5px;opacity:0.8;">续跑指令</span>` +
+                    `<input type="text" id="acc-auto-sw-prompt" class="text-input" maxlength="120" value="${escapeHtml(asCfg.resumePrompt || '继续')}" placeholder="默认：继续" style="flex:1;min-width:120px;">` +
+                    `<button type="button" class="mini-btn is-primary" data-acc-action="save-auto-switch">保存规则</button>` +
+                  `</div>` +
+                `</div>` +
+              `</details>` +
+            `</article>`
+          );
+
           mainParts.push(
             '<article class="relay-card">' +
               '<div class="relay-card-head">' +
@@ -8033,7 +8264,7 @@
               ? `<span class="pill pill-warn">新版本 ${escapeHtml(suInfo.latestTag)}</span>`
               : st.radarLoading
                 ? '<span class="pill">检查中</span>'
-                : (rad?.summary?.high ? `<span class="pill pill-danger">上游重要 ${rad.summary.high}</span>` : '<span class="pill">v1.1.0</span>');
+                : (rad?.summary?.high ? `<span class="pill pill-danger">上游重要 ${rad.summary.high}</span>` : '<span class="pill">v1.2.0</span>');
         const expSnap = st.exposure || null;
         const expMcp = expSnap?.mcpExposure || appState.prefs?.mcpExposure || { fileTools: true, memoryTools: true, modelHubTools: true };
         const activeMcpCnt = (expMcp.fileTools !== false ? 2 : 0) + (expMcp.memoryTools !== false ? 4 : 0) + (expMcp.modelHubTools !== false ? 2 : 0);
@@ -8229,7 +8460,7 @@
           cuaWrap.innerHTML = isStaleServer
             ? `<article class="relay-card is-warn">` +
                 `<div class="relay-card-head"><span class="relay-title">🔄 后台插件进程仍为旧版本</span><button type="button" class="mini-btn is-primary" data-cua-action="refresh">重新检测</button></div>` +
-                `<p class="relay-sub">界面已更新到 v1.1.0，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程；请在 Plugins Manager 重载插件或重启一次 Antigravity。</p>` +
+                `<p class="relay-sub">界面已更新到 v1.2.0，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程；请在 Plugins Manager 重载插件或重启一次 Antigravity。</p>` +
               `</article>`
             : `<article class="relay-card is-warn">` +
                 `<div class="relay-card-head"><span class="relay-title">读取电脑操控状态失败</span><button type="button" class="mini-btn is-primary" data-cua-action="refresh">重试</button></div>` +
@@ -8617,6 +8848,9 @@
                 replyOrigin
               });
             }
+            if (msg.autoSwitchTrigger && typeof msg.autoSwitchTrigger === 'object') {
+              handleAutoSwitchExecute(msg.autoSwitchTrigger, replyWin, replyOrigin);
+            }
             if (msg.quota) syncLiveQuotaFromMain(msg.quota);
           } else if (msg.type === 'telemetry-sync' && msg.telemetry) {
             applyBridgeTelemetrySync(msg.telemetry);
@@ -8635,6 +8869,8 @@
             applyPrismThemePayload(msg.theme);
           } else if (msg.type === 'quota-sync' && msg.quota) {
             syncLiveQuotaFromMain(msg.quota);
+          } else if (msg.type === 'auto-switch-execute') {
+            handleAutoSwitchExecute(msg, replyWin, replyOrigin);
           } else if (msg.type === 'switch-tab') {
             navigateFromExternalBridge(msg.tab, {
               intentId: String(msg.intentId || ''),
@@ -8647,6 +8883,9 @@
               replyWin,
               replyOrigin
             });
+            if (msg.autoSwitchTrigger && typeof msg.autoSwitchTrigger === 'object') {
+              handleAutoSwitchExecute(msg.autoSwitchTrigger, replyWin, replyOrigin);
+            }
           }
           return;
         }
@@ -10126,6 +10365,26 @@
       accountsWrap.addEventListener('change', (event) => {
         if (event.target && event.target.id === 'acc-cd-snap' && appState.accounts.countdown) {
           appState.accounts.countdown.saveSnapshot = Boolean(event.target.checked);
+        } else if (event.target && event.target.id === 'acc-auto-sw-enabled') {
+          const nextEnabled = Boolean(event.target.checked);
+          const payload = {
+            enabled: nextEnabled,
+            enable5h: Boolean(document.getElementById('acc-auto-sw-en5h')?.checked ?? true),
+            threshold5hPct: Number(document.getElementById('acc-auto-sw-th5h')?.value ?? 5),
+            enable7d: Boolean(document.getElementById('acc-auto-sw-en7d')?.checked ?? true),
+            threshold7dPct: Number(document.getElementById('acc-auto-sw-th7d')?.value ?? 5),
+            countdownSeconds: Number(document.getElementById('acc-auto-sw-cd')?.value ?? 15),
+            cooldownMinutes: Number(document.getElementById('acc-auto-sw-cool')?.value ?? 10),
+            waitForIdle: Boolean(document.getElementById('acc-auto-sw-idle')?.checked ?? true),
+            autoResumeAfterRelaunch: Boolean(document.getElementById('acc-auto-sw-resume')?.checked ?? true),
+            resumePrompt: String(document.getElementById('acc-auto-sw-prompt')?.value || '继续').trim() || '继续'
+          };
+          callServerTool('accounts_toggle_enabled', { autoSwitch: payload })
+            .then(() => {
+              showToast(nextEnabled ? '已开启低额度倒计时自动切号（无人值守）' : '已关闭低额度自动切号');
+              return loadAccountsTab({ forceRefresh: false });
+            })
+            .catch((err) => showToast(err?.message || '保存自动切号开关失败', true));
         } else if (event.target && event.target.id === 'acc-cd-relaunch' && appState.accounts.countdown) {
           const autoR = Boolean(event.target.checked);
           appState.accounts.countdown.autoRelaunch = autoR;
@@ -10200,6 +10459,22 @@
             } else {
               showToast(res.error || '捕获失败', true);
             }
+          } else if (act === 'save-auto-switch') {
+            const payload = {
+              enabled: Boolean(document.getElementById('acc-auto-sw-enabled')?.checked),
+              enable5h: Boolean(document.getElementById('acc-auto-sw-en5h')?.checked ?? true),
+              threshold5hPct: Number(document.getElementById('acc-auto-sw-th5h')?.value ?? 5),
+              enable7d: Boolean(document.getElementById('acc-auto-sw-en7d')?.checked ?? true),
+              threshold7dPct: Number(document.getElementById('acc-auto-sw-th7d')?.value ?? 5),
+              countdownSeconds: Number(document.getElementById('acc-auto-sw-cd')?.value ?? 15),
+              cooldownMinutes: Number(document.getElementById('acc-auto-sw-cool')?.value ?? 10),
+              waitForIdle: Boolean(document.getElementById('acc-auto-sw-idle')?.checked ?? true),
+              autoResumeAfterRelaunch: Boolean(document.getElementById('acc-auto-sw-resume')?.checked ?? true),
+              resumePrompt: String(document.getElementById('acc-auto-sw-prompt')?.value || '继续').trim() || '继续'
+            };
+            await callServerTool('accounts_toggle_enabled', { autoSwitch: payload });
+            showToast('已保存低额度自动切号规则');
+            await loadAccountsTab({ forceRefresh: false });
           } else if (act === 'snapshot') {
             const res = await callServerTool('accounts_save_snapshot', {
               cwd: appState.browse.dir || appState.homeDir || '',
@@ -10426,7 +10701,7 @@
             appState.accounts.selfUpdateChecking = false;
             appState.accounts.selfUpdateInfo = info;
             renderAccounts();
-            showToast(info?.hasUpdate ? `发现新版本 ${info.latestTag}，可点击「一键更新」升级` : `当前已是最新正式版 v${info?.currentVersion || '1.1.0'}`);
+            showToast(info?.hasUpdate ? `发现新版本 ${info.latestTag}，可点击「一键更新」升级` : `当前已是最新正式版 v${info?.currentVersion || '1.2.0'}`);
           } else if (act === 'self-update-repair-ask') {
             appState.accounts.selfUpdateConfirmRepair = true;
             renderAccounts();
@@ -12008,7 +12283,7 @@
         try {
           const initRes = await sendRequest('ui/initialize', {
             protocolVersion: '2026-01-26',
-            appInfo: { name: 'prism-files', version: '1.1.0' },
+            appInfo: { name: 'prism-files', version: '1.2.0' },
             appCapabilities: {}
           }, 12000);
           appState.hostCapabilities = initRes?.hostCapabilities || {};
@@ -12020,6 +12295,11 @@
           postBridgeToMain({ type: 'ready' });
           renderAll();
           loadOpenTargets().catch(() => {});
+          if (pendingAutoSwitchPayload) {
+            const queued = pendingAutoSwitchPayload;
+            pendingAutoSwitchPayload = null;
+            handleAutoSwitchExecute(queued.payload, queued.replyWin, queued.replyOrigin);
+          }
 
           // Background warm sync of account summary for main-window Prism popover capsule
           setTimeout(() => {

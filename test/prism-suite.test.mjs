@@ -1534,7 +1534,7 @@ test('v0.5.0 polish: incremental quota bridge, auto-capture uncaptured account w
     const pkgJson = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
     const pluginJson = JSON.parse(fs.readFileSync(path.join(REPO, 'plugin', 'plugin.json'), 'utf8'));
 
-    assert.equal(pkgJson.version, '1.1.0');
+    assert.equal(pkgJson.version, '1.2.0');
     assert.equal(pluginJson.version, pkgJson.version);
     assert.ok(Array.isArray(pluginJson.suggested_prompts) && pluginJson.suggested_prompts.length <= 3);
     assert.equal(Object.keys(pkgJson.dependencies || {}).length, 0, 'Must maintain zero external runtime npm dependencies');
@@ -8621,6 +8621,143 @@ test('50. Upstream evening sync (Anti-Claude 9371132 + agy-powertools v2.20.0-be
   assert.equal(up.antiClaude.baselineCommit, '9371132');
   assert.equal(up.agyPowertools.baselineTag, 'v2.20.0-beta.11');
   assert.equal(up.agyPowertools.baselineCommit, 'a711df3');
+});
+
+test('51. Low-quota threshold countdown auto-switch & unattended post-relaunch auto-resume', async () => {
+  const { createAccountManager } = await import(
+    pathToFileURL(path.join(REPO, 'plugin', 'server', 'account-manager.mjs')).href
+  );
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-t51-autoswitch-'));
+  try {
+    let activeEmail = 'primary-pro@example.com';
+    const savedEmails = new Map();
+    const mockVault = {
+      probe: () => ({ supported: true, backend: 'mock-vault' }),
+      inspectActive: () => ({ exists: true, email: activeEmail, hashPrefix: 'mock1234', hasUserScope: true }),
+      saveActiveTo: (id) => {
+        savedEmails.set(id, activeEmail);
+        return { ok: true, hashPrefix: `h-${id}` };
+      },
+      inspectSaved: (id) => ({ exists: savedEmails.has(id), email: savedEmails.get(id) || '' }),
+      inspectSavedMany: (ids) => {
+        const out = {};
+        for (const id of ids) out[id] = { exists: savedEmails.has(id), email: savedEmails.get(id) || '' };
+        return out;
+      },
+      swapActiveFromSaved: (targetId, { backupCurrentToId }) => {
+        if (backupCurrentToId) savedEmails.set(backupCurrentToId, activeEmail);
+        activeEmail = savedEmails.get(targetId) || activeEmail;
+        return { ok: true, backedUpTo: backupCurrentToId || '', hashPrefix: `sw-${targetId}` };
+      },
+      deleteSaved: (id) => { savedEmails.delete(id); return { ok: true }; }
+    };
+
+    const mgr = createAccountManager({ stateDir: tmpDir, vault: mockVault });
+    mgr.setEnabled(true);
+
+    // Capture primary Pro + backup Pro + backup Starter
+    const p1 = mgr.captureCurrentAccount({ role: 'primary', alias: '主号Pro' }).account;
+    mgr.updateAccount(p1.id, { quota: { window5hPct: 40, window7dPct: 50, tierName: 'Google AI Pro' } });
+
+    activeEmail = 'backup-pro@example.com';
+    const bPro = mgr.captureCurrentAccount({ role: 'backup', alias: '备号Pro' }).account;
+    mgr.updateAccount(bPro.id, { quota: { window5hPct: 90, window7dPct: 95, tierName: 'Google AI Pro' } });
+
+    activeEmail = 'backup-starter@example.com';
+    const bStarter = mgr.captureCurrentAccount({ role: 'backup', alias: '兜底Starter' }).account;
+    mgr.updateAccount(bStarter.id, { quota: { window7dPct: 100, tierName: 'Antigravity Starter Quota' } });
+
+    // Switch back active pointer to primary Pro
+    activeEmail = 'primary-pro@example.com';
+
+    // 1. Default OFF
+    const d0 = mgr.evaluateAutoSwitch({ currentId: p1.id, quotaHints: { pct5h: 3, pct7d: 40 } });
+    assert.equal(d0.shouldSwitch, false);
+    assert.equal(d0.reasonCode, 'DISABLED');
+
+    // 2. Opt-in with default 5h<=5% / 7d<=5%, 15s countdown, waitForIdle, autoResumeAfterRelaunch
+    mgr.setEnabled(true, {
+      autoSwitch: {
+        enabled: true,
+        enable5h: true,
+        threshold5hPct: 5,
+        enable7d: true,
+        threshold7dPct: 5,
+        countdownSeconds: 15,
+        waitForIdle: true,
+        autoResumeAfterRelaunch: true,
+        resumePrompt: '继续',
+        cooldownMinutes: 10
+      }
+    });
+
+    // Above threshold -> does not trigger
+    const dAbove = mgr.evaluateAutoSwitch({ currentId: p1.id, quotaHints: { pct5h: 12, pct7d: 25 } });
+    assert.equal(dAbove.shouldSwitch, false);
+    assert.equal(dAbove.reasonCode, 'ABOVE_THRESHOLD');
+
+    // Hit 5h <= 5% -> picks healthy Pro backup
+    const dHit = mgr.evaluateAutoSwitch({ currentId: p1.id, quotaHints: { pct5h: 4, pct7d: 50 } });
+    assert.equal(dHit.shouldSwitch, true);
+    assert.equal(dHit.reasonCode, 'READY');
+    assert.equal(dHit.triggerWindow, '5h');
+    assert.equal(dHit.targetId, bPro.id);
+    assert.equal(dHit.targetIsStarter, false);
+    assert.equal(dHit.countdownSeconds, 15);
+    assert.equal(dHit.waitForIdle, true);
+    assert.equal(dHit.autoResumeAfterRelaunch, true);
+    assert.equal(dHit.resumePrompt, '继续');
+
+    // 3. When all non-Starter backups are depleted, refuse auto-demoting to Starter while current > 0%
+    mgr.updateAccount(bPro.id, {
+      quota: { window5hPct: 0, window7dPct: 0, reset5hAt: new Date(Date.now() + 3600_000).toISOString(), tierName: 'Google AI Pro' }
+    });
+    const dNoStarterDemote = mgr.evaluateAutoSwitch({ currentId: p1.id, quotaHints: { pct5h: 4, pct7d: 30 } });
+    assert.equal(dNoStarterDemote.shouldSwitch, false);
+    assert.equal(dNoStarterDemote.reasonCode, 'ONLY_STARTER_LEFT');
+
+    // Once current hits 0% (hard exhausted), allow last-resort Starter fallback
+    const dStarterFallback = mgr.evaluateAutoSwitch({ currentId: p1.id, quotaHints: { pct5h: 0, pct7d: 0 } });
+    assert.equal(dStarterFallback.shouldSwitch, true);
+    assert.equal(dStarterFallback.targetId, bStarter.id);
+    assert.equal(dStarterFallback.targetIsStarter, true);
+
+    // 4. Executing switchAccount with isAutoSwitch records cooldown timestamp and blocks immediate ping-pong
+    mgr.updateAccount(bPro.id, { quota: { window5hPct: 90, window7dPct: 95, tierName: 'Google AI Pro' } });
+    const swRes = mgr.switchAccount(bPro.id, { isAutoSwitch: true, saveSnapshot: false });
+    assert.equal(swRes.ok, true);
+    const dCool = mgr.evaluateAutoSwitch({ currentId: bPro.id, quotaHints: { pct5h: 2, pct7d: 2 } });
+    assert.equal(dCool.shouldSwitch, false);
+    assert.equal(dCool.reasonCode, 'COOLDOWN_ACTIVE');
+    assert.ok(dCool.cooldownRemainSec > 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 5. End-to-end UI/extension contracts & cross-port ticket wiring
+  const appHtml = fs.readFileSync(path.join(REPO, 'plugin', 'ui', 'app.html'), 'utf8');
+  const suiteJs = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite.js'), 'utf8');
+  const fxJs = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite-fx.js'), 'utf8');
+  const fxCss = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite-fx.css'), 'utf8');
+  const wfJs = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite-workflow.js'), 'utf8');
+
+  assert.match(appHtml, /id="acc-auto-sw-enabled"/);
+  assert.match(appHtml, /data-acc-action="save-auto-switch"/);
+  assert.match(appHtml, /async function handleAutoSwitchExecute/);
+  assert.match(appHtml, /type:\s*'auto-switch-committed'/);
+  assert.match(appHtml, /function isAccountStarterTierGlobal/);
+
+  assert.match(suiteJs, /const AUTO_RESUME_COOKIE_KEY = 'ag_prism_ar_v1'/);
+  assert.match(suiteJs, /function triggerAutoAccountSwitch/);
+  assert.match(suiteJs, /function writeAutoResumeTicket/);
+  assert.match(suiteJs, /fillAndSendComposer\(text\)/);
+
+  assert.match(fxJs, /function evaluateAutoSwitchTriggerClient/);
+  assert.match(fxJs, /function mountAutoSwitchNudge/);
+  assert.match(fxJs, /function mountAutoResumeSendBar/);
+  assert.match(fxJs, /stopAutoResumeSend\(true\)/);
+  assert.match(fxCss, /\.ag-ps-nudge-progress-fill/);
+  assert.match(wfJs, /bus\.registerComposerSender/);
 });
 
 

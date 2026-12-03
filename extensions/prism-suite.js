@@ -1,5 +1,5 @@
 /* ============================================================================
- * Anti-Claude Prism Suite v1.1.0 (Clean-Room Original, MIT)
+ * Anti-Claude Prism Suite v1.2.0 (Clean-Room Original, MIT)
  * Performance-first architecture:
  *   - Zero document.body MutationObserver (0.0ms typing latency in composer)
  *   - Stream ink observer attaches ONLY to [data-testid="autoscroll-viewport"]
@@ -12,7 +12,7 @@
     try { window.__agPrismSuiteDispose(); } catch {}
   }
 
-  const SUITE_VERSION = '1.1.0';
+  const SUITE_VERSION = '1.2.0';
   const REPO_RELEASES_API = 'https://api.github.com/repos/wushuai0802/anti-claude-prism-suite/releases/latest';
   const REPO_RELEASES_URL = 'https://github.com/wushuai0802/anti-claude-prism-suite/releases/latest';
   const STORAGE_KEY = 'ag_prism_suite_prefs_v1';
@@ -4592,14 +4592,29 @@
   })();
 
   let cachedAccountSummary = (() => {
+    let parsed = null;
     try {
       const raw = localStorage.getItem(ACCOUNT_SUMMARY_STORAGE_KEY);
       if (raw) {
         const p = JSON.parse(raw);
-        if (p && typeof p === 'object') return p;
+        if (p && typeof p === 'object') parsed = p;
       }
     } catch {}
-    return null;
+    if (!parsed || !parsed.autoSwitch) {
+      try {
+        const m = document.cookie.match(/(?:^|;\s*)ag_prism_as_cfg=([^;]+)/);
+        if (m && m[1]) {
+          const cfg = JSON.parse(decodeURIComponent(m[1]));
+          if (cfg && typeof cfg === 'object') {
+            parsed = Object.assign({ enabled: Boolean(cfg.relayEnabled) }, parsed || {}, {
+              autoSwitch: cfg.autoSwitch || null,
+              recommendedTarget: cfg.recTarget || (parsed && parsed.recommendedTarget) || null
+            });
+          }
+        }
+      } catch {}
+    }
+    return parsed;
   })();
 
   function clearBridgeRetryTimers() {
@@ -4611,6 +4626,125 @@
   const bridgeFrameTargets = new Map();
   const LAST_ACCOUNT_SWITCH_STORAGE_KEY = 'ag_prism_last_account_switch_at';
   const LAST_ACCOUNT_SWITCH_COOKIE_KEY = 'ag_prism_last_sw';
+  const AUTO_RESUME_STORAGE_KEY = 'ag_prism_auto_resume_v1';
+  const AUTO_RESUME_COOKIE_KEY = 'ag_prism_ar_v1';
+  const AUTO_SWITCH_CFG_COOKIE_KEY = 'ag_prism_as_cfg';
+  const AUTO_RESUME_TTL_MS = 5 * 60 * 1000;
+
+  let pendingAutoSwitchExec = null;
+  let autoSwitchExecTimers = [];
+  let registeredComposerSender = null;
+
+  function readHostCookie(name) {
+    try {
+      const m = document.cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+      return m && m[1] ? decodeURIComponent(m[1]) : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function writeHostCookie(name, value, maxAgeSec) {
+    if (!canUseHostCookie()) return;
+    try {
+      const secureAttr = /^https:$/i.test(window.location.protocol || '') ? '; Secure' : '';
+      document.cookie = `${name}=${encodeURIComponent(String(value || ''))}; Path=/; Max-Age=${Math.max(0, Math.round(Number(maxAgeSec) || 0))}; SameSite=Lax${secureAttr}`;
+    } catch {}
+  }
+
+  function writeAutoResumeTicket(ticket) {
+    if (!ticket || typeof ticket !== 'object') return;
+    const convPath = String(ticket.convPath || ticket.p || '').trim();
+    if (!/^\/(?:c|conversation|chat)\/[a-zA-Z0-9_-]{4,128}$/.test(convPath)) return;
+    const now = Date.now();
+    const compact = {
+      p: convPath,
+      r: String(ticket.resumePrompt || ticket.r || '继续').replace(/[\r\n]+/g, ' ').trim().slice(0, 120) || '继续',
+      a: ticket.autoResumeAfterRelaunch === false || ticket.a === 0 ? 0 : 1,
+      n: String(ticket.nonce || ticket.n || `ar-${now.toString(36)}`).slice(0, 48),
+      ts: now,
+      exp: now + AUTO_RESUME_TTL_MS
+    };
+    const raw = JSON.stringify(compact);
+    try { localStorage.setItem(AUTO_RESUME_STORAGE_KEY, raw); } catch {}
+    writeHostCookie(AUTO_RESUME_COOKIE_KEY, raw, 300);
+  }
+
+  function readAutoResumeTicket() {
+    const now = Date.now();
+    const candidates = [];
+    try {
+      const lsRaw = localStorage.getItem(AUTO_RESUME_STORAGE_KEY);
+      if (lsRaw) candidates.push(JSON.parse(lsRaw));
+    } catch {}
+    try {
+      const ckRaw = readHostCookie(AUTO_RESUME_COOKIE_KEY);
+      if (ckRaw) candidates.push(JSON.parse(ckRaw));
+    } catch {}
+    let best = null;
+    for (const c of candidates) {
+      if (!c || typeof c !== 'object') continue;
+      if (!/^\/(?:c|conversation|chat)\/[a-zA-Z0-9_-]{4,128}$/.test(String(c.p || ''))) continue;
+      const exp = Number(c.exp) || 0;
+      if (!exp || now > exp) continue;
+      if (!best || (Number(c.ts) || 0) > (Number(best.ts) || 0)) best = c;
+    }
+    return best;
+  }
+
+  function clearAutoResumeTicket() {
+    try { localStorage.removeItem(AUTO_RESUME_STORAGE_KEY); } catch {}
+    writeHostCookie(AUTO_RESUME_COOKIE_KEY, '', 0);
+  }
+
+  function clearAutoSwitchExecTimers() {
+    while (autoSwitchExecTimers.length) {
+      clearTimeout(autoSwitchExecTimers.pop());
+    }
+  }
+
+  function triggerAutoAccountSwitch(rawPayload = {}) {
+    if (disposed) return { ok: false, reason: 'disposed' };
+    clearAutoSwitchExecTimers();
+    const now = Date.now();
+    const nonce = `asw-${now.toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const liveQ = sanitizeQuotaPayload(getQuotaState()) || cachedLiveQuota;
+    const convPath = String(rawPayload.convPath || window.location.pathname || '').trim();
+    const req = {
+      type: 'auto-switch-execute',
+      nonce,
+      triggerWindow: String(rawPayload.triggerWindow || ''),
+      triggerPct: rawPayload.triggerPct ?? null,
+      targetId: String(rawPayload.targetId || ''),
+      convPath,
+      activeModel: String(rawPayload.activeModel || ''),
+      quota: liveQ || null,
+      createdAt: now
+    };
+    pendingAutoSwitchExec = req;
+    openPrismWorkbenchQuick('accounts', { focus: false });
+
+    const sendOnce = () => {
+      if (disposed || !pendingAutoSwitchExec || pendingAutoSwitchExec.nonce !== nonce) return;
+      if (Date.now() - req.createdAt > 18000) {
+        pendingAutoSwitchExec = null;
+        clearAutoSwitchExecTimers();
+        emitBus('auto-switch-status');
+        return;
+      }
+      const wins = collectCandidateFrameWindows();
+      for (let i = 0; i < wins.length; i++) {
+        const w = wins[i];
+        const orig = bridgeFrameTargets.get(w) || (w === bridgeTargetWin ? bridgeTargetOrigin : '*');
+        postBridgeMessage(w, req, orig || '*');
+      }
+    };
+    const delays = [120, 450, 1000, 1800, 3000, 4800, 7500, 11000, 15000];
+    for (let i = 0; i < delays.length; i++) {
+      autoSwitchExecTimers.push(setTimeout(sendOnce, delays[i]));
+    }
+    return { ok: true, nonce };
+  }
 
   function recordAccountSwitchMarker(tsMs = Date.now()) {
     const ts = String(Math.round(Number(tsMs) || Date.now()));
@@ -4986,15 +5120,20 @@
         canConsumeNav && pendingWorkbenchTab && Date.now() - pendingWorkbenchTabAt < 15000 && ALLOWED_BRIDGE_TABS.has(pendingWorkbenchTab)
           ? pendingWorkbenchTab
           : '';
+      const activeAutoSwitchTrigger =
+        pendingAutoSwitchExec && Date.now() - pendingAutoSwitchExec.createdAt < 18000
+          ? pendingAutoSwitchExec
+          : null;
       postBridgeMessage(src, {
         type: 'init-sync',
         surface: resolveBridgeFrameSurface(src),
-        switchTab: wantTab,
+        switchTab: wantTab || (activeAutoSwitchTrigger ? 'accounts' : ''),
         subView: wantTab && pendingWorkbenchNav ? pendingWorkbenchNav.subView : '',
         anaWindow: wantTab && pendingWorkbenchNav ? pendingWorkbenchNav.anaWindow : '',
         rankTab: wantTab && pendingWorkbenchNav ? pendingWorkbenchNav.rankTab : '',
         intentId: wantTab ? (pendingIntentId || `init-${Date.now().toString(36)}`) : '',
         focus: Boolean(wantTab),
+        autoSwitchTrigger: activeAutoSwitchTrigger,
         quota: stripQuotaEmailForBridge(liveNow),
         theme: getCurrentThemeBridgePayload(),
         telemetry: (cachedBridgeTelemetry.activeCascadeId || cachedBridgeTelemetry.liveData) ? cachedBridgeTelemetry : null
@@ -5149,6 +5288,38 @@
       return;
     }
 
+    if (data.type === 'auto-switch-committed') {
+      if (!isOwnedIframeWindow(src)) return;
+      pendingAutoSwitchExec = null;
+      clearAutoSwitchExecTimers();
+      recordAccountSwitchMarker(data.ts || Date.now());
+      if (data.autoResumeAfterRelaunch !== false) {
+        writeAutoResumeTicket({
+          convPath: data.convPath || window.location.pathname || '',
+          resumePrompt: data.resumePrompt || '继续',
+          autoResumeAfterRelaunch: true,
+          nonce: data.nonce || ''
+        });
+      }
+      if (cachedAccountSummary && cachedAccountSummary.autoSwitch) {
+        cachedAccountSummary.autoSwitch.lastAutoSwitchAt = new Date().toISOString();
+        try { localStorage.setItem(ACCOUNT_SUMMARY_STORAGE_KEY, JSON.stringify(cachedAccountSummary)); } catch {}
+      }
+      emitBus('auto-switch-status');
+      return;
+    }
+
+    if (data.type === 'auto-switch-aborted') {
+      if (!isOwnedIframeWindow(src)) return;
+      pendingAutoSwitchExec = null;
+      clearAutoSwitchExecTimers();
+      if (data.reason) {
+        showJumpToast(String(data.reason));
+      }
+      emitBus('auto-switch-status');
+      return;
+    }
+
     if (data.type === 'account-summary' && data.summary && typeof data.summary === 'object') {
       if (!isOwnedIframeWindow(src)) return;
       bridgeTargetWin = src;
@@ -5158,6 +5329,30 @@
       if (s.pendingSwitchEmail) {
         recordAccountSwitchMarker(Date.now());
       }
+      const cleanRec = s.recommendedTarget && typeof s.recommendedTarget === 'object' && s.recommendedTarget.id
+        ? {
+            id: String(s.recommendedTarget.id).slice(0, 64),
+            alias: String(s.recommendedTarget.alias || '').trim().slice(0, 48),
+            email: String(s.recommendedTarget.email || '').trim().slice(0, 64),
+            isStarter: Boolean(s.recommendedTarget.isStarter)
+          }
+        : null;
+      const rawAs = s.autoSwitch && typeof s.autoSwitch === 'object' ? s.autoSwitch : null;
+      const cleanAs = rawAs
+        ? {
+            enabled: Boolean(rawAs.enabled),
+            enable5h: rawAs.enable5h !== false,
+            threshold5hPct: Math.max(0, Math.min(50, Math.round(Number(rawAs.threshold5hPct ?? 5)))),
+            enable7d: rawAs.enable7d !== false,
+            threshold7dPct: Math.max(0, Math.min(50, Math.round(Number(rawAs.threshold7dPct ?? 5)))),
+            countdownSeconds: Math.max(5, Math.min(60, Math.round(Number(rawAs.countdownSeconds ?? 15)))),
+            waitForIdle: rawAs.waitForIdle !== false,
+            autoResumeAfterRelaunch: rawAs.autoResumeAfterRelaunch !== false,
+            resumePrompt: String(rawAs.resumePrompt || '继续').trim().slice(0, 120) || '继续',
+            cooldownMinutes: Math.max(3, Math.min(60, Math.round(Number(rawAs.cooldownMinutes ?? 10)))),
+            lastAutoSwitchAt: String(rawAs.lastAutoSwitchAt || '').slice(0, 40)
+          }
+        : null;
       cachedAccountSummary = {
         enabled: Boolean(s.enabled),
         activeAlias: String(s.activeAlias || '').trim().slice(0, 32),
@@ -5165,10 +5360,25 @@
         activeRole: s.activeRole === 'primary' ? 'primary' : (s.activeRole === 'backup' ? 'backup' : ''),
         accountCount: Math.max(0, Math.min(99, Number(s.accountCount) || 0)),
         pendingSwitchEmail: String(s.pendingSwitchEmail || '').trim().slice(0, 64),
+        recommendedTarget: cleanRec,
+        autoSwitch: cleanAs,
         updatedAt: Date.now()
       };
       try { localStorage.setItem(ACCOUNT_SUMMARY_STORAGE_KEY, JSON.stringify(cachedAccountSummary)); } catch {}
+      // Persist compact non-sensitive auto-switch policy across random localhost port restarts
+      if (cleanAs) {
+        writeHostCookie(
+          AUTO_SWITCH_CFG_COOKIE_KEY,
+          JSON.stringify({
+            relayEnabled: Boolean(s.enabled),
+            autoSwitch: cleanAs,
+            recTarget: cleanRec ? { id: cleanRec.id, alias: cleanRec.alias, isStarter: cleanRec.isStarter } : null
+          }),
+          86400 * 30
+        );
+      }
       syncWorkbenchTooltip();
+      emitBus('account-summary');
       const pop = document.getElementById('ag-ps-popover');
       if (pop && pop.getAttribute('data-open') === '1') {
         renderPopoverContent(pop);
@@ -5179,6 +5389,8 @@
   onCleanup(() => {
     window.removeEventListener('message', onWorkbenchBridgeMessage);
     clearBridgeRetryTimers();
+    clearAutoSwitchExecTimers();
+    pendingAutoSwitchExec = null;
     bridgeFrameTargets.clear();
     bridgeTargetWin = null;
   });
@@ -7361,6 +7573,20 @@
     getViewportEl: getActiveViewportEl,
     getThemeAccent,
     getQuotaState,
+    getAccountSummary: () => cachedAccountSummary,
+    triggerAutoAccountSwitch,
+    isAutoSwitchExecuting: () => Boolean(pendingAutoSwitchExec && Date.now() - pendingAutoSwitchExec.createdAt < 18000),
+    readAutoResumeTicket,
+    clearAutoResumeTicket,
+    registerComposerSender(fn) {
+      registeredComposerSender = typeof fn === 'function' ? fn : null;
+    },
+    fillAndSendComposer(text) {
+      if (typeof registeredComposerSender === 'function') {
+        try { return Boolean(registeredComposerSender(String(text || ''))); } catch {}
+      }
+      return false;
+    },
     getConversationNav: getConversationNavSnapshot,
     pushTelemetryBridge: pushTelemetryToBridge,
     openWorkbench: openPrismWorkbenchQuick,

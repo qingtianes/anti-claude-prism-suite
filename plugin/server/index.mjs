@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Prism Files MCP App Server (Clean-Room Original, MIT, Zero External Dependencies)
- * Part of Anti-Claude Prism Suite v1.1.0
+ * Part of Anti-Claude Prism Suite v1.2.0
  *
  * Implements MCP stdio JSON-RPC 2.0 + SEP-1865 MCP Apps UI resources:
  *   - Model-visible tools (strictly 8):
@@ -56,7 +56,7 @@ export const APP_URI = 'ui://prism-files/app.html';
 export const INLINE_URI = 'ui://prism-files/inline.html';
 export const APP_MIME_TYPE = 'text/html;profile=mcp-app';
 export const CUA_EXTENSION_ID = 'lbmibnghmlnidfiihkegicaejaacmkca';
-const SERVER_INFO = { name: 'prism-files', version: '1.1.0' };
+const SERVER_INFO = { name: 'prism-files', version: '1.2.0' };
 const MAX_TEXT_PREVIEW_BYTES = 256 * 1024;
 const MAX_IMAGE_PREVIEW_BYTES = 4 * 1024 * 1024;
 const MAX_SAVE_BYTES = 512 * 1024;
@@ -3227,6 +3227,7 @@ export function createPrismFilesServer({
         type: 'object',
         properties: {
           activeModel: { type: 'string' },
+          quotaHints: { type: 'object' },
           forceRefresh: { type: 'boolean' }
         }
       },
@@ -3234,14 +3235,15 @@ export function createPrismFilesServer({
     },
     {
       name: 'accounts_toggle_enabled',
-      description: 'App-only: explicitly enable/disable account relay or persist countdown/auto-relaunch preferences',
+      description: 'App-only: explicitly enable/disable account relay or persist countdown/auto-relaunch/auto-switch preferences',
       inputSchema: {
         type: 'object',
         properties: {
           enabled: { type: 'boolean' },
           countdownSeconds: { type: 'number' },
           primaryHysteresisPct: { type: 'number' },
-          autoRelaunchAfterSwitch: { type: 'boolean' }
+          autoRelaunchAfterSwitch: { type: 'boolean' },
+          autoSwitch: { type: 'object' }
         }
       },
       _meta: { ui: { visibility: ['app'] } }
@@ -3304,6 +3306,7 @@ export function createPrismFilesServer({
           allowUncapturedActive: { type: 'boolean' },
           autoCaptureUncaptured: { type: 'boolean' },
           autoRelaunch: { type: 'boolean' },
+          isAutoSwitch: { type: 'boolean' },
           handoff: { type: 'object' }
         },
         required: ['targetId']
@@ -4207,6 +4210,7 @@ export function createPrismFilesServer({
     if (name === 'accounts_status') {
       const res = accountManager.getStatus({
         activeModel: args.activeModel || '',
+        quotaHints: args.quotaHints && typeof args.quotaHints === 'object' ? args.quotaHints : null,
         forceRefresh: Boolean(args.forceRefresh)
       });
       return { content: [{ type: 'text', text: `Accounts enabled=${res.enabled}, count=${res.accounts.length}` }], structuredContent: res };
@@ -4218,7 +4222,8 @@ export function createPrismFilesServer({
         {
           countdownSeconds: args.countdownSeconds,
           primaryHysteresisPct: args.primaryHysteresisPct,
-          autoRelaunchAfterSwitch: args.autoRelaunchAfterSwitch
+          autoRelaunchAfterSwitch: args.autoRelaunchAfterSwitch,
+          autoSwitch: args.autoSwitch
         }
       );
       const res = { ok: true, state };
@@ -4274,6 +4279,7 @@ export function createPrismFilesServer({
           saveSnapshot: args.saveSnapshot !== false,
           allowUncapturedActive: Boolean(args.allowUncapturedActive),
           autoCaptureUncaptured: Boolean(args.autoCaptureUncaptured),
+          isAutoSwitch: Boolean(args.isAutoSwitch),
           handoff: { cwd: defaultRoot, ...(args.handoff || {}) }
         });
         if (res.ok && !res.dryRun && !res.alreadyActive && args.autoRelaunch) {

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0 - 2026-12-04
+
+- **低额度阈值倒计时自动切号与无人值守自动返航续跑（[account-manager.mjs](plugin/server/account-manager.mjs) / [index.mjs](plugin/server/index.mjs) / [app.html](plugin/ui/app.html) / [prism-suite.js](extensions/prism-suite.js) / [prism-suite-fx.js](extensions/prism-suite-fx.js) / [prism-suite-fx.css](extensions/prism-suite-fx.css) / [prism-suite-workflow.js](extensions/prism-suite-workflow.js)）**：
+  - **后端策略持久化与权威安全裁判**：新增默认关闭、可在「账号接力」一键开启的 `autoSwitch` 策略（预设 `5h ≤ 5%`、`7d ≤ 5%`、`15s` 倒计时、`10 分钟` 防循环冷却，均支持独立开关与自定义）；新增 `evaluateAutoSwitch()` 二次校验，严格继承优先推荐排序且**绝不趁付费号仍有余量（`> 0%`）时自动降级切去 Starter/Free 账号**，仅在全部非 Starter 账号耗尽且当前归零时允许兜底，并保持零新增对外暴露 MCP 工具；
+  - **空闲等待 → 进度条倒计时 → 静默拉起工作台原子切号**：AI 正在生成或执行工具且额度 `> 0%` 时，主窗口右下角浮条先挂「等待当前回合空闲」提示（避免硬杀进行中的命令或写入），回合结束或撞到 `0%` 硬限流后自动进入平滑倒计时进度条，支持「立即切号 / 暂停 / 延后 30m」，检测到用户输入自动暂停防打断；归零后即便工作台未打开也能自动静默拉起并以 `nonce` 幂等锁完成后端二次校验、4 要素交接落盘、原子换号与重启客户端；
+  - **跨端口一次性票据 + 重启自动返航原会话并单次续跑**：自动切号成功后同步写入跨端口一次性票据（`localStorage` + `ag_prism_ar_v1` Cookie，5 分钟有效），重启回到首页待欢迎框消隐后自动 3 秒返航原会话；编辑器就绪且为空后再经 3 秒可取消微倒计时，**先原子销毁票据（100% 防重发）**，再通过原生 Lexical 写入器自动发送自定义续跑指令（默认 `继续`），实现无人值守长任务不中断；
+  - **回归验证**：新增 **Test 51** 覆盖后端策略裁判、Starter 防降级、冷却防循环与前后端全链路契约，全量 **51/51** 单测通过。
+
 ## 1.1.0 - 2026-12-03
 
 - **工作台右侧原生分屏直开、T4 提示词润色、深度遥测联动与 Chrome 元素拾取（[prism-suite.js](extensions/prism-suite.js) / [prism-suite-workflow.js](extensions/prism-suite-workflow.js) / [prism-suite-fx.js](extensions/prism-suite-fx.js) / [telemetry-analytics.mjs](plugin/server/telemetry-analytics.mjs) / [app.html](plugin/ui/app.html) / [content-agent.js](extensions/chrome-cua-bridge/content-agent.js)）**：

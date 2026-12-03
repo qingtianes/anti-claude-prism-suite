@@ -1,5 +1,5 @@
 /* ============================================================================
- * Anti-Claude Prism Suite v1.1.0 — Workflow & i18n Module (Clean-Room, MIT)
+ * Anti-Claude Prism Suite v1.2.0 — Workflow & i18n Module (Clean-Room, MIT)
  * Zero external dependencies. Joins Frozen Bus v4 safely regardless of load order.
  *
  * Features:
@@ -4527,6 +4527,44 @@
 
     if (typeof unsubscribe === 'function') {
       addCleanup(unsubscribe);
+    }
+
+    // Register reliable Lexical/composer fill + submit helper on bus for unattended auto-resume after account switch
+    if (typeof bus.registerComposerSender === 'function') {
+      bus.registerComposerSender((rawText) => {
+        const msg = String(rawText || '').trim();
+        if (!msg) return false;
+        const editor = getComposerEditor();
+        if (!editor || !editor.isConnected) return false;
+        const ok = insertTextIntoComposer(msg, true);
+        if (!ok) return false;
+        const hostBox =
+          editor.closest('[id="antigravity.agentSidePanelInputBox"], [data-testid="composer-container"], form') ||
+          document.getElementById('antigravity.agentSidePanelInputBox') ||
+          editor.parentElement;
+        setTimeout(() => {
+          if (disposed || !editor.isConnected) return;
+          const sendBtn = hostBox
+            ? hostBox.querySelector(
+                'button[data-testid*="send"]:not([disabled]), button[type="submit"]:not([disabled]), button[aria-label*="Send" i]:not([disabled]), button[aria-label*="发送"]:not([disabled])'
+              )
+            : null;
+          if (sendBtn && sendBtn.isConnected && !sendBtn.disabled && sendBtn.getAttribute('aria-disabled') !== 'true') {
+            try { sendBtn.click(); return; } catch {}
+          }
+          try {
+            editor.focus();
+            const evInit = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
+            editor.dispatchEvent(new KeyboardEvent('keydown', evInit));
+            editor.dispatchEvent(new KeyboardEvent('keypress', evInit));
+            editor.dispatchEvent(new KeyboardEvent('keyup', evInit));
+          } catch {}
+        }, 120);
+        return true;
+      });
+      addCleanup(() => {
+        try { bus.registerComposerSender(null); } catch {}
+      });
     }
 
     // Initial lightweight sync

@@ -1578,6 +1578,27 @@ html:not([data-ag-ps-nav-off="1"]) [data-testid="conversation-navigator"] :is([d
   border-color: color-mix(in srgb, #F59E0B 45%, var(--sidebar-border, rgba(128, 128, 128, 0.2)));
 }
 
+#ag-ps-quota-nudge[data-mode="auto-countdown"],
+#ag-ps-quota-nudge[data-mode="auto-exec"] {
+  border-color: color-mix(in srgb, var(--primary, #2F75C3) 58%, var(--sidebar-border, rgba(128, 128, 128, 0.24)));
+}
+
+.ag-ps-nudge-progress {
+  flex: 1 0 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--foreground, #141413) 10%, transparent);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.ag-ps-nudge-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--primary, #2F75C3), #F59E0B);
+  transition: width 950ms linear;
+}
+
 .ag-ps-nudge-dot {
   width: 7px;
   height: 7px;

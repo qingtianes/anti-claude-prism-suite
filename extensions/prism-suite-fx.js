@@ -1,5 +1,5 @@
 /* ============================================================================
- * Anti-Claude Prism Suite v1.1.0 — Visual FX & Layout Polish (Clean-Room, MIT)
+ * Anti-Claude Prism Suite v1.2.0 — Visual FX & Layout Polish (Clean-Room, MIT)
  * Architecture:
  *   - Joins window.__agPrismBus (Frozen v4) safely regardless of script order
  *   - Single shared requestAnimationFrame scheduler (true 0fps idle/hidden/reduced)
@@ -2973,28 +2973,34 @@
       }, 450);
     }
 
-    function startReturnCountdown(savedPath) {
+    function startReturnCountdown(savedPath, { forceAuto = false, autoResume = false } = {}) {
       if (disposed || returnCountdownTimer) return;
       if (!returnBarEl || !returnBarEl.isConnected || !returnBarCountdownEl) return;
-      if (!getPrefs().switchAutoReturn || document.hidden || hasOpenModalDialog()) return;
+      if (!forceAuto && (!getPrefs().switchAutoReturn || document.hidden || hasOpenModalDialog())) return;
+      if (forceAuto && hasOpenModalDialog()) return;
 
       returnCountdownSec = 3;
-      returnBarCountdownEl.textContent = `${returnCountdownSec}s 后自动返回`;
+      returnBarCountdownEl.textContent = autoResume ? `${returnCountdownSec}s 后自动返航续跑` : `${returnCountdownSec}s 后自动返回`;
       setAttr(returnBarCountdownEl, 'data-active', '1');
 
       returnCountdownTimer = setInterval(() => {
+        const curPath = window.location.pathname || '';
+        const routeStillValid = autoResume ? isHomeWelcomeRoute(curPath) : SETTINGS_ROUTE_RE.test(curPath);
         if (
           disposed ||
           !returnBarEl ||
           !returnBarEl.isConnected ||
-          !SETTINGS_ROUTE_RE.test(window.location.pathname || '') ||
-          !getPrefs().switchReturnHelper ||
-          !getPrefs().switchAutoReturn
+          !routeStillValid ||
+          (!forceAuto && (!getPrefs().switchReturnHelper || !getPrefs().switchAutoReturn))
         ) {
           stopReturnCountdown();
           return;
         }
-        if (document.hidden || hasOpenModalDialog()) {
+        if (hasOpenModalDialog() || (!forceAuto && document.hidden)) {
+          stopReturnCountdown();
+          return;
+        }
+        if (autoResume && typeof bus.isTyping === 'function' && bus.isTyping()) {
           stopReturnCountdown();
           return;
         }
@@ -3005,16 +3011,171 @@
           return;
         }
         if (returnBarCountdownEl) {
-          returnBarCountdownEl.textContent = `${returnCountdownSec}s 后自动返回`;
+          returnBarCountdownEl.textContent = autoResume ? `${returnCountdownSec}s 后自动返航续跑` : `${returnCountdownSec}s 后自动返回`;
         }
+      }, 1000);
+    }
+
+    let autoResumeSendTimer = 0;
+    let autoResumeSendTick = 0;
+    let autoResumeSendWaitStart = 0;
+    let autoResumeSendSec = 0;
+    let autoResumeActiveNonce = '';
+
+    function stopAutoResumeSend(clearTicket = false) {
+      if (autoResumeSendTimer) {
+        clearInterval(autoResumeSendTimer);
+        autoResumeSendTimer = 0;
+      }
+      if (autoResumeSendTick) {
+        clearTimeout(autoResumeSendTick);
+        autoResumeSendTick = 0;
+      }
+      autoResumeSendSec = 0;
+      autoResumeSendWaitStart = 0;
+      autoResumeActiveNonce = '';
+      if (clearTicket && typeof bus.clearAutoResumeTicket === 'function') {
+        try { bus.clearAutoResumeTicket(); } catch {}
+      }
+    }
+
+    function executeAutoResumeSendNow(ticket) {
+      const promptText = String(ticket?.r || '继续').trim() || '继续';
+      // Atomically clear ticket BEFORE dispatching send so a single auto-switch can NEVER send twice
+      stopAutoResumeSend(true);
+      removeReturnBar();
+      const sent = typeof bus.fillAndSendComposer === 'function' ? bus.fillAndSendComposer(promptText) : false;
+      if (sent) {
+        safeToast(`已自动发送「${promptText.slice(0, 18)}」，继续执行长任务`);
+      } else {
+        safeToast('未能定位输入框，请手动发送“继续”续跑任务');
+      }
+    }
+
+    function isComposerReadyAndEmptyForAutoResume() {
+      const editor = typeof bus.getComposerEl === 'function' ? bus.getComposerEl() : null;
+      if (!editor || !editor.isConnected) return false;
+      const r = editor.getBoundingClientRect ? editor.getBoundingClientRect() : null;
+      if (r && r.width <= 0 && r.height <= 0) return false;
+      const raw = editor.tagName === 'TEXTAREA' || editor.tagName === 'INPUT'
+        ? String(editor.value || '')
+        : String(editor.textContent || '');
+      return raw.replace(/[\u200B\uFEFF\s]+/g, '').length === 0;
+    }
+
+    function mountAutoResumeSendBar(ticket) {
+      if (!document.body || !ticket) return;
+      const promptPreview = String(ticket.r || '继续').trim().slice(0, 18) || '继续';
+      if (returnBarEl && returnBarEl.isConnected && returnBarMode === 'auto-resume-send' && autoResumeActiveNonce === ticket.n) {
+        return;
+      }
+      clearLeavingReturnBar();
+      removeReturnBar(true);
+      returnBarAc = new AbortController();
+      const barSignal = returnBarAc.signal;
+      returnBarPath = ticket.p;
+      returnBarMode = 'auto-resume-send';
+      autoResumeActiveNonce = ticket.n || 'ar';
+      autoResumeSendWaitStart = Date.now();
+      autoResumeSendSec = 3;
+
+      returnBarEl = document.createElement('div');
+      returnBarEl.id = 'ag-ps-return-bar';
+      returnBarEl.setAttribute('role', 'status');
+      returnBarEl.setAttribute('data-ag-i18n-ignore', '1');
+
+      const dot = document.createElement('span');
+      dot.className = 'ag-ps-return-dot';
+      dot.setAttribute('aria-hidden', 'true');
+
+      const text = document.createElement('span');
+      text.className = 'ag-ps-return-text';
+      text.textContent = `自动切号已就绪 · 即将发送「${promptPreview}」续跑长任务`;
+
+      returnBarCountdownEl = document.createElement('span');
+      returnBarCountdownEl.className = 'ag-ps-return-countdown';
+      returnBarCountdownEl.textContent = '等待编辑器就绪…';
+      setAttr(returnBarCountdownEl, 'data-active', '1');
+
+      const actions = document.createElement('div');
+      actions.className = 'ag-ps-return-actions';
+
+      const sendNowBtn = document.createElement('button');
+      sendNowBtn.type = 'button';
+      sendNowBtn.className = 'ag-ps-return-btn-primary';
+      sendNowBtn.textContent = '立即发送';
+      sendNowBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        executeAutoResumeSendNow(ticket);
+      }, { signal: barSignal });
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'ag-ps-return-btn-ghost';
+      cancelBtn.textContent = '取消续跑';
+      cancelBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        stopAutoResumeSend(true);
+        removeReturnBar();
+        safeToast('已取消本次自动续跑');
+      }, { signal: barSignal });
+
+      actions.appendChild(sendNowBtn);
+      actions.appendChild(cancelBtn);
+      returnBarEl.appendChild(dot);
+      returnBarEl.appendChild(text);
+      returnBarEl.appendChild(returnBarCountdownEl);
+      returnBarEl.appendChild(actions);
+      document.body.appendChild(returnBarEl);
+
+      autoResumeSendTimer = setInterval(() => {
+        if (disposed || !returnBarEl || !returnBarEl.isConnected || (window.location.pathname || '') !== ticket.p) {
+          stopAutoResumeSend(false);
+          return;
+        }
+        const elapsed = Date.now() - autoResumeSendWaitStart;
+        if (elapsed > 28000) {
+          stopAutoResumeSend(true);
+          removeReturnBar();
+          return;
+        }
+        if (typeof bus.isBusy === 'function' && bus.isBusy()) {
+          // Session is already running — no need to double-prompt
+          stopAutoResumeSend(true);
+          removeReturnBar();
+          return;
+        }
+        if (typeof bus.isTyping === 'function' && bus.isTyping()) {
+          if (returnBarCountdownEl) returnBarCountdownEl.textContent = '检测到输入，已暂停';
+          return;
+        }
+        if (hasOpenModalDialog() || !isComposerReadyAndEmptyForAutoResume()) {
+          if (returnBarCountdownEl) returnBarCountdownEl.textContent = '等待编辑器就绪…';
+          return;
+        }
+        if (autoResumeSendSec <= 0) {
+          executeAutoResumeSendNow(ticket);
+          return;
+        }
+        if (returnBarCountdownEl) {
+          returnBarCountdownEl.textContent = `${autoResumeSendSec}s 后自动发送`;
+        }
+        autoResumeSendSec -= 1;
       }, 1000);
     }
 
     function mountReturnBar(savedPath, mode = 'settings') {
       if (!document.body || !isSafeConvPath(savedPath)) return;
-      const allowAutoCountdown = mode === 'settings';
+      const isAutoResumeHome = mode === 'auto-resume';
+      const allowAutoCountdown = mode === 'settings' || isAutoResumeHome;
       if (returnBarEl && returnBarEl.isConnected && returnBarPath === savedPath && returnBarMode === mode) {
-        if (allowAutoCountdown && getPrefs().switchAutoReturn) {
+        if (isAutoResumeHome) {
+          if (hasOpenModalDialog()) {
+            stopReturnCountdown();
+          } else if (!returnCountdownTimer) {
+            startReturnCountdown(savedPath, { forceAuto: true, autoResume: true });
+          }
+        } else if (allowAutoCountdown && getPrefs().switchAutoReturn) {
           if (hasOpenModalDialog() || document.hidden) {
             stopReturnCountdown();
           } else if (!returnCountdownTimer && !returnBarDismissedForVisit) {
@@ -3044,9 +3205,11 @@
 
       const text = document.createElement('span');
       text.className = 'ag-ps-return-text';
-      text.textContent = mode === 'home'
-        ? '检测到刚重启回到首页 · 可一键返回上次会话'
-        : '检测到位于设置页 · 可快速返回上次会话';
+      text.textContent = isAutoResumeHome
+        ? '自动切号已完成 · 正在返航上次会话并续跑长任务'
+        : (mode === 'home'
+          ? '检测到刚重启回到首页 · 可一键返回上次会话'
+          : '检测到位于设置页 · 可快速返回上次会话');
 
       const badge = document.createElement('span');
       badge.className = 'ag-ps-return-badge';
@@ -3061,7 +3224,7 @@
       const primaryBtn = document.createElement('button');
       primaryBtn.type = 'button';
       primaryBtn.className = 'ag-ps-return-btn-primary';
-      primaryBtn.textContent = '返回上次会话 ↩';
+      primaryBtn.textContent = isAutoResumeHome ? '立即返航 ↩' : '返回上次会话 ↩';
       primaryBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         navigateToSavedConv(savedPath);
@@ -3081,16 +3244,23 @@
       const stayBtn = document.createElement('button');
       stayBtn.type = 'button';
       stayBtn.className = 'ag-ps-return-btn-ghost';
-      stayBtn.textContent = mode === 'home' ? '留在首页' : '留在设置';
+      stayBtn.textContent = isAutoResumeHome ? '取消续跑' : (mode === 'home' ? '留在首页' : '留在设置');
       stayBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (mode === 'home') fxVisitState.homeReturnDismissed = true;
-        else returnBarDismissedForVisit = true;
+        if (isAutoResumeHome) {
+          stopAutoResumeSend(true);
+          fxVisitState.homeReturnDismissed = true;
+          safeToast('已取消本次自动返航续跑');
+        } else if (mode === 'home') {
+          fxVisitState.homeReturnDismissed = true;
+        } else {
+          returnBarDismissedForVisit = true;
+        }
         removeReturnBar();
       }, { signal: barSignal });
 
       actions.appendChild(primaryBtn);
-      actions.appendChild(relayBtn);
+      if (!isAutoResumeHome) actions.appendChild(relayBtn);
       actions.appendChild(stayBtn);
 
       returnBarEl.appendChild(dot);
@@ -3100,7 +3270,9 @@
       returnBarEl.appendChild(actions);
       document.body.appendChild(returnBarEl);
 
-      if (allowAutoCountdown && getPrefs().switchAutoReturn && !document.hidden && !hasOpenModalDialog()) {
+      if (isAutoResumeHome && !hasOpenModalDialog()) {
+        startReturnCountdown(savedPath, { forceAuto: true, autoResume: true });
+      } else if (allowAutoCountdown && getPrefs().switchAutoReturn && !document.hidden && !hasOpenModalDialog()) {
         startReturnCountdown(savedPath);
       }
     }
@@ -3214,12 +3386,31 @@
         tryDismissOnboardingDialog();
       }
       const pathname = window.location.pathname || '';
+      const autoTicket = typeof bus.readAutoResumeTicket === 'function' ? bus.readAutoResumeTicket() : null;
       if (isSafeConvPath(pathname)) {
         fxVisitState.hasVisitedConvInWindow = true;
         saveLastConversationPath(pathname);
         wasOnSettingsRoute = false;
         returnBarDismissedForVisit = false;
-        removeReturnBar();
+        if (autoTicket && autoTicket.p === pathname && autoTicket.a === 1) {
+          mountAutoResumeSendBar(autoTicket);
+          return;
+        }
+        if (returnBarMode !== 'auto-resume-send') {
+          removeReturnBar();
+        }
+        return;
+      }
+
+      // Unattended auto-switch post-relaunch auto-return from Home ('/')
+      if (autoTicket && isHomeWelcomeRoute(pathname) && !fxVisitState.homeReturnDismissed) {
+        if (typeof bus.isTyping === 'function' && bus.isTyping()) {
+          stopAutoResumeSend(true);
+          fxVisitState.homeReturnDismissed = true;
+          removeReturnBar();
+          return;
+        }
+        mountReturnBar(autoTicket.p, 'auto-resume');
         return;
       }
 
@@ -3547,13 +3738,368 @@
       positionQuotaNudge();
     }
 
+    /* ========================================================================
+     * 10c-2. Low-Quota Idle-Aware Countdown Auto-Switch Engine
+     * ======================================================================== */
+    const autoSwitchRt = {
+      phase: 'idle', // 'idle' | 'waiting-idle' | 'countdown' | 'executing'
+      winKey: '',
+      pct: null,
+      acctEmail: '',
+      targetId: '',
+      targetLabel: '',
+      totalSec: 15,
+      remainSec: 15,
+      paused: false,
+      pausedByTyping: false,
+      forceIgnoreIdle: false,
+      timerId: 0,
+      execResetTimer: 0,
+      textEl: null,
+      fillEl: null,
+      pauseBtn: null
+    };
+
+    function resetAutoSwitchRuntime() {
+      if (autoSwitchRt.timerId) {
+        clearInterval(autoSwitchRt.timerId);
+        autoSwitchRt.timerId = 0;
+      }
+      if (autoSwitchRt.execResetTimer) {
+        clearTimeout(autoSwitchRt.execResetTimer);
+        autoSwitchRt.execResetTimer = 0;
+      }
+      autoSwitchRt.phase = 'idle';
+      autoSwitchRt.winKey = '';
+      autoSwitchRt.pct = null;
+      autoSwitchRt.acctEmail = '';
+      autoSwitchRt.targetId = '';
+      autoSwitchRt.targetLabel = '';
+      autoSwitchRt.paused = false;
+      autoSwitchRt.pausedByTyping = false;
+      autoSwitchRt.forceIgnoreIdle = false;
+      autoSwitchRt.textEl = null;
+      autoSwitchRt.fillEl = null;
+      autoSwitchRt.pauseBtn = null;
+    }
+
+    onCleanup(() => {
+      stopAutoResumeSend(false);
+      resetAutoSwitchRuntime();
+    });
+
+    function evaluateAutoSwitchTriggerClient(q) {
+      const summary = typeof bus.getAccountSummary === 'function' ? bus.getAccountSummary() : null;
+      const as = summary && summary.enabled && summary.autoSwitch && summary.autoSwitch.enabled ? summary.autoSwitch : null;
+      if (!as) return null;
+      const pct7d = typeof q.pct7d === 'number' && Number.isFinite(q.pct7d) ? q.pct7d : null;
+      const pct5h = typeof q.pct5h === 'number' && Number.isFinite(q.pct5h) ? q.pct5h : null;
+      const acctEmail = typeof q.accountEmail === 'string' ? q.accountEmail : '';
+
+      // Respect backend cooldown
+      const lastAtMs = as.lastAutoSwitchAt ? Date.parse(as.lastAutoSwitchAt) : NaN;
+      const coolMs = Math.max(3, Math.min(60, Number(as.cooldownMinutes) || 10)) * 60 * 1000;
+      if (Number.isFinite(lastAtMs) && Date.now() - lastAtMs >= 0 && Date.now() - lastAtMs < coolMs) {
+        return null;
+      }
+
+      let winKey = '';
+      let pct = null;
+      let threshold = null;
+      const th7 = Math.max(0, Math.min(50, Number(as.threshold7dPct ?? 5)));
+      const th5 = Math.max(0, Math.min(50, Number(as.threshold5hPct ?? 5)));
+      if (as.enable7d !== false && pct7d !== null && pct7d <= th7) {
+        winKey = '7d';
+        pct = pct7d;
+        threshold = th7;
+      } else if (as.enable5h !== false && pct5h !== null && pct5h <= th5) {
+        winKey = '5h';
+        pct = pct5h;
+        threshold = th5;
+      }
+      if (!winKey) return null;
+      if (isQuotaNudgeDismissed(`auto:${winKey}`, acctEmail)) return null;
+
+      const rec = summary.recommendedTarget || null;
+      // Never auto-demote a paid account with >0% remaining into a Starter/Free fallback slot
+      if (rec && rec.isStarter && pct > 0) return null;
+
+      const targetLabel = (rec && (rec.alias || rec.email)) ? String(rec.alias || rec.email).slice(0, 20) : '最优推荐号';
+      return {
+        winKey,
+        pct,
+        threshold,
+        acctEmail,
+        targetId: rec?.id || '',
+        targetLabel,
+        countdownSec: Math.max(5, Math.min(60, Number(as.countdownSeconds) || 15)),
+        waitForIdle: as.waitForIdle !== false
+      };
+    }
+
+    function updateAutoSwitchCountdownUi() {
+      if (autoSwitchRt.textEl) {
+        const pctStr = formatQuotaPct(autoSwitchRt.pct ?? 0);
+        if (autoSwitchRt.paused) {
+          autoSwitchRt.textEl.textContent = autoSwitchRt.pausedByTyping
+            ? `⏸ 检测到输入已暂停自动切号 · ${autoSwitchRt.winKey} ${pctStr}% → ${autoSwitchRt.targetLabel}`
+            : `⏸ 已暂停自动切号 (${autoSwitchRt.remainSec}s) · 目标 ${autoSwitchRt.targetLabel}`;
+        } else {
+          autoSwitchRt.textEl.textContent = `⚡ ${autoSwitchRt.winKey} 仅剩 ${pctStr}% · ${autoSwitchRt.remainSec}s 后自动切至 ${autoSwitchRt.targetLabel} 并重启`;
+        }
+      }
+      if (autoSwitchRt.fillEl) {
+        const ratio = Math.max(0, Math.min(100, (autoSwitchRt.remainSec / Math.max(1, autoSwitchRt.totalSec)) * 100));
+        autoSwitchRt.fillEl.style.width = `${ratio.toFixed(1)}%`;
+      }
+      if (autoSwitchRt.pauseBtn) {
+        autoSwitchRt.pauseBtn.textContent = autoSwitchRt.paused ? '继续' : '暂停';
+      }
+    }
+
+    function executeAutoSwitchTriggerNow(trig) {
+      if (disposed || autoSwitchRt.phase === 'executing') return;
+      if (autoSwitchRt.timerId) {
+        clearInterval(autoSwitchRt.timerId);
+        autoSwitchRt.timerId = 0;
+      }
+      autoSwitchRt.phase = 'executing';
+      mountAutoSwitchNudge('executing', trig);
+      if (typeof bus.triggerAutoAccountSwitch === 'function') {
+        bus.triggerAutoAccountSwitch({
+          triggerWindow: trig.winKey,
+          triggerPct: trig.pct,
+          targetId: trig.targetId,
+          convPath: window.location.pathname || ''
+        });
+      }
+      autoSwitchRt.execResetTimer = setTimeout(() => {
+        autoSwitchRt.execResetTimer = 0;
+        if (autoSwitchRt.phase === 'executing') {
+          resetAutoSwitchRuntime();
+          syncQuotaHandoffNudge();
+        }
+      }, 20000);
+    }
+
+    function mountAutoSwitchNudge(mode, trig) {
+      if (!document.body || !trig) return;
+      const pctStr = formatQuotaPct(trig.pct);
+      const sig = `auto:${mode}:${trig.acctEmail || 'active'}:${trig.winKey}:${pctStr}:${trig.targetId}`;
+      if (quotaNudgeEl && quotaNudgeEl.isConnected && quotaNudgeSig === sig) {
+        if (mode === 'countdown') updateAutoSwitchCountdownUi();
+        positionQuotaNudge();
+        return;
+      }
+
+      clearLeavingQuotaNudge();
+      removeQuotaNudge(true);
+      quotaNudgeAc = new AbortController();
+      const nudgeSignal = quotaNudgeAc.signal;
+      quotaNudgeSig = sig;
+
+      quotaNudgeEl = document.createElement('div');
+      quotaNudgeEl.id = 'ag-ps-quota-nudge';
+      quotaNudgeEl.setAttribute('role', 'status');
+      quotaNudgeEl.setAttribute('data-tier', trig.winKey);
+      quotaNudgeEl.setAttribute('data-mode', mode === 'waiting-idle' ? 'auto-wait' : (mode === 'executing' ? 'auto-exec' : 'auto-countdown'));
+      quotaNudgeEl.setAttribute('data-ag-i18n-ignore', '1');
+
+      const dot = document.createElement('span');
+      dot.className = 'ag-ps-nudge-dot';
+      dot.setAttribute('aria-hidden', 'true');
+
+      const text = document.createElement('span');
+      text.className = 'ag-ps-nudge-text';
+      if (mode === 'waiting-idle') {
+        text.textContent = `⏳ ${trig.winKey} 仅剩 ${pctStr}% · 等待当前回合空闲后自动切至 ${trig.targetLabel}`;
+      } else if (mode === 'executing') {
+        text.textContent = `🚀 正在校验并自动切至 ${trig.targetLabel} 重启…`;
+      } else {
+        text.textContent = `⚡ ${trig.winKey} 仅剩 ${pctStr}% · ${autoSwitchRt.remainSec}s 后自动切至 ${trig.targetLabel} 并重启`;
+      }
+      autoSwitchRt.textEl = text;
+
+      const actions = document.createElement('div');
+      actions.className = 'ag-ps-nudge-actions';
+
+      if (mode === 'waiting-idle') {
+        const startNowBtn = document.createElement('button');
+        startNowBtn.type = 'button';
+        startNowBtn.className = 'ag-ps-nudge-btn-switch';
+        startNowBtn.textContent = '立即倒计时';
+        startNowBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          autoSwitchRt.forceIgnoreIdle = true;
+          syncQuotaHandoffNudge();
+        }, { signal: nudgeSignal });
+        actions.appendChild(startNowBtn);
+      } else if (mode === 'countdown') {
+        const nowBtn = document.createElement('button');
+        nowBtn.type = 'button';
+        nowBtn.className = 'ag-ps-nudge-btn-switch';
+        nowBtn.textContent = '立即切号';
+        nowBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          executeAutoSwitchTriggerNow(trig);
+        }, { signal: nudgeSignal });
+        actions.appendChild(nowBtn);
+
+        const pauseBtn = document.createElement('button');
+        pauseBtn.type = 'button';
+        pauseBtn.className = 'ag-ps-nudge-btn-copy';
+        pauseBtn.textContent = autoSwitchRt.paused ? '继续' : '暂停';
+        pauseBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          autoSwitchRt.paused = !autoSwitchRt.paused;
+          autoSwitchRt.pausedByTyping = false;
+          updateAutoSwitchCountdownUi();
+        }, { signal: nudgeSignal });
+        autoSwitchRt.pauseBtn = pauseBtn;
+        actions.appendChild(pauseBtn);
+      }
+
+      if (mode !== 'executing') {
+        const snoozeBtn = document.createElement('button');
+        snoozeBtn.type = 'button';
+        snoozeBtn.className = 'ag-ps-nudge-btn-close';
+        snoozeBtn.textContent = '延后30m';
+        snoozeBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          markQuotaNudgeDismissed(`auto:${trig.winKey}`, trig.acctEmail);
+          markQuotaNudgeDismissed(trig.winKey, trig.acctEmail);
+          resetAutoSwitchRuntime();
+          removeQuotaNudge();
+          safeToast('已延后本次低额度自动切号 30 分钟');
+        }, { signal: nudgeSignal });
+        actions.appendChild(snoozeBtn);
+      }
+
+      quotaNudgeEl.appendChild(dot);
+      quotaNudgeEl.appendChild(text);
+      quotaNudgeEl.appendChild(actions);
+
+      if (mode === 'countdown') {
+        const track = document.createElement('div');
+        track.className = 'ag-ps-nudge-progress';
+        const fill = document.createElement('div');
+        fill.className = 'ag-ps-nudge-progress-fill';
+        const ratio = Math.max(0, Math.min(100, (autoSwitchRt.remainSec / Math.max(1, autoSwitchRt.totalSec)) * 100));
+        fill.style.width = `${ratio.toFixed(1)}%`;
+        track.appendChild(fill);
+        quotaNudgeEl.appendChild(track);
+        autoSwitchRt.fillEl = fill;
+      }
+
+      document.body.appendChild(quotaNudgeEl);
+      positionQuotaNudge();
+    }
+
     function syncQuotaHandoffNudge() {
+      const q = safeGetQuotaState();
+      const trig = evaluateAutoSwitchTriggerClient(q);
+
+      if (trig) {
+        if (autoSwitchRt.phase === 'executing' && typeof bus.isAutoSwitchExecuting === 'function' && bus.isAutoSwitchExecuting()) {
+          mountAutoSwitchNudge('executing', trig);
+          return;
+        }
+        const isBusyNow = typeof bus.isBusy === 'function' && bus.isBusy();
+        const shouldWaitIdle = trig.waitForIdle && isBusyNow && trig.pct > 0 && !autoSwitchRt.forceIgnoreIdle;
+
+        if (shouldWaitIdle) {
+          if (autoSwitchRt.timerId) {
+            clearInterval(autoSwitchRt.timerId);
+            autoSwitchRt.timerId = 0;
+          }
+          autoSwitchRt.phase = 'waiting-idle';
+          autoSwitchRt.winKey = trig.winKey;
+          autoSwitchRt.pct = trig.pct;
+          autoSwitchRt.acctEmail = trig.acctEmail;
+          autoSwitchRt.targetId = trig.targetId;
+          autoSwitchRt.targetLabel = trig.targetLabel;
+          mountAutoSwitchNudge('waiting-idle', trig);
+          return;
+        }
+
+        // Idle (or hard 0% stop / user clicked immediate countdown): run countdown
+        const sameSession = autoSwitchRt.phase === 'countdown' && autoSwitchRt.winKey === trig.winKey && autoSwitchRt.acctEmail === trig.acctEmail;
+        if (!sameSession) {
+          if (autoSwitchRt.timerId) {
+            clearInterval(autoSwitchRt.timerId);
+            autoSwitchRt.timerId = 0;
+          }
+          autoSwitchRt.phase = 'countdown';
+          autoSwitchRt.winKey = trig.winKey;
+          autoSwitchRt.pct = trig.pct;
+          autoSwitchRt.acctEmail = trig.acctEmail;
+          autoSwitchRt.targetId = trig.targetId;
+          autoSwitchRt.targetLabel = trig.targetLabel;
+          autoSwitchRt.totalSec = trig.countdownSec;
+          autoSwitchRt.remainSec = trig.countdownSec;
+          autoSwitchRt.paused = false;
+          autoSwitchRt.pausedByTyping = false;
+
+          autoSwitchRt.timerId = setInterval(() => {
+            if (disposed || autoSwitchRt.phase !== 'countdown') {
+              if (autoSwitchRt.timerId) {
+                clearInterval(autoSwitchRt.timerId);
+                autoSwitchRt.timerId = 0;
+              }
+              return;
+            }
+            const curQ = safeGetQuotaState();
+            const curTrig = evaluateAutoSwitchTriggerClient(curQ);
+            if (!curTrig) {
+              resetAutoSwitchRuntime();
+              syncQuotaHandoffNudge();
+              return;
+            }
+            autoSwitchRt.pct = curTrig.pct;
+            autoSwitchRt.targetId = curTrig.targetId;
+            autoSwitchRt.targetLabel = curTrig.targetLabel;
+
+            const busyTick = typeof bus.isBusy === 'function' && bus.isBusy();
+            if (curTrig.waitForIdle && busyTick && curTrig.pct > 0 && !autoSwitchRt.forceIgnoreIdle) {
+              syncQuotaHandoffNudge();
+              return;
+            }
+            if (typeof bus.isTyping === 'function' && bus.isTyping()) {
+              if (!autoSwitchRt.paused) {
+                autoSwitchRt.paused = true;
+                autoSwitchRt.pausedByTyping = true;
+                updateAutoSwitchCountdownUi();
+              }
+              return;
+            }
+            if (autoSwitchRt.paused) {
+              return;
+            }
+            autoSwitchRt.remainSec -= 1;
+            if (autoSwitchRt.remainSec <= 0) {
+              executeAutoSwitchTriggerNow(curTrig);
+              return;
+            }
+            updateAutoSwitchCountdownUi();
+          }, 1000);
+        } else {
+          autoSwitchRt.pct = trig.pct;
+          autoSwitchRt.targetId = trig.targetId;
+          autoSwitchRt.targetLabel = trig.targetLabel;
+        }
+        mountAutoSwitchNudge('countdown', trig);
+        return;
+      }
+
+      if (autoSwitchRt.phase !== 'idle') {
+        resetAutoSwitchRuntime();
+      }
+
       const prefs = getPrefs();
       if (!prefs.quotaHandoffAlert) {
         removeQuotaNudge();
         return;
       }
-      const q = safeGetQuotaState();
       const pct7d = typeof q.pct7d === 'number' && Number.isFinite(q.pct7d) ? q.pct7d : null;
       const pct5h = typeof q.pct5h === 'number' && Number.isFinite(q.pct5h) ? q.pct5h : null;
       const acctEmail = typeof q.accountEmail === 'string' ? q.accountEmail : '';
