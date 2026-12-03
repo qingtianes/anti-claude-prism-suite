@@ -7389,19 +7389,41 @@
           if (!accs.length) {
             mainParts.push('<div class="empty-state">尚未捕获账号，请先在下方点击「捕获当前活跃账号」把当前主号存入 OS 隔离凭据库</div>');
           } else {
+            const isStarterTierAccountClient = (a) => {
+              const eff = a?.effectiveQuota || a?.lastQuota || null;
+              const raw = String(eff?.tierName || '').trim();
+              if (!raw || !/\b(starter|free)\b|free-tier/i.test(raw)) return false;
+              const fams = eff?.families;
+              if (fams?.claude && (typeof fams.claude.pct5h === 'number' || typeof fams.claude.pct7d === 'number')) return false;
+              if (fams?.gemini && typeof fams.gemini.pct5h === 'number' && typeof fams.gemini.pct7d === 'number') return false;
+              if (typeof eff?.effective5hPct === 'number' && typeof eff?.effective7dPct === 'number') return false;
+              return true;
+            };
+            const getClientPaidTierBonus = (a) => {
+              const raw = String(a?.effectiveQuota?.tierName || a?.lastQuota?.tierName || '').trim();
+              if (/\bultra\b/i.test(raw)) return 40;
+              if (/\b(enterprise|team|business)\b/i.test(raw)) return 30;
+              if (/\bpro\b/i.test(raw)) return 20;
+              if (/\b(plus|advanced)\b/i.test(raw)) return 10;
+              return 0;
+            };
             const standbyCandidates = accs.filter((x) => !x.isCurrentActive && x.vaultHasBackup !== false);
             const healthyStandby = standbyCandidates.filter((x) => !evalAccountPoolHealthClient(x).anyExhausted);
+            const nonStarterHealthy = healthyStandby.filter((x) => !isStarterTierAccountClient(x));
+            // Starter/Free accounts stay out of Tier-1 recommendation unless ALL non-Starter accounts are exhausted
+            const recCandidatePool = nonStarterHealthy.length > 0 ? nonStarterHealthy : healthyStandby;
             let effectiveRecId = '';
-            if (healthyStandby.length > 0) {
+            if (recCandidatePool.length > 0) {
               const srvRecId = rec?.recommended?.accountId || '';
-              const rankedHealthy = [...healthyStandby].sort((a, b) => {
+              const rankedHealthy = [...recCandidatePool].sort((a, b) => {
                 const ha = evalAccountPoolHealthClient(a);
                 const hb = evalAccountPoolHealthClient(b);
                 const scoreOf = (item, h) => {
                   const minQ = h.minPoolPct ?? 75;
                   const priBonus = item.role === 'primary' ? (minQ >= 50 ? 200 : 90) : 0;
+                  const paidBonus = getClientPaidTierBonus(item);
                   const srvTie = srvRecId && item.id === srvRecId ? 5 : 0;
-                  return priBonus + minQ + srvTie - ((Number(item.priority) || 50) * 0.1);
+                  return priBonus + paidBonus + minQ + srvTie - ((Number(item.priority) || 50) * 0.1);
                 };
                 return scoreOf(b, hb) - scoreOf(a, ha);
               });
@@ -7517,8 +7539,11 @@
               if (h.anyExhausted) {
                 return minQ - ((Number(a.priority) || 50) * 0.05);
               }
+              const isStarter = isStarterTierAccountClient(a);
+              const tierBand = isStarter ? 200 : 1000;
+              const paidBonus = getClientPaidTierBonus(a);
               const healthyPrimary = a.role === 'primary' && minQ >= 50 ? 220 : (a.role === 'primary' ? 90 : 0);
-              return (isRec ? 500 : 0) + healthyPrimary + minQ - ((Number(a.priority) || 50) * 0.05);
+              return tierBand + (isRec ? 500 : 0) + healthyPrimary + paidBonus + minQ - ((Number(a.priority) || 50) * 0.05);
             };
 
             const renderAccountCard = (a) => {

@@ -556,6 +556,13 @@ export function hasPaidQuotaSignals(quotaData) {
   return has5h && has7d;
 }
 
+export function isLowTierStarterAccount(quotaData) {
+  if (!quotaData || typeof quotaData !== 'object') return false;
+  const rank = getSubscriptionTierRank(quotaData.tierName || '');
+  if (rank !== 1) return false;
+  return !hasPaidQuotaSignals(quotaData);
+}
+
 export function mergeSubscriptionTierName(incomingTier, prevTier, quotaData = null) {
   const inc = String(incomingTier || '').trim().slice(0, 48);
   const prev = String(prevTier || '').trim().slice(0, 48);
@@ -1377,6 +1384,14 @@ export function createAccountManager(options = {}) {
         const healthyForRecommend = !health.hasKnown || minPct >= hysteresis;
         const depletedPool = health.hasKnown && minPct < 20;
         const criticallyLow = health.hasKnown && minPct < 10;
+        const isStarterTier = isLowTierStarterAccount(eff || a.lastQuota);
+        const tierRank = getSubscriptionTierRank(eff?.tierName || a.lastQuota?.tierName || '');
+        const paidTierBoost = tierRank >= 2 ? tierRank * 10 : 0;
+        // Strict tier band:
+        // 2 = healthy non-Starter (Ultra/Pro/Team/Plus/unknown)
+        // 1 = healthy Starter/Free (last-resort fallback only when all non-Starter accounts are depleted)
+        // 0 = depleted (<20%)
+        const tierBand = depletedPool ? 0 : (isStarterTier ? 1 : 2);
         const roleBoost = a.role === 'primary' && healthyForRecommend ? 200 : 0;
         const lowPenalty = criticallyLow ? 600 : (depletedPool ? 380 : 0);
         const compatBoost = compatible ? 1000 : 0;
@@ -1387,10 +1402,15 @@ export function createAccountManager(options = {}) {
           hasKnownQuota: health.hasKnown,
           minPct,
           depletedPool,
-          score: compatBoost + roleBoost + qScore - lowPenalty - prioPenalty
+          isStarterTier,
+          tierBand,
+          score: compatBoost + roleBoost + paidTierBoost + qScore - lowPenalty - prioPenalty
         };
       })
-      .sort((a, b) => b.score - a.score);
+      .sort((a, b) => {
+        if (a.tierBand !== b.tierBand) return b.tierBand - a.tierBand;
+        return b.score - a.score;
+      });
 
     const best = candidates[0] || null;
     // Never mark an account as "recommended" if its bottleneck pool is clearly depleted (<20%)
@@ -1402,7 +1422,8 @@ export function createAccountManager(options = {}) {
             email: eligibleBest.account.email,
             alias: eligibleBest.account.alias || eligibleBest.account.email,
             role: eligibleBest.account.role,
-            modelCompatible: eligibleBest.compatible
+            modelCompatible: eligibleBest.compatible,
+            fallbackStarterOnly: Boolean(eligibleBest.isStarterTier)
           }
         : null,
       primaryRecovery,

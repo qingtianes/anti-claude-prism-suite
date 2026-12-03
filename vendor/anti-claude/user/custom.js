@@ -8211,7 +8211,84 @@
   }
 
   const UX_I18N_FAST_CHAT_SKIP_SEL =
-    '[data-ag-i18n-ignore="1"], [data-markdown-root], [data-testid="planner-response-text"], [data-testid="user-message-content"], .prose, .markdown, pre, code, .monaco-editor, .monaco-diff-editor, .xterm';
+    '[data-ag-i18n-ignore="1"], [data-markdown-root], [data-testid="planner-response-text"], [data-testid="user-message-content"], .prose, .markdown, pre, code, input, textarea, [contenteditable="true"], [data-lexical-editor="true"], .monaco-editor, .monaco-diff-editor, .xterm, #ag-ps-mascot-dock, #ag-ps-orb-dock, #ag-ps-tel-capsule, #ag-ps-outline-rail, .ag-ps-beam-ring, .ag-ps-quota-ring';
+
+  let lastI18nInteractTypingAt = 0;
+  let lastI18nSidebarScrollAt = 0;
+  let isOverlayThumbDragging = false;
+
+  const isEditableDomTarget = (t) => {
+    const el = t && (t.nodeType === 1 ? t : t.parentElement);
+    if (!el || !el.tagName) return false;
+    const tag = el.tagName.toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return true;
+    return Boolean(el.isContentEditable || (el.closest && el.closest('[contenteditable="true"], [data-lexical-editor="true"]')));
+  };
+  const onI18nTypingSignal = (ev) => {
+    if (ev && isEditableDomTarget(ev.target)) lastI18nInteractTypingAt = Date.now();
+  };
+  const onThumbPointerDown = (ev) => {
+    const el = ev && ev.target && (ev.target.nodeType === 1 ? ev.target : ev.target.parentElement);
+    if (el && el.closest && el.closest('[data-testid="overlay-scrollbar-thumb"]')) {
+      isOverlayThumbDragging = true;
+    }
+  };
+  const onThumbPointerEnd = () => {
+    if (!isOverlayThumbDragging) return;
+    isOverlayThumbDragging = false;
+    lastI18nSidebarScrollAt = 0;
+    if (uxI18nDirtyRoots.size > 0 && !uxI18nFlushTimer) {
+      uxI18nFlushTimer = later(() => {
+        uxI18nFlushTimer = 0;
+        flushQueuedUxI18nRoots();
+      }, 32);
+    }
+    if (!disposed) scheduleSidebarVirtualRowSync();
+  };
+  const onPassiveSidebarScrollSignal = (ev) => {
+    const el = ev && ev.target && (ev.target.nodeType === 1 ? ev.target : ev.target.parentElement);
+    if (el && el.closest && el.closest('.bg-sidebar, [data-testid="conversation-list-sidebar"]')) {
+      lastI18nSidebarScrollAt = Date.now();
+    }
+  };
+  document.addEventListener('keydown', onI18nTypingSignal, { capture: true, passive: true });
+  document.addEventListener('input', onI18nTypingSignal, { capture: true, passive: true });
+  document.addEventListener('compositionupdate', onI18nTypingSignal, { capture: true, passive: true });
+  document.addEventListener('pointerdown', onThumbPointerDown, { capture: true, passive: true });
+  window.addEventListener('pointerup', onThumbPointerEnd, { capture: true, passive: true });
+  window.addEventListener('pointercancel', onThumbPointerEnd, { capture: true, passive: true });
+  document.addEventListener('scroll', onPassiveSidebarScrollSignal, { capture: true, passive: true });
+
+  function flushQueuedUxI18nRoots() {
+    if (disposed || !FEAT.i18n || !uxI18nDirtyRoots.size) return;
+    const now = Date.now();
+    if (isOverlayThumbDragging || now - lastI18nInteractTypingAt < 180 || now - lastI18nSidebarScrollAt < 150) {
+      if (!uxI18nFlushTimer) {
+        uxI18nFlushTimer = later(() => {
+          uxI18nFlushTimer = 0;
+          flushQueuedUxI18nRoots();
+        }, 90);
+      }
+      return;
+    }
+    const batch = Array.from(uxI18nDirtyRoots);
+    uxI18nDirtyRoots.clear();
+    const batchSet = new Set(batch);
+    for (const r of batch) {
+      if (!r || !r.isConnected) continue;
+      let covered = false;
+      let p = r.parentElement;
+      while (p && p !== document.body) {
+        if (batchSet.has(p)) {
+          covered = true;
+          break;
+        }
+        p = p.parentElement;
+      }
+      if (!covered) uxTranslateSubtree(r);
+    }
+    if (uxI18nObserver) uxI18nObserver.takeRecords();
+  }
 
   function isFastSkippedI18nTarget(n) {
     const el = n && (n.nodeType === 1 ? n : n.parentElement);
@@ -8278,6 +8355,23 @@
             }
           }
           if (!roots.size) return;
+          const nowMs = Date.now();
+          const shouldDeferI18n =
+            isOverlayThumbDragging ||
+            nowMs - lastI18nInteractTypingAt < 220 ||
+            nowMs - lastI18nSidebarScrollAt < 180;
+          if (shouldDeferI18n) {
+            for (const r of roots) {
+              if (uxI18nDirtyRoots.size < 256) uxI18nDirtyRoots.add(r);
+            }
+            if (!uxI18nFlushTimer) {
+              uxI18nFlushTimer = later(() => {
+                uxI18nFlushTimer = 0;
+                flushQueuedUxI18nRoots();
+              }, 80);
+            }
+            return;
+          }
           for (const r of roots) {
             if (!r || !r.isConnected) continue;
             let covered = false;
@@ -16498,7 +16592,7 @@
   }
 
   const OWN_SEL =
-    '.ag-collapse-ghost, .ag-orbit-dots, .ag-elapsed-timer, .ag-turn-proc-bar, #ag-claude-ctx-ring, #ag-claude-quota-popover, #ag-claude-model-popover, #ag-claude-model-subpop, #ag-claude-model-tripop, .ag-claude-inline-editor, .ag-claude-folder-badges, .ag-claude-row-pending-pill, #ag-claude-recent-section, #ag-recent-row-menu, #ag-project-action-menu, #ag-claude-ux-settings-nav, #ag-claude-ux-settings-panel, #ag-settings-stats-wrap, .ag-settings-subhdr-chev, #ag-claude-projects-nav-btn, #ag-claude-projects-drawer, #ag-claude-projects-view, #ag-claude-project-modal, .ag-code-fold-toggle, .ag-code-fold-bar, #ag-claude-ov-sections';
+    '.ag-collapse-ghost, .ag-orbit-dots, .ag-elapsed-timer, .ag-turn-proc-bar, #ag-claude-ctx-ring, #ag-claude-quota-popover, #ag-claude-model-popover, #ag-claude-model-subpop, #ag-claude-model-tripop, .ag-claude-inline-editor, .ag-claude-folder-badges, .ag-claude-row-pending-pill, #ag-claude-recent-section, #ag-recent-row-menu, #ag-project-action-menu, #ag-claude-ux-settings-nav, #ag-claude-ux-settings-panel, #ag-settings-stats-wrap, .ag-settings-subhdr-chev, #ag-claude-projects-nav-btn, #ag-claude-projects-drawer, #ag-claude-projects-view, #ag-claude-project-modal, .ag-code-fold-toggle, .ag-code-fold-bar, #ag-claude-ov-sections, #ag-ps-popover, #ag-ps-tooltip, #ag-ps-outline, #ag-ps-outline-rail, #ag-ps-mascot-dock, #ag-ps-orb-dock, #ag-ps-tel-capsule, #ag-ps-tel-bento, #ag-ps-tel-popover, #ag-ps-return-bar, #ag-ps-quota-nudge, .ag-ps-beam-ring, .ag-ps-quota-ring, .ag-ps-turn-actions, .ag-ps-actor';
   const CLASS_WATCH_SEL =
     '[id="antigravity.agentSidePanelInputBox"], [data-testid="tool-group-collapsible"], [data-testid="worked-for-collapsible"], [data-testid="progress-updates-collapsible"], [data-testid="ephemeral-tool-status"]';
 
@@ -16520,11 +16614,13 @@
   function scheduleSidebarVirtualRowSync() {
     if (disposed) return;
     if (!FEAT.folderStatus && !FEAT.hideSidebarProjects) return;
+    if (isOverlayThumbDragging) return;
     if (sidebarVirtualScrollTimer) cancelLater(sidebarVirtualScrollTimer);
     sidebarVirtualScrollTimer = later(() => {
       sidebarVirtualScrollTimer = 0;
-      if (!disposed) syncSidebarEnhancements();
-    }, 140);
+      if (disposed || isOverlayThumbDragging) return;
+      syncSidebarEnhancements();
+    }, 180);
   }
 
   const observer = new MutationObserver((mutations) => {
@@ -16710,6 +16806,13 @@
     window.removeEventListener('pointermove', onPinnedRowPointerMove, true);
     window.removeEventListener('pointerup', onPinnedRowPointerUp, true);
     window.removeEventListener('pointercancel', onPinnedRowPointerCancel, true);
+    document.removeEventListener('keydown', onI18nTypingSignal, true);
+    document.removeEventListener('input', onI18nTypingSignal, true);
+    document.removeEventListener('compositionupdate', onI18nTypingSignal, true);
+    document.removeEventListener('pointerdown', onThumbPointerDown, true);
+    window.removeEventListener('pointerup', onThumbPointerEnd, true);
+    window.removeEventListener('pointercancel', onThumbPointerEnd, true);
+    document.removeEventListener('scroll', onPassiveSidebarScrollSignal, true);
     clearPinnedComposerDropHighlights();
     window.removeEventListener('resize', onWindowResizePopover);
     window.removeEventListener('ag-prism-close-popovers', onPeerPopoverCoord);

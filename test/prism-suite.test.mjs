@@ -8424,4 +8424,115 @@ test('47. Afternoon patrol absorption: CUA wait_for fractional seconds normaliza
   }
 });
 
+test('48. Starter/Free accounts excluded from Tier-1 recommendation unless all non-Starter accounts are depleted & unrecovered', async () => {
+  const { createAccountManager, isLowTierStarterAccount } = await import(
+    pathToFileURL(path.join(REPO, 'plugin', 'server', 'account-manager.mjs')).href
+  );
+  assert.equal(isLowTierStarterAccount({ tierName: 'Antigravity Starter Quota', families: { gemini: { pct7d: 95 } } }), true);
+  assert.equal(isLowTierStarterAccount({ tierName: 'Google AI Pro', families: { gemini: { pct5h: 40, pct7d: 40 } } }), false);
+  assert.equal(isLowTierStarterAccount({ tierName: 'Antigravity Starter Quota', families: { claude: { pct5h: 100 } } }), false);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-starter-rec-'));
+  try {
+    const fakeVault = {
+      probe: () => ({ supported: true, backend: 'mock' }),
+      inspectActive: () => ({ exists: true, email: 'cur@example.com', hashPrefix: '111111' }),
+      inspectSaved: () => ({ exists: true }),
+      inspectSavedMany: (ids) => Object.fromEntries(ids.map((id) => [id, { exists: true }]))
+    };
+    const mgr = createAccountManager({
+      stateDir: tmpDir,
+      vault: fakeVault,
+      disableLocalQuotaScan: true
+    });
+    const futureIso = new Date(Date.now() + 3 * 3600_000).toISOString();
+    const pastIso = new Date(Date.now() - 60_000).toISOString();
+    const stateFile = path.join(tmpDir, 'accounts.json');
+
+    // Scenario A: Starter at 95% vs healthy Pro at 35% -> Pro MUST win over Starter
+    fs.writeFileSync(stateFile, JSON.stringify({
+      schemaVersion: 1,
+      enabled: true,
+      activeAccountId: 'cur-slot',
+      accounts: [
+        { id: 'cur-slot', email: 'cur@example.com', alias: '当前主号', role: 'primary', priority: 1, lastQuota: { tierName: 'Google AI Pro', window5hPct: 5, window7dPct: 5, reset5hAt: futureIso, reset7dAt: futureIso } },
+        { id: 'starter-95', email: 'starter@example.com', alias: 'Starter备号', role: 'backup', priority: 2, lastQuota: { tierName: 'Antigravity Starter Quota', window5hPct: null, window7dPct: 95, reset7dAt: futureIso, families: { gemini: { pct7d: 95, reset7dAt: futureIso } } } },
+        { id: 'pro-35', email: 'pro@example.com', alias: 'Pro备号', role: 'backup', priority: 5, lastQuota: { tierName: 'Google AI Pro', window5hPct: 35, window7dPct: 60, reset5hAt: futureIso, reset7dAt: futureIso, families: { gemini: { pct5h: 35, pct7d: 60 }, claude: { pct5h: 100, pct7d: 100 } } } }
+      ]
+    }));
+    const recA = mgr.getStatus({ forceRefresh: true }).recommendation;
+    assert.equal(recA.recommended?.accountId, 'pro-35', 'Healthy Pro (35%) must outrank high-pct Starter (95%)');
+    assert.equal(recA.recommended?.fallbackStarterOnly, false);
+
+    // Scenario B: All non-Starter accounts depleted (<20% & not reset) -> Starter becomes last-resort recommendation
+    fs.writeFileSync(stateFile, JSON.stringify({
+      schemaVersion: 1,
+      enabled: true,
+      activeAccountId: 'cur-slot',
+      accounts: [
+        { id: 'cur-slot', email: 'cur@example.com', alias: '当前主号', role: 'primary', priority: 1, lastQuota: { tierName: 'Google AI Pro', window5hPct: 0, window7dPct: 0, reset5hAt: futureIso, reset7dAt: futureIso } },
+        { id: 'starter-95', email: 'starter@example.com', alias: 'Starter备号', role: 'backup', priority: 2, lastQuota: { tierName: 'Antigravity Starter Quota', window5hPct: null, window7dPct: 95, reset7dAt: futureIso, families: { gemini: { pct7d: 95, reset7dAt: futureIso } } } },
+        { id: 'pro-depleted', email: 'pro@example.com', alias: 'Pro备号', role: 'backup', priority: 5, lastQuota: { tierName: 'Google AI Pro', window5hPct: 0, window7dPct: 5, reset5hAt: futureIso, reset7dAt: futureIso, families: { gemini: { pct5h: 0, pct7d: 5, reset5hAt: futureIso, reset7dAt: futureIso }, claude: { pct5h: 0, pct7d: 5, reset5hAt: futureIso, reset7dAt: futureIso } } } }
+      ]
+    }));
+    const recB = mgr.getStatus({ forceRefresh: true }).recommendation;
+    assert.equal(recB.recommended?.accountId, 'starter-95', 'Starter becomes fallback recommendation when all non-Starter accounts are depleted');
+    assert.equal(recB.recommended?.fallbackStarterOnly, true);
+
+    // Scenario C: Depleted Pro whose reset time has already passed (recovered) -> Pro reclaims Tier-1 over Starter
+    fs.writeFileSync(stateFile, JSON.stringify({
+      schemaVersion: 1,
+      enabled: true,
+      activeAccountId: 'cur-slot',
+      accounts: [
+        { id: 'cur-slot', email: 'cur@example.com', alias: '当前主号', role: 'primary', priority: 1, lastQuota: { tierName: 'Google AI Pro', window5hPct: 0, window7dPct: 0, reset5hAt: futureIso, reset7dAt: futureIso } },
+        { id: 'starter-95', email: 'starter@example.com', alias: 'Starter备号', role: 'backup', priority: 2, lastQuota: { tierName: 'Antigravity Starter Quota', window5hPct: null, window7dPct: 95, reset7dAt: futureIso, families: { gemini: { pct7d: 95, reset7dAt: futureIso } } } },
+        { id: 'pro-recovered', email: 'pro@example.com', alias: 'Pro备号', role: 'backup', priority: 5, lastQuota: { tierName: 'Google AI Pro', window5hPct: 0, window7dPct: 0, reset5hAt: pastIso, reset7dAt: pastIso, families: { gemini: { pct5h: 0, pct7d: 0, reset5hAt: pastIso, reset7dAt: pastIso }, claude: { pct5h: 0, pct7d: 0, reset5hAt: pastIso, reset7dAt: pastIso } } } }
+      ]
+    }));
+    const recC = mgr.getStatus({ forceRefresh: true }).recommendation;
+    assert.equal(recC.recommended?.accountId, 'pro-recovered', 'Recovered Pro account must reclaim Tier-1 over Starter');
+    assert.equal(recC.recommended?.fallbackStarterOnly, false);
+
+    // Verify UI app.html mirrors the exact Starter demotion rules
+    const appHtml = fs.readFileSync(path.join(REPO, 'plugin', 'ui', 'app.html'), 'utf8');
+    assert.match(appHtml, /isStarterTierAccountClient/);
+    assert.match(appHtml, /const nonStarterHealthy = healthyStandby\.filter/);
+    assert.match(appHtml, /const tierBand = isStarter \? 200 : 1000/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('49. Rendering & input fluidity optimization: observer isolation, scrollbar-drag deferral, local scroll pause, compact beam texture & ask_question orb/mascot yield', () => {
+  const customJs = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
+  const customCss = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.css'), 'utf8');
+  const suiteJs = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite.js'), 'utf8');
+  const suiteCss = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite.css'), 'utf8');
+  const fxJs = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite-fx.js'), 'utf8');
+  const fxCss = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite-fx.css'), 'utf8');
+
+  // 1. custom.js isolates Prism DOM nodes & defers i18n/sidebar work during typing & overlay thumb drag
+  assert.match(customJs, /#ag-ps-mascot-dock, #ag-ps-orb-dock/);
+  assert.match(customJs, /input, textarea, \[contenteditable="true"\]/);
+  assert.match(customJs, /isOverlayThumbDragging/);
+  assert.match(customJs, /flushQueuedUxI18nRoots/);
+  assert.match(customCss, /\.bg-sidebar \[data-testid="conversation-row-sidebar"\]\s*\{\s*contain:\s*layout style;/);
+
+  // 2. prism-suite.js avoids full-document <html> scroll attribute churn and yields both orb & mascots on wide input / ask_question cards
+  assert.doesNotMatch(suiteJs, /setAttribute\('data-ag-ps-scrolling'/);
+  assert.match(suiteJs, /ring\.setAttribute\('data-scrolling', '1'\)/);
+  assert.match(suiteJs, /function syncOrbDockYield/);
+  assert.match(suiteJs, /occ:active-input/);
+  assert.match(suiteJs, /occ:sibling-card/);
+  assert.doesNotMatch(suiteCss, /filter:\s*drop-shadow\(0 2px 5px/);
+
+  // 3. prism-suite-fx.js/css shrinks beam texture diagonal, pauses rAF on typing/yield, and styles #ag-ps-orb-dock[data-yield="1"]
+  assert.match(fxJs, /\* 1\.06\)\)\)/);
+  assert.match(fxJs, /safeIsScrolling\(\) \|\| safeIsTyping\(\) \|\| orbYielded/);
+  assert.match(fxJs, /scheduleOrbDeferredWake/);
+  assert.match(fxCss, /\.ag-ps-beam-ring\[data-scrolling="1"\] \.ag-ps-beam-rotor/);
+  assert.match(fxCss, /#ag-ps-orb-dock\[data-yield="1"\]/);
+});
+
 

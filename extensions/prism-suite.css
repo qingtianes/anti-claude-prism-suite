@@ -1949,7 +1949,7 @@ html[data-ag-ps-perf="power-save"] #ag-ps-mascot-dock * {
 }
 
 html[data-ag-ps-perf="vivid"]:not([data-ag-prism-hidden="1"]):not([data-ag-ps-reduced-motion="1"]) #ag-ps-mascot-dock[data-mood="busy"] .ag-ps-sprite {
-  filter: drop-shadow(0 2px 5px color-mix(in srgb, var(--primary, #2F75C3) 34%, transparent));
+  will-change: transform;
 }
 
 html[data-ag-prism-hidden="1"] #ag-ps-mascot-stage,

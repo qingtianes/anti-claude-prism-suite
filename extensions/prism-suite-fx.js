@@ -577,7 +577,8 @@
 
     function applyBeamRingSize() {
       if (!beamRingEl) return;
-      const diag = Math.max(880, Math.min(1800, Math.round(Math.hypot(geo.w || 680, geo.h || 120) * 1.48)));
+      // Cover all 4 corners cleanly with minimal offscreen GPU mask texture area
+      const diag = Math.max(420, Math.min(1100, Math.ceil(Math.hypot(geo.w || 680, geo.h || 120) * 1.06)));
       setStyleVar(beamRingEl, '--ag-ps-beam-diag', `${diag}px`);
     }
 
@@ -1339,6 +1340,10 @@
         cancelAnimationFrame(sharedRafId);
         sharedRafId = 0;
       }
+      if (orbResumeTimer) {
+        clearTimeout(orbResumeTimer);
+        orbResumeTimer = 0;
+      }
       lastRafTs = 0;
     }
 
@@ -1357,7 +1362,16 @@
       }
     }
 
-    const ORB_MIN_FRAME_MS = 32; // ~30fps cap so 120Hz/144Hz streaming keeps full main-thread headroom
+    const ORB_MIN_FRAME_MS = 33; // ~30fps cap so 120Hz/144Hz streaming keeps full main-thread headroom
+    let orbResumeTimer = 0;
+
+    function scheduleOrbDeferredWake(delayMs = 260) {
+      if (orbResumeTimer || disposed) return;
+      orbResumeTimer = setTimeout(() => {
+        orbResumeTimer = 0;
+        if (!disposed) ensureScheduler();
+      }, delayMs);
+    }
 
     function onSharedRaf(ts) {
       sharedRafId = 0;
@@ -1366,12 +1380,17 @@
         lastRafTs = 0;
         return;
       }
-      if (lastRafTs && ts - lastRafTs < ORB_MIN_FRAME_MS) {
-        sharedRafId = requestAnimationFrame(onSharedRaf);
+      const orbYielded = Boolean(orbDock && orbDock.getAttribute('data-yield') === '1');
+      if (safeIsScrolling() || safeIsTyping() || orbYielded) {
+        if (beamRingEl) setAttr(beamRingEl, 'data-paused', '1');
+        lastRafTs = 0;
+        scheduleOrbDeferredWake(orbYielded ? 420 : 240);
         return;
       }
-      if (safeIsScrolling()) {
-        lastRafTs = ts;
+      if (beamRingEl && beamRingEl.getAttribute('data-paused') === '1') {
+        setAttr(beamRingEl, 'data-paused', '');
+      }
+      if (lastRafTs && ts - lastRafTs < ORB_MIN_FRAME_MS) {
         sharedRafId = requestAnimationFrame(onSharedRaf);
         return;
       }

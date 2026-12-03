@@ -2927,6 +2927,10 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) #ag-claude-recent-section 
   contain: layout style;
 }
 
+.bg-sidebar [data-testid="conversation-row-sidebar"] {
+  contain: layout style;
+}
+
 [data-testid="overlay-scrollbar-thumb"] {
   will-change: transform;
 }

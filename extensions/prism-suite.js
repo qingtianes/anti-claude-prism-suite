@@ -2618,24 +2618,74 @@
   }
 
   /* ---- Smart Button-Obstacle Avoidance & Playful Pointer-Dodge for Mascots ---- */
+  function syncOrbDockYield(yielded) {
+    const orb = document.getElementById('ag-ps-orb-dock');
+    if (!orb || !orb.isConnected) return;
+    if (yielded) {
+      if (orb.getAttribute('data-yield') !== '1') orb.setAttribute('data-yield', '1');
+    } else if (orb.hasAttribute('data-yield')) {
+      orb.removeAttribute('data-yield');
+    }
+  }
+
   function scanDockObstacles(dock) {
-    if (!dock || !dock.isConnected) return { zones: [], crowded: false, sig: '' };
+    if (!dock || !dock.isConnected) return { zones: [], crowded: false, occluded: false, sig: '' };
     const dockRect = dock.getBoundingClientRect();
-    if (!dockRect.width) return { zones: [], crowded: false, sig: '' };
+    if (!dockRect.width) return { zones: [], crowded: false, occluded: false, sig: '' };
     const { w, gap } = getMascotDims();
     const hostBox = dock.parentElement;
     // Match the actual mascot dock height (adapts automatically from 16px..36px) without probing inside inputBox
     const bandTop = dockRect.top - 6;
-    const bandBottom = dockRect.bottom;
-    const searchRoot = dock.closest('[data-testid="conversation-view"], main, [role="main"]') || document.body;
-    if (!searchRoot) return { zones: [], crowded: false, sig: '' };
+    const bandBottom = dockRect.bottom + 4;
+
+    // Fast-path O(1) occlusion check: floating ask_question / approval cards or active <input>/<textarea> stacked right above composer
+    const checkOccludingBox = (el) => {
+      if (!el || !el.isConnected || dock.contains(el) || (hostBox && hostBox.contains(el))) return false;
+      if (el.id === 'ag-ps-orb-dock' || el.id === 'ag-ps-mascot-dock' || el.classList?.contains('ag-ps-beam-ring') || el.classList?.contains('ag-ps-quota-ring')) return false;
+      if (el.closest && el.closest('#ag-ps-popover, #ag-ps-tooltip, #ag-ps-outline, [data-testid="autoscroll-viewport"]')) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 120 || r.height < 20) return false;
+      if (r.bottom < bandTop || r.top > bandBottom) return false;
+      if (r.right < dockRect.left + 12 || r.left > dockRect.right - 12) return false;
+      return true;
+    };
+
+    const ae = document.activeElement;
+    if (ae && ae.tagName && /^(?:INPUT|TEXTAREA)$/i.test(ae.tagName) && checkOccludingBox(ae)) {
+      return { zones: [[0, Math.ceil(dockRect.width)]], crowded: true, occluded: true, sig: 'occ:active-input' };
+    }
+    if (hostBox) {
+      const siblingCards = [
+        hostBox.previousElementSibling,
+        hostBox.parentElement && hostBox.parentElement.previousElementSibling
+      ];
+      for (let i = 0; i < siblingCards.length; i++) {
+        const sib = siblingCards[i];
+        if (!sib || !sib.isConnected) continue;
+        if (sib.matches && sib.matches('[data-testid="autoscroll-viewport"]')) continue;
+        if (sib.querySelector && sib.querySelector('[data-testid="autoscroll-viewport"]')) continue;
+        if (checkOccludingBox(sib)) {
+          return { zones: [[0, Math.ceil(dockRect.width)]], crowded: true, occluded: true, sig: 'occ:sibling-card' };
+        }
+      }
+    }
+
+    // Scope control scan to composer parent container (avoids layout-thrashing hundreds of chat history links/buttons)
+    const searchRoot =
+      (hostBox && hostBox.parentElement && !hostBox.parentElement.matches('[data-testid="conversation-view"], main, body')
+        ? hostBox.parentElement
+        : hostBox?.parentElement) ||
+      dock.closest('[data-testid="conversation-view"], main, [role="main"]') ||
+      document.body;
+    if (!searchRoot) return { zones: [], crowded: false, occluded: false, sig: '' };
 
     const rawZones = [];
     const orbZone = measureOrbDockZone(dock, dockRect);
     if (orbZone) {
       rawZones.push([orbZone.zl, orbZone.zr]);
     }
-    const controls = searchRoot.querySelectorAll('button, [role="button"], a[href], input:not([type="hidden"]), [role="tab"], [role="radio"]');
+    const controls = searchRoot.querySelectorAll('button, [role="button"], a[href], input:not([type="hidden"]), textarea, [role="tab"], [role="radio"]');
+    let hasOccludingInput = false;
     for (let i = 0; i < controls.length; i++) {
       const el = controls[i];
       if (!el.isConnected || dock.contains(el)) continue;
@@ -2650,14 +2700,21 @@
         continue;
       }
       const r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0 || r.width > 280) continue;
+      const isTextInput = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA';
+      if (r.width <= 0 || r.height <= 0 || (!isTextInput && r.width > 280)) continue;
       if (r.bottom < bandTop || r.top > bandBottom) continue;
       if (r.right < dockRect.left - 8 || r.left > dockRect.right + 8) continue;
+      if (isTextInput && r.width >= 120) {
+        hasOccludingInput = true;
+      }
       const l = Math.max(0, Math.floor(r.left - dockRect.left) - 10);
       const ri = Math.min(Math.ceil(dockRect.width), Math.ceil(r.right - dockRect.left) + 10);
       if (ri > l) rawZones.push([l, ri]);
     }
-    if (!rawZones.length) return { zones: [], crowded: false, sig: '' };
+    if (hasOccludingInput) {
+      return { zones: [[0, Math.ceil(dockRect.width)]], crowded: true, occluded: true, sig: 'occ:input' };
+    }
+    if (!rawZones.length) return { zones: [], crowded: false, occluded: false, sig: '' };
     rawZones.sort((a, b) => a[0] - b[0]);
     const merged = [rawZones[0]];
     for (let i = 1; i < rawZones.length; i++) {
@@ -2686,7 +2743,7 @@
     }
     const crowded = totalBlockedW > dockRect.width * 0.65 || (mascotActors.length > 0 && maxFreeGap < needW);
     const sig = `${crowded ? '1' : '0'}|${merged.map((z) => `${z[0]}:${z[1]}`).join(',')}`;
-    return { zones: merged, crowded, sig };
+    return { zones: merged, crowded, occluded: false, sig };
   }
 
   function getDockObstacleZones(dock) {
@@ -3578,6 +3635,7 @@
       const sigChanged = obs.sig !== lastObstacleSig;
       if (sigChanged) lastObstacleSig = obs.sig;
       const anyBlocked = obs.zones.length > 0 && mascotActors.some((a) => isIntervalBlocked(a.x, w, obs.zones));
+      syncOrbDockYield(Boolean(obs.occluded));
       if (obs.crowded) {
         dock.setAttribute('data-yield', '1');
         if (tipTarget && dock.contains(tipTarget)) hideCustomTooltip();
@@ -3687,6 +3745,7 @@
       if (!dock || !dock.isConnected) return;
       const obs = scanDockObstacles(dock);
       lastObstacleSig = obs.sig;
+      syncOrbDockYield(Boolean(obs.occluded));
       if (obs.crowded) {
         dock.setAttribute('data-yield', '1');
         if (tipTarget && dock.contains(tipTarget)) hideCustomTooltip();
@@ -3709,9 +3768,19 @@
       }
     });
   }
+  function onFocusYieldCheck(e) {
+    const t = e && e.target;
+    if (t && t.tagName && /^(?:INPUT|TEXTAREA)$/i.test(t.tagName)) {
+      nudgeMascotObstacleSync();
+    }
+  }
   window.addEventListener('ag-prism-orb-change', nudgeMascotObstacleSync);
+  document.addEventListener('focusin', onFocusYieldCheck, { capture: true, passive: true });
+  document.addEventListener('focusout', onFocusYieldCheck, { capture: true, passive: true });
   onCleanup(() => {
     window.removeEventListener('ag-prism-orb-change', nudgeMascotObstacleSync);
+    document.removeEventListener('focusin', onFocusYieldCheck, true);
+    document.removeEventListener('focusout', onFocusYieldCheck, true);
     if (mascotObstacleRaf) {
       cancelAnimationFrame(mascotObstacleRaf);
       mascotObstacleRaf = 0;
@@ -5451,16 +5520,16 @@
   function onPassiveDocScroll() {
     lastUserScrollAt = Date.now();
     if (tipTarget) hideCustomTooltip();
-    const html = document.documentElement;
-    if (html && html.getAttribute('data-ag-ps-scrolling') !== '1') {
-      html.setAttribute('data-ag-ps-scrolling', '1');
+    // Toggle local attribute on the tiny beam ring instead of <html> to avoid full-document Recalculate Style on every scroll!
+    const ring = document.querySelector('.ag-ps-beam-ring');
+    if (ring && ring.getAttribute('data-scrolling') !== '1') {
+      ring.setAttribute('data-scrolling', '1');
     }
     if (scrollAttrClearTimer) clearTimeout(scrollAttrClearTimer);
     scrollAttrClearTimer = setTimeout(() => {
       scrollAttrClearTimer = 0;
-      if (document.documentElement) {
-        document.documentElement.removeAttribute('data-ag-ps-scrolling');
-      }
+      const r = document.querySelector('.ag-ps-beam-ring[data-scrolling="1"]');
+      if (r) r.removeAttribute('data-scrolling');
     }, 240);
   }
 
@@ -5471,7 +5540,8 @@
   document.addEventListener('scroll', onPassiveDocScroll, { capture: true, passive: true });
   onCleanup(() => {
     if (scrollAttrClearTimer) clearTimeout(scrollAttrClearTimer);
-    if (document.documentElement) document.documentElement.removeAttribute('data-ag-ps-scrolling');
+    const r = document.querySelector('.ag-ps-beam-ring[data-scrolling="1"]');
+    if (r) r.removeAttribute('data-scrolling');
     document.removeEventListener('mouseover', onTipOver, true);
     document.removeEventListener('mouseout', onTipOut, true);
     document.removeEventListener('focusin', onTipOver, true);
