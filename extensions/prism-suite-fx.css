@@ -811,6 +811,10 @@ html:not([data-ag-ps-perf="power-save"]):not([data-ag-ps-generating="1"]) :is(#a
   white-space: nowrap;
 }
 
+.ag-ps-tel-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
 .ag-ps-tel-td-mod {
   max-width: 112px;
   overflow: hidden;
@@ -995,6 +999,11 @@ html[data-ag-ps-compact="1"] :where([data-testid="autoscroll-viewport"] [data-te
 /* ---- 6. Smart Turn Navigator (Host Left Navigator Polish + Right Fallback Rail) ---- */
 html[data-ag-ps-nav-off="1"] [data-testid="conversation-navigator"] {
   display: none !important;
+}
+
+/* Preserve Antigravity's native left hairline navigator when narrow/split panes add Tailwind .invisible */
+html:not([data-ag-ps-nav-off="1"]) [data-testid="conversation-navigator"].invisible {
+  visibility: visible !important;
 }
 
 /* Mutually exclusive left navigator hover preview: when user selects Compact Capsule, hide host's large multi-line hover card */
@@ -1713,9 +1722,14 @@ html[data-ag-ps-facets="1"] body.dark :is([data-testid="planner-response-text"],
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.07) inset !important;
 }
 
-/* 11.2 All-Theme Machined Optical Bevel on Rounded Surface Cards (Strictly excludes 0px-radius layout wrappers) */
+/* 11.2 All-Theme Machined Optical Bevel on Rounded Surface Cards (Strictly excludes 0px-radius layout wrappers like outer <pre>) */
+:is([data-testid="autoscroll-viewport"], [data-markdown-root], .prose, .markdown) pre:has(> div) {
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
 html[data-ag-ps-facets="1"][data-ag-ps-facets="1"]:not([data-ag-theme-mode="dark"]) body:not(.dark) :is(
-  [data-testid="autoscroll-viewport"] pre,
   [data-testid="tool-group-collapsible"][aria-expanded="true"] + div,
   [data-testid="changed-files-card-header"],
   [data-testid="artifact-card"],
@@ -1732,7 +1746,6 @@ html[data-ag-ps-facets="1"][data-ag-ps-facets="1"]:not([data-ag-theme-mode="dark
 }
 
 :is(html[data-ag-ps-facets="1"][data-ag-ps-facets="1"][data-ag-theme-mode="dark"] body, html[data-ag-ps-facets="1"][data-ag-ps-facets="1"] body.dark) :is(
-  [data-testid="autoscroll-viewport"] pre,
   [data-testid="tool-group-collapsible"][aria-expanded="true"] + div,
   [data-testid="changed-files-card-header"],
   [data-testid="artifact-card"],

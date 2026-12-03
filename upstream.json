@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updatedAt": "2026-12-02",
+  "updatedAt": "2026-12-03",
   "principle": "Selective adoption only: inspect breaking host/credential changes first, surface useful/fun ideas for user approval, never copy-paste wholesale or import GPL-3.0 code.",
   "upstreams": {
     "antiClaude": {
@@ -36,8 +36,8 @@
       "license": "MIT",
       "absorptionPolicy": "selective-feature-ideas",
       "adoptionBoundary": "关注 Antigravity 凭据库路径变动与有趣轻量小工具/视觉创意；不照搬全盘重写与闭环强耦合逻辑。",
-      "baselineTag": "v2.20.0-beta.8",
-      "baselineCommit": "3a647a0",
+      "baselineTag": "v2.20.0-beta.9",
+      "baselineCommit": "3e9f51d",
       "watchedPaths": [
         "lib/credential-vault.mjs",
         "extensions/",
@@ -94,8 +94,8 @@
       "license": "MIT",
       "absorptionPolicy": "clean-room-cua-patterns",
       "adoptionBoundary": "Clean-Room 参考 UIA 无障碍树压缩、control_overlay 边缘指示胶囊与 control_consent 显式授权机制；严禁引入外部二进制或开启遥测，外部兼容连接须强制 ANONYMIZED_TELEMETRY=false 并排除 Shell/Registry/FileSystem/Process。",
-      "baselineTag": "v0.9.0",
-      "baselineCommit": "56c1a83",
+      "baselineTag": "v0.9.1",
+      "baselineCommit": "d887907",
       "watchedPaths": [
         "src/",
         "manifest.json",
@@ -155,8 +155,8 @@
       "license": "GPL-3.0",
       "absorptionPolicy": "inspiration-only-no-code",
       "adoptionBoundary": "Clean-Room 红线：仅参考公开遥测指标维度与图表交互创意供用户选择，严禁读取、复制或移植任何 GPL-3.0 源码。",
-      "baselineTag": "v1.2.7",
-      "baselineCommit": "6eeacdb",
+      "baselineTag": "v1.2.8",
+      "baselineCommit": "d17be88",
       "watchedPaths": [
         "README.md",
         "README.zh-CN.md",

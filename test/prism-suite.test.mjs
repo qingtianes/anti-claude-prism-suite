@@ -4574,6 +4574,7 @@ test('v0.9.2 4-category popover tabs, GPU compositor border beam, 5x-ID semantic
 
   // 5. Post-v0.9.2 real-window polish: exclude 0px changed-files-card wrapper, vertical left-rail capsule, *.usercontent.goog bridge origin, resting-clean sash, decoupled bubble tint & side-panel-safe keepOverviewOpen
   assert.doesNotMatch(fxCss, /\[data-testid="changed-files-card"\]\s*,/, 'Must not apply card border to unrounded outer changed-files-card wrapper');
+  assert.doesNotMatch(fxCss, /data-ag-ps-facets="1"[\s\S]{0,220}\[data-testid="autoscroll-viewport"\]\s+pre/, 'Must not apply rectangular facet border/shadow to outer 0px <pre> code wrapper');
   assert.doesNotMatch(fxCss, /data-ag-ps-facets="1"[\s\S]{0,180}agy-user-bubble/, 'Optical facets must not alter user message bubble borders or tint');
   assert.match(fxCss, /\[data-testid="conversation-navigator-turn"\]\[aria-current="true"\][\s\S]{0,160}>\s*span\s*\{[\s\S]{0,160}height:\s*16px/);
   assert.match(suiteJs, /usercontent\\\.goog/);
@@ -5912,7 +5913,7 @@ test('35. Anti-Claude v3.1.11 bundle, UIA failed-capture notice surfacing, TaskB
   assert.equal(up1, up2);
   const upObj = JSON.parse(up1).upstreams;
   assert.equal(upObj.antiClaude.baselineCommit, 'e97f38d');
-  assert.equal(upObj.windowsMcp.baselineCommit, '56c1a83');
+  assert.equal(upObj.windowsMcp.baselineCommit, 'd887907');
   assert.equal(upObj.agySwitch.baselineCommit, 'e290af1');
   assert.match(upObj.obsidianPrism.baselineCommit, /^[0-9a-f]{7,40}$/);
 });
@@ -6595,9 +6596,9 @@ test('ConstrainedLanguage vault diagnostics, Windows system proxy HTTP CONNECT f
   const pluginUpstream = fs.readFileSync(path.join(repoRoot, 'plugin', 'upstream.json'));
   assert.equal(Buffer.compare(rootUpstream, pluginUpstream), 0, 'upstream.json and plugin/upstream.json must be byte-identical');
   const syncedUp = JSON.parse(rootUpstream.toString('utf8')).upstreams;
-  assert.equal(syncedUp.agyPowertools.baselineCommit, '3a647a0');
+  assert.equal(syncedUp.agyPowertools.baselineCommit, '3e9f51d');
   assert.equal(syncedUp.obsidianPrism.baselineCommit, 'bf64fdc');
-  assert.equal(syncedUp.agyMonitor.baselineCommit, '6eeacdb');
+  assert.equal(syncedUp.agyMonitor.baselineCommit, 'd17be88');
   assert.equal(syncedUp.playwrightMcp.baselineCommit, '1c32920');
 
   // 2. PowerShell ConstrainedLanguage policy detection & diagnostics in account-vault.mjs
@@ -7877,7 +7878,7 @@ test('42. Native sidePanelV2 right-side workbench open/collapse, 500ms+ anti-cli
   const upObj = JSON.parse(rootUp);
   assert.equal(upObj.upstreams.antiClaude.baselineTag, 'v3.1.16');
   assert.equal(upObj.upstreams.antiClaude.baselineCommit, 'e97f38d');
-  assert.equal(upObj.upstreams.windowsMcp.baselineCommit, '56c1a83');
+  assert.equal(upObj.upstreams.windowsMcp.baselineCommit, 'd887907');
 });
 
 test('43. Upstream highlights & overlap polish: T4 Prompt Enhancer + draft guard, 1-click branch pack, pending row pills, cache savings/P90/same-model cacheBust/cross-filter, and Pick Element + nested URL redaction', async () => {
@@ -8029,4 +8030,81 @@ test('43. Upstream highlights & overlap polish: T4 Prompt Enhancer + draft guard
   assert.match(contentAgentSrc, /pickerEscCooldownUntil/, 'Esc repeat frames after exiting picker are isolated from CUA emergency brake');
   assert.match(bgSrc, /BADGE_ACTING_TEXT\s*=\s*'ACT'/, 'Background service worker sets dynamic ACT badge during browser_act');
 });
+
+test('44. Morning patrol absorption: activeAccountId live-email alignment (no double-active), .invisible native outline unhide, /btw side-question filter, CUA multi-locale font fallback & 8/8 upstream baseline sync', async () => {
+  // 1. Account Manager: external account switch aligns activeAccountId and never marks two accounts active at once
+  const { createAccountManager } = await import(
+    pathToFileURL(path.join(REPO, 'plugin', 'server', 'account-manager.mjs')).href
+  );
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-acct-align-'));
+  try {
+    let liveEmail = 'bob@example.com';
+    const mockVault = {
+      probe: () => ({ supported: true, ok: true, backend: 'mock' }),
+      inspectActive: () => ({ exists: true, email: liveEmail, hashPrefix: 'abcdef12', hasUserScope: true }),
+      inspectSavedMany: () => ({ 'acct-a': { exists: true }, 'acct-b': { exists: true } }),
+      inspectSaved: () => ({ exists: true }),
+      invalidateCache: () => {}
+    };
+    fs.writeFileSync(
+      path.join(tmpDir, 'accounts.json'),
+      JSON.stringify({
+        version: 1,
+        enabled: true,
+        activeAccountId: 'acct-a',
+        accounts: [
+          { id: 'acct-a', alias: 'Alpha', email: 'alice@example.com', role: 'primary' },
+          { id: 'acct-b', alias: 'Beta', email: 'bob@example.com', role: 'backup' }
+        ]
+      }),
+      'utf8'
+    );
+    const mgr = createAccountManager({
+      homeDir: tmpDir,
+      stateDir: tmpDir,
+      brainDir: tmpDir,
+      disableLocalQuotaScan: true,
+      vault: mockVault
+    });
+    const listed = mgr.getStatus({ force: true });
+    const activeRows = listed.accounts.filter((a) => a.isCurrentActive);
+    assert.equal(activeRows.length, 1, 'Must mark strictly 1 account active when live email switched externally');
+    assert.equal(activeRows[0].id, 'acct-b', 'Active account must align to live signed-in email');
+    const savedState = JSON.parse(fs.readFileSync(path.join(tmpDir, 'accounts.json'), 'utf8'));
+    assert.equal(savedState.activeAccountId, 'acct-b', 'Lagging activeAccountId should self-heal on disk');
+
+    // When user signs in to an uncaptured third email, neither saved slot should falsely claim isCurrentActive
+    liveEmail = 'charlie-new@example.com';
+    const listedUnreg = mgr.getStatus({ force: true });
+    assert.equal(listedUnreg.activeCredential.unregistered, true);
+    assert.equal(listedUnreg.accounts.some((a) => a.isCurrentActive), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 2. .invisible native navigator unhide, /btw side-question filter & CUA multi-locale font helper
+  const fxCss = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite-fx.css'), 'utf8');
+  const fxJs = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite-fx.js'), 'utf8');
+  const customJs = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
+  const winCuaCs = fs.readFileSync(path.join(REPO, 'native', 'win-cua', 'PrismWinCua.cs'), 'utf8');
+  assert.match(fxCss, /\[data-testid="conversation-navigator"\]\.invisible\s*\{\s*visibility:\s*visible\s*!important;/);
+  assert.match(fxJs, /lastKnownHostNavEl\.classList\.contains\('invisible'\)/);
+  assert.match(customJs, /ch\.isSideQuestion/);
+  assert.match(winCuaCs, /class UiFontHelper/);
+  assert.match(winCuaCs, /Microsoft JhengHei UI/);
+  assert.doesNotMatch(winCuaCs, /new Font\("Microsoft YaHei UI"/, 'All hardcoded Microsoft YaHei UI calls replaced with UiFontHelper.Create');
+
+  // 3. 8/8 upstream baselines aligned
+  const rootUp = fs.readFileSync(path.join(REPO, 'upstream.json'), 'utf8');
+  const pluginUp = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'), 'utf8');
+  assert.equal(rootUp, pluginUp);
+  const up = JSON.parse(rootUp).upstreams;
+  assert.equal(up.agyPowertools.baselineTag, 'v2.20.0-beta.9');
+  assert.equal(up.agyPowertools.baselineCommit, '3e9f51d');
+  assert.equal(up.windowsMcp.baselineTag, 'v0.9.1');
+  assert.equal(up.windowsMcp.baselineCommit, 'd887907');
+  assert.equal(up.agyMonitor.baselineTag, 'v1.2.8');
+  assert.equal(up.agyMonitor.baselineCommit, 'd17be88');
+});
+
 

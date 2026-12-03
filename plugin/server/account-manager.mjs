@@ -1324,6 +1324,16 @@ export function createAccountManager(options = {}) {
       ? state.accounts.find((a) => a.email === activeCred.email) || null
       : null;
 
+    // Auto-align lagging activeAccountId when the live signed-in email matches a captured slot
+    if (matchedActive && state.activeAccountId !== matchedActive.id) {
+      state.activeAccountId = matchedActive.id;
+      try { saveState(state); } catch {}
+    }
+    const unregisteredActive = Boolean(activeCred.exists && activeCred.email && !matchedActive);
+    const effectiveActiveId = matchedActive
+      ? matchedActive.id
+      : (unregisteredActive ? '' : state.activeAccountId);
+
     // Auto-clear pendingSwitch once Antigravity has restarted or pending window expired
     if (state.pendingSwitch && state.pendingSwitch.phase === 'active-swapped') {
       const ps = state.pendingSwitch;
@@ -1367,12 +1377,12 @@ export function createAccountManager(options = {}) {
         ...a,
         effectiveQuota: computeEffectiveQuota(a.lastQuota),
         vaultHasBackup,
-        isCurrentActive: Boolean(matchedActive && matchedActive.id === a.id) || state.activeAccountId === a.id
+        isCurrentActive: Boolean(effectiveActiveId && a.id === effectiveActiveId)
       };
     });
 
     const recommendation = pickRecommendedTarget({
-      currentId: matchedActive ? matchedActive.id : state.activeAccountId,
+      currentId: effectiveActiveId,
       reason: quotaHints?.reason || 'manual',
       activeModel,
       quotaSnapshot: quotaHints,
@@ -1596,6 +1606,13 @@ export function createAccountManager(options = {}) {
     };
 
     const upd = updateAccount(target.id, { quota: mergedInput });
+    if (activeEmail && target.email === activeEmail) {
+      const freshState = loadState();
+      if (freshState.activeAccountId !== target.id) {
+        freshState.activeAccountId = target.id;
+        try { saveState(freshState); } catch {}
+      }
+    }
     return {
       ok: true,
       accountId: upd.account.id,

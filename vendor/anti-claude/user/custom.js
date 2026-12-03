@@ -6523,8 +6523,25 @@
     }
 
     const status = summary.status ?? 0;
+    let hasRealRunningSubagent = Boolean(summary.hasRunningSubagents);
+    if (hasRealRunningSubagent && rawChildren) {
+      const cids =
+        typeof rawChildren[Symbol.iterator] === 'function'
+          ? Array.from(rawChildren)
+          : typeof rawChildren === 'object'
+            ? Object.keys(rawChildren)
+            : [];
+      if (cids.length > 0) {
+        const activeKids = cids
+          .map((cid) => summaries[cid])
+          .filter((ch) => ch && !ch.killed && ((ch.status ?? 0) >= 2 || ch.notFullyIdle));
+        if (activeKids.length > 0 && activeKids.every((ch) => Boolean(ch.isSideQuestion))) {
+          hasRealRunningSubagent = false;
+        }
+      }
+    }
     const isWorking =
-      !summary.killed && (status === 2 || status === 3 || status === 4 || Boolean(summary.hasRunningSubagents));
+      !summary.killed && (status === 2 || status === 3 || status === 4 || hasRealRunningSubagent);
     const isBgWorking =
       !summary.killed && (status === 1 || status === 0) && !summary.hasRunningSubagents && Boolean(summary.notFullyIdle);
     if (isWorking || isBgWorking) {

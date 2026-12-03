@@ -4284,6 +4284,58 @@ namespace AntiClaudePrismWinCua
         }
     }
 
+    internal static class UiFontHelper
+    {
+        private static string _cachedFamily;
+
+        public static string ResolveFamily()
+        {
+            if (_cachedFamily != null) return _cachedFamily;
+            string[] candidates;
+            string uiName = string.Empty;
+            try
+            {
+                uiName = System.Globalization.CultureInfo.CurrentUICulture.Name ?? string.Empty;
+            }
+            catch { }
+
+            if (uiName.StartsWith("zh-TW", StringComparison.OrdinalIgnoreCase) ||
+                uiName.StartsWith("zh-HK", StringComparison.OrdinalIgnoreCase) ||
+                uiName.StartsWith("zh-MO", StringComparison.OrdinalIgnoreCase))
+            {
+                candidates = new string[] { "Microsoft JhengHei UI", "Microsoft YaHei UI", "Segoe UI" };
+            }
+            else
+            {
+                candidates = new string[] { "Microsoft YaHei UI", "Microsoft JhengHei UI", "Segoe UI" };
+            }
+
+            foreach (string name in candidates)
+            {
+                try
+                {
+                    using (Font probe = new Font(name, 9f, FontStyle.Regular))
+                    {
+                        if (string.Equals(probe.Name, name, StringComparison.OrdinalIgnoreCase))
+                        {
+                            _cachedFamily = name;
+                            return _cachedFamily;
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            _cachedFamily = "Segoe UI";
+            return _cachedFamily;
+        }
+
+        public static Font Create(float sizePt, FontStyle style)
+        {
+            return new Font(ResolveFamily(), sizePt, style);
+        }
+    }
+
     internal sealed class ConsentDialogForm : Form
     {
         private readonly ComboBox _cmbScope;
@@ -4334,7 +4386,7 @@ namespace AntiClaudePrismWinCua
             KeyPreview = true;
             ClientSize = new Size(S(520), S(404));
             BackColor = Color.FromArgb(248, 250, 252);
-            Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular);
+            Font = UiFontHelper.Create(9f, FontStyle.Regular);
             try
             {
                 string selfExe = Application.ExecutablePath;
@@ -4353,14 +4405,14 @@ namespace AntiClaudePrismWinCua
             Label lblHeaderTitle = new Label();
             lblHeaderTitle.Text = "Prism CUA · 桌面与浏览器受控授权";
             lblHeaderTitle.ForeColor = Color.FromArgb(248, 250, 252);
-            lblHeaderTitle.Font = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold);
+            lblHeaderTitle.Font = UiFontHelper.Create(11f, FontStyle.Bold);
             lblHeaderTitle.AutoSize = true;
             lblHeaderTitle.Location = new Point(S(20), S(12));
 
             Label lblHeaderSub = new Label();
             lblHeaderSub.Text = "已自动屏蔽 Antigravity 自身窗口、系统凭据与受保护密钥目录 · 执行中按 Esc 立即中断";
             lblHeaderSub.ForeColor = Color.FromArgb(148, 163, 184);
-            lblHeaderSub.Font = new Font("Microsoft YaHei UI", 8f, FontStyle.Regular);
+            lblHeaderSub.Font = UiFontHelper.Create(8f, FontStyle.Regular);
             lblHeaderSub.AutoSize = true;
             lblHeaderSub.MaximumSize = new Size(S(480), 0);
             lblHeaderSub.Location = new Point(S(20), S(38));
@@ -4372,7 +4424,7 @@ namespace AntiClaudePrismWinCua
             Label lblWsTitle = new Label();
             lblWsTitle.Text = "工作区：";
             lblWsTitle.ForeColor = Color.FromArgb(71, 85, 105);
-            lblWsTitle.Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold);
+            lblWsTitle.Font = UiFontHelper.Create(8.8f, FontStyle.Bold);
             lblWsTitle.AutoSize = true;
             lblWsTitle.Location = new Point(S(20), S(82));
             Controls.Add(lblWsTitle);
@@ -4388,7 +4440,7 @@ namespace AntiClaudePrismWinCua
             Label lblReasonTitle = new Label();
             lblReasonTitle.Text = "AI 申请说明（未经核实）：";
             lblReasonTitle.ForeColor = Color.FromArgb(71, 85, 105);
-            lblReasonTitle.Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold);
+            lblReasonTitle.Font = UiFontHelper.Create(8.8f, FontStyle.Bold);
             lblReasonTitle.AutoSize = true;
             lblReasonTitle.Location = new Point(S(20), S(110));
             Controls.Add(lblReasonTitle);
@@ -4413,7 +4465,7 @@ namespace AntiClaudePrismWinCua
             Label lblScope = new Label();
             lblScope.Text = "授权范围：";
             lblScope.ForeColor = Color.FromArgb(71, 85, 105);
-            lblScope.Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold);
+            lblScope.Font = UiFontHelper.Create(8.8f, FontStyle.Bold);
             lblScope.AutoSize = true;
             lblScope.Location = new Point(S(20), S(202));
             Controls.Add(lblScope);
@@ -4428,7 +4480,7 @@ namespace AntiClaudePrismWinCua
             Label lblPerm = new Label();
             lblPerm.Text = "权限级别：";
             lblPerm.ForeColor = Color.FromArgb(71, 85, 105);
-            lblPerm.Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold);
+            lblPerm.Font = UiFontHelper.Create(8.8f, FontStyle.Bold);
             lblPerm.AutoSize = true;
             lblPerm.Location = new Point(S(20), S(238));
             Controls.Add(lblPerm);
@@ -4450,7 +4502,7 @@ namespace AntiClaudePrismWinCua
             Label lblDuration = new Label();
             lblDuration.Text = "有效时长：";
             lblDuration.ForeColor = Color.FromArgb(71, 85, 105);
-            lblDuration.Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold);
+            lblDuration.Font = UiFontHelper.Create(8.8f, FontStyle.Bold);
             lblDuration.AutoSize = true;
             lblDuration.Location = new Point(S(20), S(300));
             Controls.Add(lblDuration);
@@ -4873,8 +4925,8 @@ namespace AntiClaudePrismWinCua
                 g.FillEllipse(dotBrush, SP(11), (Height - dotD) / 2, dotD, dotD);
             }
 
-            using (Font fText = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Regular))
-            using (Font fBtn = new Font("Microsoft YaHei UI", 8f, FontStyle.Bold))
+            using (Font fText = UiFontHelper.Create(8.5f, FontStyle.Regular))
+            using (Font fBtn = UiFontHelper.Create(8f, FontStyle.Bold))
             using (Brush fgText = new SolidBrush(Color.FromArgb(241, 245, 249)))
             {
                 SizeF txtSz = g.MeasureString(statusText, fText);
@@ -5357,7 +5409,7 @@ namespace AntiClaudePrismWinCua
             TopMost = true;
             ClientSize = new Size(S(540), S(476));
             BackColor = Color.FromArgb(248, 250, 252);
-            Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular);
+            Font = UiFontHelper.Create(9f, FontStyle.Regular);
 
             Panel header = new Panel();
             header.Dock = DockStyle.Top;
@@ -5367,14 +5419,14 @@ namespace AntiClaudePrismWinCua
             Label lblTitle = new Label();
             lblTitle.Text = "🔐 Vaultwarden 零明文盲注子库配置 (DPAPI 本机加密)";
             lblTitle.ForeColor = Color.White;
-            lblTitle.Font = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold);
+            lblTitle.Font = UiFontHelper.Create(10.5f, FontStyle.Bold);
             lblTitle.AutoSize = true;
             lblTitle.Location = new Point(S(18), S(12));
 
             Label lblSub = new Label();
             lblSub.Text = "强烈建议使用独立的「AI 专用子账号」与你个人主库物理隔离 · AI 大模型全程零接触明文密码与 TOTP";
             lblSub.ForeColor = Color.FromArgb(148, 163, 184);
-            lblSub.Font = new Font("Microsoft YaHei UI", 7.8f, FontStyle.Regular);
+            lblSub.Font = UiFontHelper.Create(7.8f, FontStyle.Regular);
             lblSub.AutoSize = true;
             lblSub.Location = new Point(S(18), S(39));
 
@@ -5388,7 +5440,7 @@ namespace AntiClaudePrismWinCua
                 Label l = new Label();
                 l.Text = labelTxt;
                 l.ForeColor = Color.FromArgb(51, 65, 85);
-                l.Font = new Font("Microsoft YaHei UI", 8.6f, FontStyle.Bold);
+                l.Font = UiFontHelper.Create(8.6f, FontStyle.Bold);
                 l.AutoSize = true;
                 l.Location = new Point(S(20), S(y));
                 Controls.Add(l);

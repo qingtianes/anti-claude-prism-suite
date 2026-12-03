@@ -2232,7 +2232,16 @@
 
     function getVisibleHostConversationNavigator(fastTick = false) {
       if (fastTick && lastKnownHostNavEl && lastKnownHostNavEl.isConnected && lastKnownHostNavEl.offsetWidth >= 4) {
-        return lastKnownHostNavEl;
+        if (!lastKnownHostNavEl.classList || !lastKnownHostNavEl.classList.contains('invisible')) {
+          return lastKnownHostNavEl;
+        }
+        try {
+          if (getComputedStyle(lastKnownHostNavEl).visibility !== 'hidden') {
+            return lastKnownHostNavEl;
+          }
+        } catch {}
+        lastKnownHostNavEl = null;
+        return null;
       }
       const navEl = document.querySelector('[data-testid="conversation-navigator"]');
       if (!navEl || !navEl.isConnected) {
@@ -5518,7 +5527,10 @@
       const w = Math.min(maxWidthPx, Math.max(260, rightBound - 16));
       const desiredLeft = Math.round(r.right - w);
       const clampedLeft = Math.max(12, Math.min(rightBound - w, desiredLeft));
-      panelEl.style.top = `${Math.round(r.bottom + 8)}px`;
+      const vh = window.innerHeight || 800;
+      const estH = Math.min(panelEl.offsetHeight || 280, Math.max(160, vh - 16));
+      const clampedTop = Math.max(8, Math.min(vh - estH - 8, Math.round(r.bottom + 8)));
+      panelEl.style.top = `${clampedTop}px`;
       panelEl.style.left = `${clampedLeft}px`;
     }
 
