@@ -4222,7 +4222,7 @@
         const expectedEmail = typeof quota.accountEmail === 'string' && quota.accountEmail.includes('@') ? quota.accountEmail.trim().toLowerCase() : '';
         const tierName = typeof quota.tierName === 'string' ? quota.tierName.trim().slice(0, 48) : '';
         const famSig = families ? Object.entries(families).map(([k, v]) => `${k}:${v.pct5h ?? ''}/${v.pct7d ?? ''}`).join(',') : '';
-        const sig = `${expectedEmail}|${p5 ?? ''}|${p7 ?? ''}|${r5.slice(0, 16)}|${r7.slice(0, 16)}|${famSig}`;
+        const sig = `${expectedEmail}|${tierName}|${p5 ?? ''}|${p7 ?? ''}|${r5.slice(0, 16)}|${r7.slice(0, 16)}|${famSig}`;
         const now = Date.now();
         if (!force && sig === lastSyncedLiveQuotaSig && now - lastSyncedLiveQuotaAt < 45000) return;
         lastSyncedLiveQuotaSig = sig;

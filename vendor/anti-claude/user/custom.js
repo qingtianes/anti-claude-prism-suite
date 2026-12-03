@@ -2350,12 +2350,25 @@
   }
   ensureMetricsWrapped();
 
+  function getQuotaTierRank(name, id = '') {
+    const hay = `${String(name || '')} ${String(id || '')}`.trim().toLowerCase();
+    if (!hay) return 0;
+    if (/\bultra\b|g1-ultra/i.test(hay)) return 5;
+    if (/\b(enterprise|team|business)\b/i.test(hay)) return 4;
+    if (/\bpro\b|g1-pro/i.test(hay)) return 3;
+    if (/\b(plus|advanced)\b/i.test(hay)) return 2;
+    if (/\b(starter|free)\b|free-tier/i.test(hay)) return 1;
+    return 2;
+  }
+
   let lastQuotaSvcMissTs = 0;
   let lastQuotaTierScanTs = 0;
   function discoverQuotaService(refreshAccount = false) {
     const nowTs = Date.now();
+    const cachedTierRank = getQuotaTierRank(cachedUserTierName, cachedUserAccountKey);
     if (!refreshAccount && cachedQuotaSvc) {
-      if ((cachedUserTierName && cachedUserAccountKey) || (lastQuotaTierScanTs && nowTs - lastQuotaTierScanTs < 30000)) {
+      const scanCooldown = cachedTierRank >= 2 ? 30000 : 10000;
+      if ((cachedUserTierName && cachedUserAccountKey && cachedTierRank >= 2) || (lastQuotaTierScanTs && nowTs - lastQuotaTierScanTs < scanCooldown)) {
         return cachedQuotaSvc;
       }
     }
@@ -2369,7 +2382,29 @@
     let foundSvc = null;
     let foundTierName = '';
     let foundTierId = '';
+    let foundTierRank = 0;
     let foundEmail = '';
+
+    const considerTierCandidate = (tierObj, hostObj) => {
+      if (!tierObj || typeof tierObj !== 'object') return;
+      const nm = typeof tierObj.name === 'string' ? tierObj.name.trim() : '';
+      const id = typeof tierObj.id === 'string' ? tierObj.id.trim() : '';
+      if (!nm && !id) return;
+      const rank = getQuotaTierRank(nm, id);
+      const em = typeof hostObj?.email === 'string'
+        ? hostObj.email
+        : typeof hostObj?.userEmail === 'string'
+          ? hostObj.userEmail
+          : '';
+      if (rank > foundTierRank || (rank === foundTierRank && !foundTierName && nm)) {
+        foundTierName = nm || id;
+        foundTierId = id;
+        foundTierRank = rank;
+        if (em) foundEmail = em;
+      } else if (!foundEmail && em) {
+        foundEmail = em;
+      }
+    };
 
     const walkObj = (obj, depth) => {
       if (!obj || typeof obj !== 'object' || depth > 4 || seen.has(obj)) return;
@@ -2378,10 +2413,14 @@
         if (!foundSvc && typeof obj.retrieveUserQuotaSummary === 'function') {
           foundSvc = obj;
         }
-        if (!foundTierName && obj.userTier && typeof obj.userTier.name === 'string' && obj.userTier.name.trim()) {
-          foundTierName = obj.userTier.name.trim();
-          foundTierId = typeof obj.userTier.id === 'string' ? obj.userTier.id.trim() : '';
-          foundEmail = typeof obj.email === 'string' ? obj.email : typeof obj.userEmail === 'string' ? obj.userEmail : '';
+        if (obj.paidTier) considerTierCandidate(obj.paidTier, obj);
+        if (obj.userTier) considerTierCandidate(obj.userTier, obj);
+        if (obj.currentTier) considerTierCandidate(obj.currentTier, obj);
+        if (obj.planStatus && obj.planStatus.planInfo) {
+          const pi = obj.planStatus.planInfo;
+          const pName = typeof pi.planName === 'string' ? pi.planName.trim() : (typeof pi.displayName === 'string' ? pi.displayName.trim() : '');
+          const pId = typeof pi.planId === 'string' ? pi.planId.trim() : (typeof pi.tier === 'string' ? pi.tier.trim() : '');
+          if (pName || pId) considerTierCandidate({ name: pName, id: pId }, obj);
         }
       } catch {}
       let keys = [];
@@ -2404,7 +2443,7 @@
         walkObj(dep.memoizedValue, 0);
         dep = dep.next;
       }
-      if ((!foundSvc || !foundTierName) && f.alternate) {
+      if ((!foundSvc || foundTierRank < 2) && f.alternate) {
         walkObj(f.alternate.memoizedProps, 0);
         walkObj(f.alternate.memoizedState, 0);
         let altDep = f.alternate.dependencies ? f.alternate.dependencies.firstContext : null;
@@ -2413,16 +2452,16 @@
           altDep = altDep.next;
         }
       }
-      if (foundSvc && foundTierName) break;
+      if (foundSvc && foundTierRank >= 2) break;
     }
 
-    if (!foundSvc || !foundTierName) {
+    if (!foundSvc || foundTierRank < 2) {
       const root = document.getElementById('root');
       const rfk = root && Object.keys(root).find((k) => k.startsWith('__reactContainer') || k.startsWith('__reactFiber'));
       if (rfk && root[rfk]) {
         const rq = [root[rfk]];
         const rSeen = new Set();
-        while (rq.length && rSeen.size < 320 && (!foundSvc || !foundTierName)) {
+        while (rq.length && rSeen.size < 320 && (!foundSvc || foundTierRank < 2)) {
           const rf = rq.shift();
           if (!rf || rSeen.has(rf)) continue;
           rSeen.add(rf);
@@ -2444,14 +2483,26 @@
       lastQuotaSvcMissTs = Date.now();
     }
     if (foundTierName) {
-      const nextAccountKey = `${foundEmail}|${foundTierId}|${foundTierName}`;
-      if (cachedUserAccountKey && cachedUserAccountKey !== nextAccountKey) {
-        cachedQuotaGroups = null;
-        lastQuotaFetchTs = 0;
-        selectedQuotaGroupIdx = -1;
+      const prevEmail = String(cachedUserAccountKey || '').split('|')[0].trim().toLowerCase();
+      const nextEmail = String(foundEmail || '').trim().toLowerCase();
+      const sameEmail = Boolean(prevEmail && nextEmail && prevEmail === nextEmail);
+      const prevRank = getQuotaTierRank(cachedUserTierName, cachedUserAccountKey);
+      const keepPaidOverStarter = sameEmail && prevRank >= 2 && foundTierRank <= 1;
+      if (!keepPaidOverStarter) {
+        const nextAccountKey = `${foundEmail}|${foundTierId}|${foundTierName}`;
+        const accountEmailChanged = Boolean(prevEmail && nextEmail && prevEmail !== nextEmail);
+        if (accountEmailChanged) {
+          cachedQuotaGroups = null;
+          lastQuotaFetchTs = 0;
+          selectedQuotaGroupIdx = -1;
+        }
+        const tierChanged = cachedUserTierName !== foundTierName || cachedUserAccountKey !== nextAccountKey;
+        cachedUserTierName = foundTierName;
+        cachedUserAccountKey = nextAccountKey;
+        if (tierChanged && Array.isArray(cachedQuotaGroups) && cachedQuotaGroups.length > 0) {
+          persistQuotaSnapshot();
+        }
       }
-      cachedUserTierName = foundTierName;
-      cachedUserAccountKey = nextAccountKey;
     }
     return cachedQuotaSvc;
   }

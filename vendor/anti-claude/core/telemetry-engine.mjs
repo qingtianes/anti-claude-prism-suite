@@ -705,10 +705,18 @@ export function createTelemetryEngine({
     const recentRoots = [];
     try {
       withReadOnlySqlite(sumDbPath, 50, (db) => {
+        let hasStepCountCol = false;
+        try {
+          const cols = db.prepare('PRAGMA table_info(conversation_summaries)').all();
+          hasStepCountCol = cols.some((c) => String(c?.name || '').toLowerCase() === 'step_count');
+        } catch {}
         const rows = db
           .prepare(
-            `SELECT conversation_id, title, workspace_uris, status, agent_name, parent_conversation_id, not_fully_idle, killed, last_modified_time
-             FROM conversation_summaries`
+            hasStepCountCol
+              ? `SELECT conversation_id, title, workspace_uris, status, agent_name, parent_conversation_id, not_fully_idle, killed, last_modified_time, step_count
+                 FROM conversation_summaries`
+              : `SELECT conversation_id, title, workspace_uris, status, agent_name, parent_conversation_id, not_fully_idle, killed, last_modified_time
+                 FROM conversation_summaries`
           )
           .all();
         for (const r of rows) {
@@ -719,19 +727,26 @@ export function createTelemetryEngine({
           const status = String(r.status || '').trim();
           const killed = Boolean(Number(r.killed));
           const running = Boolean(!killed && (Number(r.not_fully_idle) === 1 || /RUNNING|IN_PROGRESS|ACTIVE/i.test(status)));
+          const stepCount = hasStepCountCol && r.step_count !== undefined && r.step_count !== null
+            ? Math.max(0, Number(r.step_count) || 0)
+            : null;
+          const title = String(r.title || '').trim();
+          const isZeroStepIdle = !running && stepCount === 0;
+          const isSetupProbeSession = !running && (stepCount === null || stepCount <= 1) && /^(?:t3\s+setup\s+probe|setup\s+probe)$/i.test(title);
           const item = {
             id: cid,
-            title: String(r.title || '').trim(),
+            title,
             workspaceName: ws.workspaceName,
             workspacePath: ws.workspacePath,
             agentName: String(r.agent_name || '').trim(),
             parentId,
             running,
             killed,
+            stepCount,
             lastModifiedIso: String(r.last_modified_time || '')
           };
           map.set(cid, item);
-          if (!parentId) recentRoots.push(item);
+          if (!parentId && !isZeroStepIdle && !isSetupProbeSession) recentRoots.push(item);
         }
       });
     } catch {}

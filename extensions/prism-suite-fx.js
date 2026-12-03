@@ -59,7 +59,7 @@
     alwaysOutlineRail: true,
     switchReturnHelper: true,
     switchAutoReturn: false,
-    autoDismissOnboarding: false,
+    autoDismissOnboarding: true,
     quotaHandoffAlert: true,
     telemetryCapsuleMode: 'topbar', // 'topbar' | 'both' | 'composer' | 'off'
     telCurrency: 'USD',             // 'USD' | 'CNY'
@@ -3135,9 +3135,8 @@
     function tryDismissOnboardingDialog() {
       const now = Date.now();
       if (now - lastOnboardingDismissAt < 1200) return false;
-      if (!hasRecentAccountSwitchTimestamp(300000)) return false;
 
-      const candidates = document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog, [aria-modal="true"]');
+      const candidates = document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog, [aria-modal="true"], div.fixed, div[class*="inset-0"]');
 
       for (let i = 0; i < candidates.length; i++) {
         const d = candidates[i];

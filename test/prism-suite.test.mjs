@@ -5913,7 +5913,7 @@ test('35. Anti-Claude v3.1.11 bundle, UIA failed-capture notice surfacing, TaskB
   assert.equal(up1, up2);
   const upObj = JSON.parse(up1).upstreams;
   assert.equal(upObj.antiClaude.baselineCommit, 'e97f38d');
-  assert.equal(upObj.windowsMcp.baselineCommit, 'd887907');
+  assert.equal(upObj.windowsMcp.baselineCommit, '294555c');
   assert.equal(upObj.agySwitch.baselineCommit, 'e290af1');
   assert.match(upObj.obsidianPrism.baselineCommit, /^[0-9a-f]{7,40}$/);
 });
@@ -6598,7 +6598,7 @@ test('ConstrainedLanguage vault diagnostics, Windows system proxy HTTP CONNECT f
   const syncedUp = JSON.parse(rootUpstream.toString('utf8')).upstreams;
   assert.equal(syncedUp.agyPowertools.baselineCommit, '3e9f51d');
   assert.equal(syncedUp.obsidianPrism.baselineCommit, 'bf64fdc');
-  assert.equal(syncedUp.agyMonitor.baselineCommit, 'd17be88');
+  assert.equal(syncedUp.agyMonitor.baselineCommit, '55130a5');
   assert.equal(syncedUp.playwrightMcp.baselineCommit, '1c32920');
 
   // 2. PowerShell ConstrainedLanguage policy detection & diagnostics in account-vault.mjs
@@ -7878,7 +7878,7 @@ test('42. Native sidePanelV2 right-side workbench open/collapse, 500ms+ anti-cli
   const upObj = JSON.parse(rootUp);
   assert.equal(upObj.upstreams.antiClaude.baselineTag, 'v3.1.16');
   assert.equal(upObj.upstreams.antiClaude.baselineCommit, 'e97f38d');
-  assert.equal(upObj.upstreams.windowsMcp.baselineCommit, 'd887907');
+  assert.equal(upObj.upstreams.windowsMcp.baselineCommit, '294555c');
 });
 
 test('43. Upstream highlights & overlap polish: T4 Prompt Enhancer + draft guard, 1-click branch pack, pending row pills, cache savings/P90/same-model cacheBust/cross-filter, and Pick Element + nested URL redaction', async () => {
@@ -8102,9 +8102,326 @@ test('44. Morning patrol absorption: activeAccountId live-email alignment (no do
   assert.equal(up.agyPowertools.baselineTag, 'v2.20.0-beta.9');
   assert.equal(up.agyPowertools.baselineCommit, '3e9f51d');
   assert.equal(up.windowsMcp.baselineTag, 'v0.9.1');
-  assert.equal(up.windowsMcp.baselineCommit, 'd887907');
-  assert.equal(up.agyMonitor.baselineTag, 'v1.2.8');
-  assert.equal(up.agyMonitor.baselineCommit, 'd17be88');
+  assert.equal(up.windowsMcp.baselineCommit, '294555c');
+  assert.equal(up.macCodexCua.baselineCommit, '39dae07');
+  assert.equal(up.agyMonitor.baselineTag, 'v1.2.9');
+  assert.equal(up.agyMonitor.baselineCommit, '55130a5');
+});
+
+test('45. Model Hub reasoning budget floor, probeModelSpeed cap expansion, stream-starvation fallback budget recovery & stale-model 400/404 failover', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-hub-budget-'));
+  try {
+    const pm = createPrismProfileManager({
+      profilePath: path.join(tmpDir, 'prism-profile.json'),
+      env: { TEST_HUB_KEY: 'sk-test-dummy-token-value-123456' }
+    });
+    pm.upsertProvider({
+      id: 'cpa-main',
+      protocol: 'anthropic-messages',
+      baseUrl: 'https://gw-main.example.test/v1',
+      apiKeyEnv: 'TEST_HUB_KEY'
+    });
+    pm.upsertProvider({
+      id: 'cpa-cn',
+      protocol: 'anthropic-messages',
+      baseUrl: 'https://gw-cn.example.test/v1',
+      apiKeyEnv: 'TEST_HUB_KEY'
+    });
+    pm.upsertModel({
+      id: 'claude-sonnet-5-5-high',
+      providerId: 'cpa-main',
+      upstreamModel: 'claude-sonnet-5-5',
+      tier: 'T2',
+      vendor: 'anthropic',
+      maxTokens: 16384,
+      fallbackModelId: 'deepseek-v4.1-flash'
+    });
+    pm.upsertModel({
+      id: 'deepseek-v4.1-flash',
+      providerId: 'cpa-cn',
+      upstreamModel: 'claude-fable-5-dd-hsalf-1.4v-keespeed',
+      tier: 'T3',
+      vendor: 'deepseek',
+      maxTokens: 16384,
+      fallbackModelId: 'glm-5-3-flash'
+    });
+    pm.upsertModel({
+      id: 'glm-5-3-flash',
+      providerId: 'cpa-cn',
+      upstreamModel: 'claude-fable-5-dd-hsalf-3-5-mlg',
+      tier: 'T4',
+      vendor: 'glm',
+      maxTokens: 16384
+    });
+
+    // 1) Small caller maxTokens (2200) on heavy reasoning model clamps up to 8192; probeModelSpeed uses 4096 on reasoning & 1024 on fast T4
+    const seenBodies = [];
+    const okHub = createModelHub({
+      profileManager: pm,
+      fetchFn: async (_url, init) => {
+        seenBodies.push(JSON.parse(init.body));
+        const enc = new TextEncoder();
+        const stream = new ReadableStream({
+          start(ctrl) {
+            ctrl.enqueue(enc.encode('event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"1 2 3 4 5 6 7 8"}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n'));
+            ctrl.close();
+          }
+        });
+        return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      }
+    });
+
+    const askRes = await okHub.askModel({ model: 'claude-sonnet-5-5-high', prompt: 'Audit', maxTokens: 2200 });
+    assert.equal(askRes.ok, true);
+    assert.equal(seenBodies[0].max_tokens, 8192, 'Reasoning model must clamp caller small maxTokens up to 8192 floor');
+
+    await okHub.probeModelSpeed('claude-sonnet-5-5-high');
+    assert.equal(seenBodies[1].max_tokens, 4096, 'probeModelSpeed must grant 4096 budget to heavy reasoning models');
+
+    await okHub.probeModelSpeed('glm-5-3-flash');
+    assert.equal(seenBodies[2].max_tokens, 1024, 'probeModelSpeed must keep 1024 cap on non-reasoning fast models');
+
+    // 2) Mid-stream SSE_STREAM_ERROR ("unexpected EOF") restores backup model maxTokens (16384) instead of propagating caller small maxTokens
+    const hopBodies = [];
+    const eofHub = createModelHub({
+      profileManager: pm,
+      fetchFn: async (url, init) => {
+        hopBodies.push(JSON.parse(init.body));
+        const enc = new TextEncoder();
+        if (String(url).includes('gw-main.example.test')) {
+          const errStream = new ReadableStream({
+            start(ctrl) {
+              ctrl.enqueue(enc.encode('event: error\ndata: {"type":"error","error":{"message":"unexpected EOF"}}\n\n'));
+              ctrl.close();
+            }
+          });
+          return new Response(errStream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+        }
+        const okStream = new ReadableStream({
+          start(ctrl) {
+            ctrl.enqueue(enc.encode('event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"跨池恢复成功"}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n'));
+            ctrl.close();
+          }
+        });
+        return new Response(okStream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      }
+    });
+    const eofRes = await eofHub.askModel({ model: 'claude-sonnet-5-5-high', prompt: 'Audit', maxTokens: 2200 });
+    assert.equal(eofRes.usedFallback, true);
+    assert.equal(eofRes.actualModelId, 'deepseek-v4.1-flash');
+    assert.equal(hopBodies[1].max_tokens, 16384, 'Backup hop after SSE_STREAM_ERROR must restore backup model full maxTokens');
+
+    // 3) Stale model HTTP 400 ("unknown provider for model ...") fails over cleanly, while plain endpoint 404 does not mask broken baseUrl
+    const staleHub = createModelHub({
+      profileManager: pm,
+      fetchFn: async (url) => {
+        if (String(url).includes('gw-main.example.test')) {
+          return new Response(JSON.stringify({ error: { message: 'unknown provider for model claude-sonnet-5-5-high' } }), {
+            status: 400,
+            headers: { 'content-type': 'application/json' }
+          });
+        }
+        const enc = new TextEncoder();
+        const s = new ReadableStream({
+          start(ctrl) {
+            ctrl.enqueue(enc.encode('event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"自动降级成功"}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n'));
+            ctrl.close();
+          }
+        });
+        return new Response(s, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      }
+    });
+    const staleRes = await staleHub.askModel({ model: 'claude-sonnet-5-5-high', prompt: 'Check' });
+    assert.equal(staleRes.usedFallback, true);
+    assert.equal(staleRes.actualModelId, 'deepseek-v4.1-flash');
+
+    const badEndpointHub = createModelHub({
+      profileManager: pm,
+      fetchFn: async () => new Response('404 page not found', { status: 404 })
+    });
+    await assert.rejects(
+      () => badEndpointHub.askModel({ model: 'claude-sonnet-5-5-high', prompt: 'Check' }),
+      /404/,
+      'Plain endpoint 404 must still surface instead of masking broken gateway URL'
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('46. WSL relaunch-client ETIMEDOUT elimination (-InputFormat None, UseShellExecute=true, detached-fallback) & subscription tier anti-clobber healing', async () => {
+  // 1. Verify relaunch-client dispatch script avoids UseShellExecute=false pipe inheritance and passes -InputFormat None
+  const dispatchSrc = buildWinDetachedDispatchScript('dGVzdA==');
+  assert.match(dispatchSrc, /-InputFormat None/, 'Worker psArgs must pass -InputFormat None');
+  assert.match(dispatchSrc, /UseShellExecute\s*=\s*\$true/, 'Fallback ProcessStartInfo must use UseShellExecute=$true to avoid WSL stdout/stderr pipe inheritance ETIMEDOUT');
+  assert.doesNotMatch(dispatchSrc, /UseShellExecute\s*=\s*\$false/, 'Must never use UseShellExecute=$false in detached relaunch dispatcher');
+
+  // 2. Verify scheduleRelaunch passes -InputFormat None and recovers via spawnDetached on ETIMEDOUT
+  const seenProbeArgs = [];
+  const detachedCalls = [];
+  const timeoutRl = createClientRelauncher({
+    platform: 'linux',
+    isWsl: true,
+    homeDir: os.tmpdir(),
+    runCmd: (_bin, args) => {
+      seenProbeArgs.push(args);
+      const encIdx = args.indexOf('-EncodedCommand');
+      const script = encIdx !== -1 ? Buffer.from(args[encIdx + 1], 'base64').toString('utf16le') : '';
+      if (script.includes('Win32_Process')) {
+        return {
+          status: 0,
+          stdout: JSON.stringify({ ok: true, targetPath: 'C:\\Users\\Demo\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe', hasDebug: true, hasAntiClaude: true }) + '\n',
+          stderr: ''
+        };
+      }
+      const err = new Error('spawnSync /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe ETIMEDOUT');
+      err.code = 'ETIMEDOUT';
+      throw err;
+    },
+    spawnDetached: (bin, args) => {
+      detachedCalls.push({ bin, args });
+      return true;
+    }
+  });
+  const recovered = timeoutRl.scheduleRelaunch({ dryRun: false, delayMs: 500 });
+  assert.equal(recovered.ok, true);
+  assert.equal(recovered.scheduled, true);
+  assert.equal(recovered.method, 'detached-fallback');
+  assert.equal(detachedCalls.length, 1, 'ETIMEDOUT during dispatch must fall back to non-blocking spawnDetached');
+  assert.ok(seenProbeArgs[0].includes('-InputFormat') && seenProbeArgs[0].includes('None'), 'Probe must pass -InputFormat None');
+
+  // 3. Verify subscription tier anti-clobber & LevelDB self-healing
+  const amMod = await import(pathToFileURL(path.join(REPO, 'plugin', 'server', 'account-manager.mjs')).href);
+  assert.equal(
+    amMod.mergeSubscriptionTierName('Antigravity Starter Quota', 'Google AI Pro', { families: { claude: { pct5h: 100, pct7d: 94.4 } } }),
+    'Google AI Pro',
+    'Transient Starter placeholder must never clobber Google AI Pro while paid Claude/GPT quota signals exist'
+  );
+  assert.equal(
+    amMod.mergeSubscriptionTierName('Google AI Ultra', 'Antigravity Starter Quota', { families: { claude: { pct5h: 94.4 } } }),
+    'Google AI Ultra',
+    'Upgrading from Starter placeholder to Google AI Ultra must apply immediately'
+  );
+
+  const tmpLdb = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-tier-heal-'));
+  try {
+    const ultraSnap = JSON.stringify({
+      accountKey: 'u@example.com|g1-ultra-tier|Google AI Ultra',
+      tierName: 'Google AI Ultra',
+      ts: Date.now() - 60_000,
+      groups: [{ displayName: 'Claude / GPT', buckets: [{ window: '5h', remainingFraction: 0.944 }] }]
+    });
+    const staleStarterSnap = JSON.stringify({
+      accountKey: 'u@example.com|free-tier|Antigravity Starter Quota',
+      tierName: 'Antigravity Starter Quota',
+      ts: Date.now() - 10_000,
+      groups: [
+        { displayName: 'Gemini', buckets: [{ window: '5h', remainingFraction: 1 }, { window: 'weekly', remainingFraction: 1 }] },
+        { displayName: 'Claude / GPT', buckets: [{ window: '5h', remainingFraction: 0.944 }] }
+      ]
+    });
+    fs.writeFileSync(
+      path.join(tmpLdb, '000010.log'),
+      `prefix ag_claude_ux_quota_cache_v1${ultraSnap} mid ag_claude_ux_quota_cache_v1${staleStarterSnap} tail`,
+      'latin1'
+    );
+    const scanned = amMod.readLocalAntigravityQuotaCache({ localStorageDir: tmpLdb });
+    assert.equal(scanned.byEmail.get('u@example.com')?.tierName, 'Google AI Ultra', 'LevelDB scanner must recover real paid tier over transient cold-start Starter');
+  } finally {
+    fs.rmSync(tmpLdb, { recursive: true, force: true });
+  }
+
+  // 4. Verify custom.js checks paidTier/tier-rank and app.html includes tierName in sync sig
+  const customJs = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
+  const appHtml = fs.readFileSync(path.join(REPO, 'plugin', 'ui', 'app.html'), 'utf8');
+  assert.match(customJs, /obj\.paidTier/);
+  assert.match(customJs, /getQuotaTierRank/);
+  assert.match(appHtml, /const sig = `\$\{expectedEmail\}\|\$\{tierName\}\|/);
+
+  // 5. Verify post-exit app_storage.json onboarding username sync, autoDismissOnboarding default-on, and triple-ID bottom-row metrics hide rule
+  const workerWithEmail = buildWinRelaunchWorkerScript({
+    targetPath: 'C:\\App\\Antigravity.exe',
+    preserveDebugPort: true,
+    syncLoginEmail: 'demo@example.com'
+  });
+  assert.match(workerWithEmail, /agy\.onboarding\.lastLoginUsername/);
+  assert.match(workerWithEmail, /demo@example\.com/);
+  const fxJs = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite-fx.js'), 'utf8');
+  const fxCss = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite-fx.css'), 'utf8');
+  assert.match(fxJs, /autoDismissOnboarding:\s*true/);
+  assert.match(fxJs, /div\.fixed/);
+  assert.match(fxCss, /#ag-live-metrics-pill#ag-live-metrics-pill#ag-live-metrics-pill/);
+});
+
+test('47. Afternoon patrol absorption: CUA wait_for fractional seconds normalization & telemetry 0-step/probe session filter', async () => {
+  const { validateSingleAction, createBatchEngine } = await import(
+    pathToFileURL(path.join(REPO, 'plugin-cua', 'server', 'batch-engine.mjs')).href
+  );
+  assert.equal(validateSingleAction({ op: 'wait_for', seconds: 0.25 }, 0).valid, true);
+  assert.equal(validateSingleAction({ op: 'wait_for', seconds: -0.1 }, 0).valid, false);
+  assert.equal(validateSingleAction({ op: 'wait_for', seconds: 61 }, 0).valid, false);
+
+  const dispatched = [];
+  const engine = createBatchEngine({
+    pacingMs: 0,
+    observeFn: async () => ({ ok: true, target: 'desktop', window: { title: 'Demo' }, elements: [] }),
+    actFn: async (step) => {
+      dispatched.push(step);
+      return { ok: true, waitedMs: step.timeoutMs };
+    }
+  });
+  const batchRes = await engine.runBatch({
+    target: 'desktop',
+    actions: [{ op: 'wait_for', seconds: 0.35 }]
+  });
+  assert.equal(batchRes.ok, true);
+  assert.equal(dispatched[0].timeoutMs, 350);
+  assert.equal(dispatched[0].ms, 350);
+
+  // Verify telemetry filters 0-step idle & T3 setup probe sessions from recentConversations
+  const { DatabaseSync } = await import('node:sqlite');
+  const { createTelemetryEngine } = await import(
+    pathToFileURL(path.join(REPO, 'plugin', 'server', 'telemetry-analytics.mjs')).href
+  );
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-tel-filter-'));
+  try {
+    const convDir = path.join(tmpDir, 'conversations');
+    fs.mkdirSync(convDir, { recursive: true });
+    const sumDb = new DatabaseSync(path.join(tmpDir, 'conversation_summaries.db'));
+    sumDb.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT,
+        workspace_uris TEXT,
+        status TEXT,
+        agent_name TEXT,
+        parent_conversation_id TEXT,
+        not_fully_idle INTEGER,
+        killed INTEGER,
+        last_modified_time TEXT,
+        step_count INTEGER
+      )
+    `);
+    const ins = sumDb.prepare(`
+      INSERT INTO conversation_summaries
+      (conversation_id, title, workspace_uris, status, agent_name, parent_conversation_id, not_fully_idle, killed, last_modified_time, step_count)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const realId = '11111111-1111-4111-8111-111111111111';
+    const idleId = '22222222-2222-4222-8222-222222222222';
+    const probeId = '33333333-3333-4333-8333-333333333333';
+    ins.run(realId, '真实开发会话', 'file:///D:/demo', 'IDLE', '', '', 0, 0, '2026-12-03T09:00:00Z', 12);
+    ins.run(idleId, '空转新建会话', 'file:///D:/demo', 'IDLE', '', '', 0, 0, '2026-12-03T09:05:00Z', 0);
+    ins.run(probeId, 'T3 setup probe', 'file:///D:/demo', 'IDLE', '', '', 0, 0, '2026-12-03T09:06:00Z', 1);
+    sumDb.close();
+
+    const tel = createTelemetryEngine({ ledgerFile: path.join(tmpDir, 'ledger.json') });
+    const live = tel.getTelemetryLive({ convDirs: [convDir] });
+    const ids = (live.recentConversations || []).map((c) => c.id);
+    assert.deepEqual(ids, [realId], '0-step idle and T3 setup probe sessions must be filtered from recentConversations');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 

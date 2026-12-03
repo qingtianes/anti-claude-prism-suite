@@ -4279,7 +4279,11 @@ export function createPrismFilesServer({
         if (res.ok && !res.dryRun && !res.alreadyActive && args.autoRelaunch) {
           let relaunchRes = null;
           try {
-            relaunchRes = clientRelauncher.scheduleRelaunch({ dryRun: false, delayMs: 650 });
+            relaunchRes = clientRelauncher.scheduleRelaunch({
+              dryRun: false,
+              delayMs: 650,
+              syncLoginEmail: res.target?.email || ''
+            });
           } catch (rErr) {
             relaunchRes = { ok: false, scheduled: false, error: String(rErr?.message || rErr) };
           }
@@ -4308,7 +4312,17 @@ export function createPrismFilesServer({
         if (!args?.dryRun && typeof accountManager.syncPrismPrefsSeed === 'function') {
           try { accountManager.syncPrismPrefsSeed({ writeExtensionSeed: true }); } catch {}
         }
-        const r = clientRelauncher.scheduleRelaunch({ dryRun: Boolean(args.dryRun), delayMs: 500 });
+        let syncLoginEmail = '';
+        if (!args?.dryRun) {
+          try {
+            const st = accountManager.getStatus({ force: false });
+            syncLoginEmail =
+              st?.pendingSwitch?.targetEmail ||
+              st?.accounts?.find((a) => a.isCurrentActive)?.email ||
+              '';
+          } catch {}
+        }
+        const r = clientRelauncher.scheduleRelaunch({ dryRun: Boolean(args.dryRun), delayMs: 500, syncLoginEmail });
         return { content: [{ type: 'text', text: r.message || r.error || 'Relaunch scheduled' }], structuredContent: r };
       } catch (err) {
         const errRes = { ok: false, code: err?.code || 'RELAUNCH_FAILED', error: String(err?.message || err) };

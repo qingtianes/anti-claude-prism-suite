@@ -531,13 +531,56 @@ function parseAntiClaudeQuotaSnapshotObject(obj) {
   };
 }
 
+export function getSubscriptionTierRank(tierName) {
+  const hay = String(tierName || '').trim().toLowerCase();
+  if (!hay) return 0;
+  if (/\bultra\b|g1-ultra/i.test(hay)) return 5;
+  if (/\b(enterprise|team|business)\b/i.test(hay)) return 4;
+  if (/\bpro\b|g1-pro/i.test(hay)) return 3;
+  if (/\b(plus|advanced)\b/i.test(hay)) return 2;
+  if (/\b(starter|free)\b|free-tier/i.test(hay)) return 1;
+  return 2;
+}
+
+export function hasPaidQuotaSignals(quotaData) {
+  if (!quotaData || typeof quotaData !== 'object') return false;
+  const fams = quotaData.families && typeof quotaData.families === 'object' ? quotaData.families : null;
+  if (fams) {
+    const cl = fams.claude;
+    if (cl && (typeof cl.pct5h === 'number' || typeof cl.pct7d === 'number')) return true;
+    const gm = fams.gemini;
+    if (gm && typeof gm.pct5h === 'number' && typeof gm.pct7d === 'number') return true;
+  }
+  const has5h = typeof quotaData.window5hPct === 'number' && Number.isFinite(quotaData.window5hPct);
+  const has7d = typeof quotaData.window7dPct === 'number' && Number.isFinite(quotaData.window7dPct);
+  return has5h && has7d;
+}
+
+export function mergeSubscriptionTierName(incomingTier, prevTier, quotaData = null) {
+  const inc = String(incomingTier || '').trim().slice(0, 48);
+  const prev = String(prevTier || '').trim().slice(0, 48);
+  if (!inc) return prev;
+  if (!prev) return inc;
+  const inRank = getSubscriptionTierRank(inc);
+  const prevRank = getSubscriptionTierRank(prev);
+  // Protect paid accounts (Pro/Ultra/Team) from transient cold-start "Antigravity Starter Quota" placeholders
+  // whenever paid quota windows (Claude/GPT family or dual 5h+7d windows) are present.
+  if (prevRank >= 2 && inRank === 1 && hasPaidQuotaSignals(quotaData)) {
+    return prev;
+  }
+  return inc;
+}
+
 export function readLocalAntigravityQuotaCache(options = {}) {
   const candidateDirs = resolveAntigravityLocalStorageDirs(options);
   const byEmail = new Map();
+  const bestPaidTierByEmail = new Map();
+  const tierHintsByEmail = new Map();
   let latest = null;
   let matchedDir = '';
   const MAX_SCAN_BYTES = 16 * 1024 * 1024;
   const MARKER = 'ag_claude_ux_quota_cache_v1';
+  const ACCOUNT_KEY_RE = /"accountKey"\s*:\s*"([^"|\r\n]{3,254})\|([^"|\r\n]{1,64})\|([^"|\r\n]{2,48})"/g;
 
   for (const dir of candidateDirs) {
     if (!fs.existsSync(dir)) continue;
@@ -569,9 +612,27 @@ export function readLocalAntigravityQuotaCache(options = {}) {
       } catch {
         continue;
       }
+      const latin1 = buf.toString('latin1');
+      if (latin1.includes('"accountKey"')) {
+        ACCOUNT_KEY_RE.lastIndex = 0;
+        let km;
+        while ((km = ACCOUNT_KEY_RE.exec(latin1)) !== null) {
+          const em = String(km[1] || '').trim().toLowerCase();
+          const tid = String(km[2] || '').trim();
+          const tname = String(km[3] || '').trim();
+          if (!em.includes('@') || /[\x00-\x1f\x7f-\xff]/.test(tname) || /[\x00-\x1f\x7f-\xff]/.test(em)) continue;
+          const rank = getSubscriptionTierRank(`${tname} ${tid}`);
+          if (rank >= 2) {
+            const prevHint = tierHintsByEmail.get(em);
+            if (!prevHint || rank > prevHint.rank) {
+              tierHintsByEmail.set(em, { tierName: tname, rank, mtimeMs: file.mtimeMs });
+            }
+          }
+        }
+      }
       const candidates = [];
       if (buf.includes(Buffer.from(MARKER, 'latin1'))) {
-        candidates.push(...extractBalancedJsonObjectsAfterMarker(buf.toString('latin1'), MARKER));
+        candidates.push(...extractBalancedJsonObjectsAfterMarker(latin1, MARKER));
       }
       if (!candidates.length && buf.includes(Buffer.from(MARKER, 'utf16le'))) {
         candidates.push(...extractBalancedJsonObjectsAfterMarker(buf.toString('utf16le'), MARKER));
@@ -581,6 +642,13 @@ export function readLocalAntigravityQuotaCache(options = {}) {
         if (!parsed) continue;
         if (!latest || parsed.ts > latest.ts) latest = parsed;
         if (parsed.email) {
+          const rank = getSubscriptionTierRank(parsed.tierName);
+          if (rank >= 2) {
+            const prevBest = bestPaidTierByEmail.get(parsed.email);
+            if (!prevBest || parsed.ts > prevBest.ts || (parsed.ts === prevBest.ts && rank > prevBest.rank)) {
+              bestPaidTierByEmail.set(parsed.email, { tierName: parsed.tierName, rank, ts: parsed.ts });
+            }
+          }
           const prev = byEmail.get(parsed.email);
           if (!prev || parsed.ts > prev.ts) {
             byEmail.set(parsed.email, parsed);
@@ -588,10 +656,23 @@ export function readLocalAntigravityQuotaCache(options = {}) {
         }
       }
     }
-    if (byEmail.size > 0 || latest) break;
+    if (byEmail.size > 0 || tierHintsByEmail.size > 0 || latest) break;
   }
 
-  return { dir: matchedDir, byEmail, latest };
+  for (const [email, snap] of byEmail.entries()) {
+    const paidRec = bestPaidTierByEmail.get(email) || tierHintsByEmail.get(email);
+    if (paidRec && getSubscriptionTierRank(snap.tierName) <= 1 && hasPaidQuotaSignals(snap)) {
+      byEmail.set(email, { ...snap, tierName: paidRec.tierName });
+    }
+  }
+  if (latest && latest.email && byEmail.has(latest.email)) {
+    const healed = byEmail.get(latest.email);
+    if (healed.ts === latest.ts && healed.tierName !== latest.tierName) {
+      latest = { ...latest, tierName: healed.tierName };
+    }
+  }
+
+  return { dir: matchedDir, byEmail, tierHintsByEmail, latest };
 }
 
 const PRISM_UI_ENUM_VALIDATORS = Object.freeze({
@@ -964,24 +1045,51 @@ export function createAccountManager(options = {}) {
   function hydrateAccountsFromLocalQuotaCache(state, { force = false } = {}) {
     if (!state || !Array.isArray(state.accounts) || state.accounts.length === 0) return false;
     const scanned = readLocalQuotaCached(force);
-    if (!scanned || !scanned.byEmail || scanned.byEmail.size === 0) return false;
+    const hasByEmail = Boolean(scanned && scanned.byEmail && scanned.byEmail.size > 0);
+    const hasHints = Boolean(scanned && scanned.tierHintsByEmail && scanned.tierHintsByEmail.size > 0);
+    if (!hasByEmail && !hasHints) return false;
     let dirty = false;
     for (let i = 0; i < state.accounts.length; i++) {
       const acc = state.accounts[i];
       const em = String(acc.email || '').trim().toLowerCase();
       if (!em) continue;
-      const snap = scanned.byEmail.get(em);
-      if (!snap) continue;
+      const snap = hasByEmail ? scanned.byEmail.get(em) : null;
       const prev = acc.lastQuota || null;
+      if (!snap) {
+        const hint = hasHints ? scanned.tierHintsByEmail.get(em) : null;
+        if (
+          hint &&
+          prev &&
+          getSubscriptionTierRank(prev.tierName || '') <= 1 &&
+          hint.rank >= 2 &&
+          hasPaidQuotaSignals(prev)
+        ) {
+          state.accounts[i] = { ...acc, lastQuota: { ...prev, tierName: hint.tierName } };
+          dirty = true;
+        }
+        continue;
+      }
       const prevObservedMs = prev ? Date.parse(prev.observedAt || prev.updatedAt || '') : 0;
-      const shouldApply = !prev || !Number.isFinite(prevObservedMs) || snap.ts > prevObservedMs + 500;
+      const resolvedTier = mergeSubscriptionTierName(snap.tierName, prev?.tierName || '', {
+        ...snap,
+        families: snap.families || prev?.families || null
+      });
+      const tierUpgradeAvailable =
+        getSubscriptionTierRank(resolvedTier) > getSubscriptionTierRank(prev?.tierName || '') &&
+        resolvedTier !== (prev?.tierName || '');
+      const shouldApply = !prev || !Number.isFinite(prevObservedMs) || snap.ts > prevObservedMs + 500 || tierUpgradeAvailable;
       if (!shouldApply) continue;
+      if (tierUpgradeAvailable && prev && Number.isFinite(prevObservedMs) && snap.ts <= prevObservedMs + 500) {
+        state.accounts[i] = { ...acc, lastQuota: { ...prev, tierName: resolvedTier } };
+        dirty = true;
+        continue;
+      }
       const nextQuota = classifyQuotaWindow({
         window5hPct: snap.window5hPct,
         window7dPct: snap.window7dPct,
         reset5hAt: snap.reset5hAt,
         reset7dAt: snap.reset7dAt,
-        tierName: snap.tierName || prev?.tierName || '',
+        tierName: resolvedTier,
         families: snap.families || prev?.families || null,
         observedAt: snap.observedAt,
         source: 'anti-claude-cache'
@@ -1594,15 +1702,22 @@ export function createAccountManager(options = {}) {
     const prevR5Valid = Number.isFinite(prevR5Ms) && prevR5Ms > nowMs;
     const prevR7Valid = Number.isFinite(prevR7Ms) && prevR7Ms > nowMs;
     const prevEff = computeEffectiveQuota(prev, nowMs);
+    const mergedFamilies = incoming.families || prev.families || undefined;
+    const mergedW5 = incoming.window5hPct !== null ? incoming.window5hPct : (prevEff && !prevEff.reset5hPassed ? (prev.window5hPct ?? null) : null);
+    const mergedW7 = incoming.window7dPct !== null ? incoming.window7dPct : (prevEff && !prevEff.reset7dPassed ? (prev.window7dPct ?? null) : null);
     const mergedInput = {
-      window5hPct: incoming.window5hPct !== null ? incoming.window5hPct : (prevEff && !prevEff.reset5hPassed ? (prev.window5hPct ?? null) : null),
-      window7dPct: incoming.window7dPct !== null ? incoming.window7dPct : (prevEff && !prevEff.reset7dPassed ? (prev.window7dPct ?? null) : null),
+      window5hPct: mergedW5,
+      window7dPct: mergedW7,
       reset5hAt: incoming.reset5hAt || (prevR5Valid ? prev.reset5hAt : ''),
       reset7dAt: incoming.reset7dAt || (prevR7Valid ? prev.reset7dAt : ''),
       resetsAt: incoming.resetsAt || '',
       modelFamily: incoming.modelFamily || prev.modelFamily || '',
-      tierName: incoming.tierName || prev.tierName || '',
-      families: incoming.families || prev.families || undefined
+      tierName: mergeSubscriptionTierName(incoming.tierName, prev.tierName, {
+        window5hPct: mergedW5,
+        window7dPct: mergedW7,
+        families: mergedFamilies
+      }),
+      families: mergedFamilies
     };
 
     const upd = updateAccount(target.id, { quota: mergedInput });

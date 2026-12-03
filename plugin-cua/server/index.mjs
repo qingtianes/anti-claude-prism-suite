@@ -278,6 +278,12 @@ export const TOOLS = Object.freeze([
                 maximum: 60000,
                 description: 'wait_for 或单步超时毫秒数'
               },
+              seconds: {
+                type: 'number',
+                minimum: 0,
+                maximum: 60,
+                description: 'wait_for 等待秒数（支持小数如 0.5 / 1.5；未传 timeoutMs 时自动折算为毫秒）'
+              },
               expectBefore: ASSERTION_SCHEMA,
               expectAfter: ASSERTION_SCHEMA
             }

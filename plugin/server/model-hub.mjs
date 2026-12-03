@@ -1234,6 +1234,12 @@ function extractAnthropicJsonFallback(json) {
   };
 }
 
+function isHeavyReasoningModel(model) {
+  if (!model || typeof model !== 'object') return false;
+  const hay = `${model.id || ''} ${model.alias || ''} ${model.upstreamModel || ''}`;
+  return /(?:^|[-_. /])(?:high|xhigh|hgih|hgihx|thinking|gnikniht|reasoner|opus|sonnet-5|astra|artsa|carbon|nobrac|o1|o3|o4|r1)(?:$|[-_. /])|v4-pro|orp-4v/i.test(hay);
+}
+
 function isFallbackEligibleError(err) {
   if (!err || typeof err !== 'object') return false;
   if (err.callerAborted) return false;
@@ -1246,11 +1252,11 @@ function isFallbackEligibleError(err) {
   const status = Number(err.status);
   if (Number.isFinite(status) && status > 0) {
     if (RETRIABLE_HTTP_STATUSES.has(status)) return true;
-    // Allow 1-hop failover on transient upstream proxy region / account-pool exhaustion 400s
-    // without masking genuine client schema/context/parameter 400 errors.
+    // Allow 1-hop failover on transient upstream proxy region / account-pool exhaustion / stale upstream model IDs
+    // without masking genuine client schema/context/parameter 400 or endpoint 404 errors.
     if (
-      status === 400 &&
-      /(?:User location is not supported|FAILED_PRECONDITION.*location|auth_unavailable|no auth available|no available channel|channel.*unavailable|model is currently overloaded|temporarily unavailable)/i.test(msg)
+      (status === 400 || status === 404) &&
+      /(?:User location is not supported|FAILED_PRECONDITION.*location|auth_unavailable|no auth available|no available (?:channel|account|provider)|channel.*unavailable|model is currently overloaded|temporarily unavailable|unknown provider for model|model[._ -]?not[._ -]?found|model .* (?:not found|does not exist|unavailable)|unsupported model)/i.test(msg)
     ) {
       return true;
     }
@@ -1424,7 +1430,12 @@ export function createModelHub({
         : (defaultTimeouts.firstByteTimeoutMs ?? DEFAULT_FIRST_BYTE_TIMEOUT_MS));
     const idleChunkTimeoutMs = idleTimeoutMs;
     const totalTimeoutMs = maxTotalMs;
-    const effectiveMaxTokens = maxTokens ?? model.maxTokens ?? 4096;
+    const configuredMaxTokens = Number(model.maxTokens) || 4096;
+    const reasoningMinFloor = Math.min(configuredMaxTokens, 8192);
+    const rawRequestedMax = maxTokens ?? configuredMaxTokens;
+    const effectiveMaxTokens = !allowEmptyText && isHeavyReasoningModel(model)
+      ? Math.max(Number(rawRequestedMax) || reasoningMinFloor, reasoningMinFloor)
+      : rawRequestedMax;
 
     const protocol = provider.protocol;
     let endpointUrl;
@@ -2016,12 +2027,17 @@ export function createModelHub({
       }
 
       const fallbackReason = formatFallbackReason(primaryErr);
+      const isBudgetOrStreamStarved =
+        primaryErr?.code === 'EMPTY_RESPONSE' || primaryErr?.code === 'SSE_STREAM_ERROR';
+      const fbMaxTokens = isBudgetOrStreamStarved && options.maxTokens !== undefined
+        ? Math.max(Number(options.maxTokens) || 0, Number(fbModel.maxTokens) || 8192)
+        : options.maxTokens;
       const fbRes = await invokeSingleModel({
         model: fbModel,
         provider: fbProvider,
         prompt: effectivePrompt,
         systemPrompt: sanitizedSystemPrompt,
-        maxTokens: options.maxTokens,
+        maxTokens: fbMaxTokens,
         temperature: options.temperature,
         onDelta: options.onDelta,
         signal: options.signal,
@@ -2075,7 +2091,8 @@ export function createModelHub({
     const checkedAt = new Date().toISOString();
 
     try {
-      const probeMaxTokens = Math.min(Math.max(Number(model.maxTokens) || 1024, 256), 1024);
+      const probeCap = isHeavyReasoningModel(model) ? 4096 : 1024;
+      const probeMaxTokens = Math.min(Math.max(Number(model.maxTokens) || probeCap, 256), probeCap);
       const res = await invokeSingleModel({
         model,
         provider,

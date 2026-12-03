@@ -120,10 +120,13 @@ export function buildWinRelaunchWorkerScript({
   targetPath,
   preserveDebugPort = true,
   debugPort = '',
-  delayMs = 650
+  delayMs = 650,
+  syncLoginEmail = ''
 } = {}) {
   const safeDelay = Math.max(250, Math.min(5000, Math.round(Number(delayMs) || 650)));
   const launchArgLine = preserveDebugPort ? normalizeDebugPortFlag(debugPort) : '';
+  const rawEmail = String(syncLoginEmail || '').trim().toLowerCase();
+  const safeSyncEmail = /^[^\s@<>'"]{1,128}@[^\s@<>'"]{1,128}$/.test(rawEmail) ? rawEmail : '';
   return [
     "$ErrorActionPreference = 'SilentlyContinue'",
     `Start-Sleep -Milliseconds ${safeDelay}`,
@@ -132,7 +135,7 @@ export function buildWinRelaunchWorkerScript({
     '$currentSessionId = [System.Diagnostics.Process]::GetCurrentProcess().SessionId',
     'function Get-AgyTargetProcs {',
     "  @(Get-CimInstance Win32_Process -Filter \"Name='Antigravity.exe'\" | Where-Object {",
-    '    $_.SessionId -eq $currentSessionId -and $_.ExecutablePath -and $_.ExecutablePath.Equals($target, [System.StringComparison]::OrdinalIgnoreCase) -and [string]$_.CommandLine -and ([string]$_.CommandLine -notmatch \'(?:^|[\\s"\\\\/])daemon\\.mjs(?:\\s|"|$)\')',
+    '    $_.SessionId -eq $currentSessionId -and $_.ExecutablePath -and $_.ExecutablePath.Equals($target, [System.StringComparison]::OrdinalIgnoreCase) -and (-not $_.CommandLine -or ([string]$_.CommandLine -notmatch \'(?:^|[\\s"\\\\/])daemon\\.mjs(?:\\s|"|$)\'))',
     '  })',
     '}',
     '$origProcObjs = @(Get-AgyTargetProcs)',
@@ -163,6 +166,23 @@ export function buildWinRelaunchWorkerScript({
     '  if (Test-Path -LiteralPath $stalePortFile -PathType Leaf) {',
     '    Remove-Item -LiteralPath $stalePortFile -Force -ErrorAction SilentlyContinue',
     '  }',
+    ...(safeSyncEmail
+      ? [
+          `  $syncEmail = ${psSingleQuote(safeSyncEmail)}`,
+          "  $appStoragePath = Join-Path $env:APPDATA 'Antigravity\\app_storage.json'",
+          '  if (Test-Path -LiteralPath $appStoragePath -PathType Leaf) {',
+          '    try {',
+          '      $asRaw = [System.IO.File]::ReadAllText($appStoragePath, [System.Text.Encoding]::UTF8)',
+          '      $asObj = ConvertFrom-Json $asRaw',
+          "      if ($asObj -and $asObj.PSObject.Properties['agy.onboarding.lastLoginUsername']) {",
+          "        $asObj.'agy.onboarding.lastLoginUsername' = $syncEmail",
+          '        $asOut = ConvertTo-Json $asObj -Depth 32 -Compress',
+          '        [System.IO.File]::WriteAllText($appStoragePath, $asOut, (New-Object System.Text.UTF8Encoding($false)))',
+          '      }',
+          '    } catch {}',
+          '  }'
+        ]
+      : []),
     '}',
     'Start-Sleep -Milliseconds 400',
     'Remove-Item Env:ELECTRON_RUN_AS_NODE,Env:NODE_OPTIONS,Env:ANTIGRAVITY_LS_ADDRESS,Env:ANTIGRAVITY_CSRF_TOKEN,Env:ANTIGRAVITY_AGENTAPI_EXE -ErrorAction SilentlyContinue',
@@ -193,7 +213,7 @@ export function buildWinDetachedDispatchScript(workerEncoded) {
     "$workerPath = Join-Path $env:TEMP ('prism-relaunch-' + [Guid]::NewGuid().ToString('N').Substring(0, 12) + '.ps1')",
     "$wrapped = \"try {`r`n\" + $rawWorker + \"`r`n} finally {`r`n  Remove-Item -LiteralPath `$PSCommandPath -Force -ErrorAction SilentlyContinue`r`n}\"",
     "[System.IO.File]::WriteAllText($workerPath, $wrapped, (New-Object System.Text.UTF8Encoding($true)))",
-    "$psArgs = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"' + $workerPath + '\"'",
+    "$psArgs = '-NoProfile -NonInteractive -InputFormat None -ExecutionPolicy Bypass -File \"' + $workerPath + '\"'",
     "$method = ''",
     'try {',
     "  $sw = [Activator]::CreateInstance([Type]::GetTypeFromCLSID([Guid]'9BA05972-F6A8-11CF-A442-00A0C90A8F39'))",
@@ -206,13 +226,58 @@ export function buildWinDetachedDispatchScript(workerEncoded) {
     '} catch {}',
     'if (-not $method) {',
     '  $psi = New-Object System.Diagnostics.ProcessStartInfo($psExe, $psArgs)',
-    '  $psi.UseShellExecute = $false',
-    '  $psi.CreateNoWindow = $true',
+    '  $psi.UseShellExecute = $true',
+    '  $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden',
     '  [void][System.Diagnostics.Process]::Start($psi)',
-    "  $method = 'start-process'",
+    "  $method = 'shell-execute'",
     '}',
     'Write-Output (ConvertTo-Json -Compress @{ ok = $true; method = $method })'
   ].join('\r\n');
+}
+
+function fallbackProbeWslAntigravityTarget({ existsSync = fs.existsSync, antiClaudeLocal = false } = {}) {
+  const candidates = [];
+  try {
+    const usersRoot = '/mnt/c/Users';
+    if (existsSync(usersRoot)) {
+      for (const name of fs.readdirSync(usersRoot)) {
+        if (!name || /^(?:All Users|Default|Default User|Public|desktop\.ini)$/i.test(name)) continue;
+        candidates.push(
+          { posix: `/mnt/c/Users/${name}/AppData/Local/Programs/Antigravity/Antigravity.exe`, win: `C:\\Users\\${name}\\AppData\\Local\\Programs\\Antigravity\\Antigravity.exe`, userDir: `/mnt/c/Users/${name}` },
+          { posix: `/mnt/c/Users/${name}/AppData/Local/Programs/antigravity/Antigravity.exe`, win: `C:\\Users\\${name}\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe`, userDir: `/mnt/c/Users/${name}` }
+        );
+      }
+    }
+  } catch {}
+  candidates.push(
+    { posix: '/mnt/c/Program Files/Antigravity/Antigravity.exe', win: 'C:\\Program Files\\Antigravity\\Antigravity.exe', userDir: '' },
+    { posix: '/mnt/d/Program Files/Antigravity/Antigravity.exe', win: 'D:\\Program Files\\Antigravity\\Antigravity.exe', userDir: '' }
+  );
+  for (const c of candidates) {
+    if (!existsSync(c.posix)) continue;
+    const hasWinAntiClaude = Boolean(c.userDir && existsSync(`${c.userDir}/.gemini/antigravity/anti-claude`));
+    let hasDebug = false;
+    let debugPort = '';
+    try {
+      const portFile = c.userDir ? `${c.userDir}/AppData/Roaming/Antigravity/DevToolsActivePort` : '';
+      if (portFile && existsSync(portFile)) {
+        const firstLine = String(fs.readFileSync(portFile, 'utf8')).split(/\r?\n/)[0]?.trim() || '';
+        if (/^\d{1,5}$/.test(firstLine)) {
+          hasDebug = true;
+          debugPort = firstLine;
+        }
+      }
+    } catch {}
+    const preserveDebugPort = Boolean(hasDebug || hasWinAntiClaude || antiClaudeLocal);
+    return {
+      found: true,
+      targetPath: c.win,
+      preserveDebugPort,
+      debugPort,
+      launchArgs: preserveDebugPort ? [normalizeDebugPortFlag(debugPort)] : []
+    };
+  }
+  return null;
 }
 
 export function resolveLocalAntigravityTarget({
@@ -229,12 +294,25 @@ export function resolveLocalAntigravityTarget({
     const psExe = resolvePowerShellExe(isWsl);
     const execCwd = resolveSafeExecCwd({ isWsl, platform, homeDir });
     const execEnv = resolveWslInteropEnv(env, isWsl);
-    const res = runCmd(
-      psExe,
-      ['-NoProfile', '-NonInteractive', '-EncodedCommand', PS_PROBE_TARGET_ENCODED],
-      { timeoutMs: 10000, cwd: execCwd, env: execEnv }
-    );
+    let res;
+    try {
+      res = runCmd(
+        psExe,
+        ['-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-EncodedCommand', PS_PROBE_TARGET_ENCODED],
+        { timeoutMs: 20000, cwd: execCwd, env: execEnv }
+      );
+    } catch (probeErr) {
+      if (isWsl) {
+        const fsHit = fallbackProbeWslAntigravityTarget({ existsSync, antiClaudeLocal });
+        if (fsHit) return fsHit;
+      }
+      throw probeErr;
+    }
     if (res.status !== 0) {
+      if (isWsl) {
+        const fsHit = fallbackProbeWslAntigravityTarget({ existsSync, antiClaudeLocal });
+        if (fsHit) return fsHit;
+      }
       throw new Error(`探测 Antigravity 安装路径失败: ${cleanPowerShellError(res.stderr, res.stdout, res.status, res.signal)}`);
     }
     const line = String(res.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || '{}';
@@ -303,7 +381,7 @@ export function createClientRelauncher(options = {}) {
   const spawnDetached = options.spawnDetached || defaultSpawnDetached;
   const existsSync = options.existsSync || fs.existsSync;
 
-  function scheduleRelaunch({ dryRun = false, delayMs = 650 } = {}) {
+  function scheduleRelaunch({ dryRun = false, delayMs = 650, syncLoginEmail = '' } = {}) {
     let targetInfo;
     try {
       targetInfo = resolveLocalAntigravityTarget({ platform, isWsl, homeDir, env, runCmd, existsSync });
@@ -337,7 +415,8 @@ export function createClientRelauncher(options = {}) {
         targetPath: targetInfo.targetPath,
         preserveDebugPort: targetInfo.preserveDebugPort,
         debugPort: targetInfo.debugPort || '',
-        delayMs
+        delayMs,
+        syncLoginEmail
       });
       const workerEncoded = Buffer.from(workerScript, 'utf16le').toString('base64');
       const dispatchScript = buildWinDetachedDispatchScript(workerEncoded);
@@ -346,11 +425,30 @@ export function createClientRelauncher(options = {}) {
       const execCwd = resolveSafeExecCwd({ isWsl, platform, homeDir });
       const execEnv = resolveWslInteropEnv(env, isWsl);
 
-      const res = runCmd(
-        psExe,
-        ['-NoProfile', '-NonInteractive', '-EncodedCommand', dispatchEncoded],
-        { timeoutMs: 15000, cwd: execCwd, env: execEnv }
-      );
+      const psDispatchArgs = ['-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-EncodedCommand', dispatchEncoded];
+      let res;
+      try {
+        res = runCmd(
+          psExe,
+          psDispatchArgs,
+          { timeoutMs: 25000, cwd: execCwd, env: execEnv }
+        );
+      } catch (dispatchErr) {
+        const isTimeout = dispatchErr?.code === 'ETIMEDOUT' || /ETIMEDOUT/i.test(String(dispatchErr?.message || ''));
+        if (isTimeout) {
+          spawnDetached(psExe, psDispatchArgs, { cwd: execCwd, env: execEnv });
+          return {
+            ok: true,
+            dryRun: false,
+            scheduled: true,
+            method: 'detached-fallback',
+            targetPath: targetInfo.targetPath,
+            preserveDebugPort: targetInfo.preserveDebugPort,
+            message: '已脱离进程树调度 Antigravity 重启，客户端将在 1 秒内关闭并自动重开…'
+          };
+        }
+        throw dispatchErr;
+      }
       if (res.status !== 0) {
         return {
           ok: false,

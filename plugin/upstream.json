@@ -95,7 +95,7 @@
       "absorptionPolicy": "clean-room-cua-patterns",
       "adoptionBoundary": "Clean-Room 参考 UIA 无障碍树压缩、control_overlay 边缘指示胶囊与 control_consent 显式授权机制；严禁引入外部二进制或开启遥测，外部兼容连接须强制 ANONYMIZED_TELEMETRY=false 并排除 Shell/Registry/FileSystem/Process。",
       "baselineTag": "v0.9.1",
-      "baselineCommit": "d887907",
+      "baselineCommit": "294555c",
       "watchedPaths": [
         "src/",
         "manifest.json",
@@ -136,7 +136,7 @@
       "absorptionPolicy": "clean-room-safety-diff-only",
       "adoptionBoundary": "仅以 Clean-Room 方式参考 safety-policy 安全拦截与动作前后增量 diff 设计思路；严禁引入 bin/ 或 native/ 下的任何预编译二进制。",
       "baselineTag": "",
-      "baselineCommit": "b4c023f",
+      "baselineCommit": "39dae07",
       "watchedPaths": [
         "src/",
         "extension/",
@@ -155,8 +155,8 @@
       "license": "GPL-3.0",
       "absorptionPolicy": "inspiration-only-no-code",
       "adoptionBoundary": "Clean-Room 红线：仅参考公开遥测指标维度与图表交互创意供用户选择，严禁读取、复制或移植任何 GPL-3.0 源码。",
-      "baselineTag": "v1.2.8",
-      "baselineCommit": "d17be88",
+      "baselineTag": "v1.2.9",
+      "baselineCommit": "55130a5",
       "watchedPaths": [
         "README.md",
         "README.zh-CN.md",

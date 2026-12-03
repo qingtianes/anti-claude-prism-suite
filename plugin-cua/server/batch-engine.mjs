@@ -246,6 +246,21 @@ export function validateSingleAction(step, index = 0) {
     }
   }
 
+  if (step.seconds !== undefined && step.seconds !== null) {
+    if (
+      typeof step.seconds !== 'number' ||
+      !Number.isFinite(step.seconds) ||
+      step.seconds < 0 ||
+      step.seconds > 60
+    ) {
+      return {
+        valid: false,
+        code: 'INVALID_ACTION_ARG',
+        error: `${prefix}.seconds 必须为 0..60 之间的有限数值（支持小数秒）`
+      };
+    }
+  }
+
   if (op === 'click' || op === 'double_click' || op === 'right_click') {
     if (!hasRef && !hasX) {
       return {
@@ -1182,8 +1197,13 @@ export function createBatchEngine({
         const effectiveStepMouseMode = hasRequestedMouseMode
           ? clampBatchMouseMode(step.mouseMode ?? clampedBatchMouseMode, stepCeilingMouseMode)
           : undefined;
+        const normalizedWaitMs =
+          step.op === 'wait_for' && (step.timeoutMs === undefined || step.timeoutMs === null) && typeof step.seconds === 'number' && Number.isFinite(step.seconds)
+            ? Math.max(0, Math.min(60_000, Math.round(step.seconds * 1000)))
+            : undefined;
         const wireStep = {
           ...step,
+          ...(normalizedWaitMs !== undefined ? { timeoutMs: normalizedWaitMs, ms: normalizedWaitMs } : {}),
           ...(step.clear === undefined && step.clearFirst !== undefined ? { clear: Boolean(step.clearFirst) } : {}),
           ...(effectiveStepMouseMode ? { mouseMode: effectiveStepMouseMode } : {})
         };
@@ -1271,8 +1291,12 @@ export function createBatchEngine({
         });
       }
 
-      if (step.op === 'wait_for' && step.timeoutMs && !actResp?.waitedMs && effectivePacingMs > 0) {
-        await sleepFn(Math.min(step.timeoutMs, 5_000));
+      const effectiveWaitMs =
+        step.timeoutMs !== undefined && step.timeoutMs !== null
+          ? step.timeoutMs
+          : (typeof step.seconds === 'number' && Number.isFinite(step.seconds) ? Math.round(step.seconds * 1000) : 0);
+      if (step.op === 'wait_for' && effectiveWaitMs > 0 && !actResp?.waitedMs && effectivePacingMs > 0) {
+        await sleepFn(Math.min(effectiveWaitMs, 5_000));
       }
 
       if (isMutating) {

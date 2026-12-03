@@ -240,8 +240,10 @@ html[data-ag-ps-orb-replace="1"] #ag-ps-orb-dock {
 /* ==========================================================================
  * Topbar Semantic Telemetry Capsule, Bento Hover Snapshot & Quick Popover
  * ========================================================================== */
-html[data-ag-ps-telemetry-mode="topbar"] #ag-live-metrics-pill,
-html[data-ag-ps-telemetry-mode="off"] #ag-live-metrics-pill {
+html[data-ag-ps-telemetry-mode="topbar"] #ag-live-metrics-pill#ag-live-metrics-pill#ag-live-metrics-pill,
+html[data-ag-ps-telemetry-mode="off"] #ag-live-metrics-pill#ag-live-metrics-pill#ag-live-metrics-pill,
+html[data-ag-ps-telemetry-mode="topbar"] #antigravity\.agentSidePanelInputBox #ag-live-metrics-pill#ag-live-metrics-pill,
+html[data-ag-ps-telemetry-mode="off"] #antigravity\.agentSidePanelInputBox #ag-live-metrics-pill#ag-live-metrics-pill {
   display: none !important;
 }
 
