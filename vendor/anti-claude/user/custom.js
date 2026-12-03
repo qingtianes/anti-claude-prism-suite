@@ -14043,6 +14043,12 @@
       const sh = x.el.querySelector('[data-testid="section-header"]');
       return isKeptSectionHeader(sh);
     });
+    const hasPinnedRowInDom = indexed.some((x) =>
+      Boolean(x.el.querySelector('[data-testid="conversation-row-sidebar"][data-pinned="true"]'))
+    );
+    const storeHasPinned = hasAnyVisiblePinnedInStore();
+    const hasAnyKeptEvidence = hasPinnedHdr || hasPinnedRowInDom || storeHasPinned;
+    const isAtVirtualTop = indexed[0].idx === 0;
 
     if (!cutItem && hasPinnedHdr && list.dataset.agCutIdx === '0') {
       delete list.dataset.agCutIdx;
@@ -14050,26 +14056,50 @@
     }
 
     if (cutItem) {
-      let pinnedH = 0;
-      if (cutItem.idx > 0) {
-        const rawY = Math.max(0, Math.ceil(parseVirtualTranslateY(cutItem.el)));
-        if (rawY > 0) {
-          pinnedH = rawY;
-        } else {
-          /* Deadlock recovery: when `sbParent` was collapsed to `data-ag-sb-unified="empty"` (`display: none`),
-             TanStack Virtual measured newly mounted Pinned items at 0px (`offsetHeight === 0`), leaving `cutItem`
-             at `translateY(0px)` or `position: sticky; top: 0px`. Lift `display: none` immediately so ResizeObserver
-             re-measures real heights, and seed `pinnedH` deterministically until `translateY` settles next frame. */
-          if (sbParent.getAttribute('data-ag-sb-unified') !== 'pinned') {
-            sbParent.setAttribute('data-ag-sb-unified', 'pinned');
+      /* Guard against scrolled-down virtual slices (e.g. idxRange [13, 96] where Projects at idx 0
+         scrolled out and sticky Conversations at idx 13 is the first header in DOM): never mistake
+         scrolled-past Projects rows for an unmeasured Pinned section. */
+      const isScrolledNonTopCut = cutItem.idx > 0 && !hasPinnedHdr && !hasPinnedRowInDom && !isAtVirtualTop;
+      if (isScrolledNonTopCut) {
+        if (!storeHasPinned) {
+          if (list.dataset.agCutIdx !== '0') list.dataset.agCutIdx = '0';
+          if (list.dataset.agPinnedH !== '0') list.dataset.agPinnedH = '0';
+        } else if (list.dataset.agCutIdx === undefined) {
+          if (scrollBox.scrollTop > 0) {
+            try {
+              scrollBox.scrollTop = 0;
+            } catch {}
           }
-          pinnedH = estimateKeptSliceHeight(indexed, cutItem.idx);
+          return;
         }
+      } else {
+        let pinnedH = 0;
+        let nextCutIdx = cutItem.idx;
+        if (cutItem.idx > 0) {
+          if (!hasAnyKeptEvidence && !cutItem.el.querySelector('[data-testid="sidebar-add-project-button"]')) {
+            nextCutIdx = 0;
+            pinnedH = 0;
+          } else {
+            const rawY = Math.max(0, Math.ceil(parseVirtualTranslateY(cutItem.el)));
+            if (rawY > 0) {
+              pinnedH = rawY;
+            } else if (hasAnyKeptEvidence && indexed[0].idx < cutItem.idx) {
+              /* Deadlock recovery: when `sbParent` was collapsed to `data-ag-sb-unified="empty"` (`display: none`),
+                 TanStack Virtual measured newly mounted Pinned items at 0px (`offsetHeight === 0`), leaving `cutItem`
+                 at `translateY(0px)` or `position: sticky; top: 0px`. Lift `display: none` immediately so ResizeObserver
+                 re-measures real heights, and seed `pinnedH` deterministically until `translateY` settles next frame. */
+              if (sbParent.getAttribute('data-ag-sb-unified') !== 'pinned') {
+                sbParent.setAttribute('data-ag-sb-unified', 'pinned');
+              }
+              pinnedH = estimateKeptSliceHeight(indexed, cutItem.idx);
+            }
+          }
+        }
+        const nextCut = String(nextCutIdx);
+        const nextPinnedH = String(pinnedH);
+        if (list.dataset.agCutIdx !== nextCut) list.dataset.agCutIdx = nextCut;
+        if (list.dataset.agPinnedH !== nextPinnedH) list.dataset.agPinnedH = nextPinnedH;
       }
-      const nextCut = String(cutItem.idx);
-      const nextPinnedH = String(pinnedH);
-      if (list.dataset.agCutIdx !== nextCut) list.dataset.agCutIdx = nextCut;
-      if (list.dataset.agPinnedH !== nextPinnedH) list.dataset.agPinnedH = nextPinnedH;
     }
 
     if (list.dataset.agCutIdx === undefined && !hasPinnedHdr) {
@@ -14168,7 +14198,7 @@
         list.dataset.agPinnedH = String(pinnedH);
       }
     }
-    const hasKeptItems = cutIdx > 0 || hasPinnedHdr || hasAnyVisiblePinnedInStore();
+    const hasKeptItems = cutIdx > 0 || hasPinnedHdr || storeHasPinned;
     const nextUni = pinnedH > 0 || hasKeptItems ? 'pinned' : 'empty';
     const nextPx = `${pinnedH}px`;
     if (sbParent.getAttribute('data-ag-sb-unified') !== nextUni) sbParent.setAttribute('data-ag-sb-unified', nextUni);
@@ -16592,7 +16622,7 @@
   }
 
   const OWN_SEL =
-    '.ag-collapse-ghost, .ag-orbit-dots, .ag-elapsed-timer, .ag-turn-proc-bar, #ag-claude-ctx-ring, #ag-claude-quota-popover, #ag-claude-model-popover, #ag-claude-model-subpop, #ag-claude-model-tripop, .ag-claude-inline-editor, .ag-claude-folder-badges, .ag-claude-row-pending-pill, #ag-claude-recent-section, #ag-recent-row-menu, #ag-project-action-menu, #ag-claude-ux-settings-nav, #ag-claude-ux-settings-panel, #ag-settings-stats-wrap, .ag-settings-subhdr-chev, #ag-claude-projects-nav-btn, #ag-claude-projects-drawer, #ag-claude-projects-view, #ag-claude-project-modal, .ag-code-fold-toggle, .ag-code-fold-bar, #ag-claude-ov-sections, #ag-ps-popover, #ag-ps-tooltip, #ag-ps-outline, #ag-ps-outline-rail, #ag-ps-mascot-dock, #ag-ps-orb-dock, #ag-ps-tel-capsule, #ag-ps-tel-bento, #ag-ps-tel-popover, #ag-ps-return-bar, #ag-ps-quota-nudge, .ag-ps-beam-ring, .ag-ps-quota-ring, .ag-ps-turn-actions, .ag-ps-actor';
+    '.ag-collapse-ghost, .ag-orbit-dots, .ag-elapsed-timer, .ag-turn-proc-bar, #ag-claude-ctx-ring, #ag-claude-quota-popover, #ag-claude-model-popover, #ag-claude-model-subpop, #ag-claude-model-tripop, .ag-claude-inline-editor, .ag-claude-folder-badges, .ag-claude-row-pending-pill, #ag-claude-recent-section, #ag-recent-row-menu, #ag-project-action-menu, #ag-claude-ux-settings-nav, #ag-claude-ux-settings-panel, #ag-settings-stats-wrap, .ag-settings-subhdr-chev, #ag-claude-projects-nav-btn, #ag-claude-projects-drawer, #ag-claude-projects-view, #ag-claude-project-modal, .ag-code-fold-toggle, .ag-code-fold-bar, #ag-claude-ov-sections, #ag-paste-attach-pill, #ag-ps-popover, #ag-ps-tooltip, #ag-ps-outline, #ag-ps-outline-rail, #ag-ps-mascot-dock, #ag-ps-orb-dock, #ag-ps-tel-capsule, #ag-ps-tel-bento, #ag-ps-tel-popover, #ag-ps-return-bar, #ag-ps-quota-nudge, #ag-ps-img-menu, .ag-ps-inline-editor, .ag-ps-thought-zh, .ag-ps-ssh-status, .ag-ps-beam-ring, .ag-ps-quota-ring, .ag-ps-turn-actions, .ag-ps-actor';
   const CLASS_WATCH_SEL =
     '[id="antigravity.agentSidePanelInputBox"], [data-testid="tool-group-collapsible"], [data-testid="worked-for-collapsible"], [data-testid="progress-updates-collapsible"], [data-testid="ephemeral-tool-status"]';
 

@@ -10,7 +10,7 @@
       "absorptionPolicy": "compat-first-selective",
       "adoptionBoundary": "仅追踪 user/extensions 加载钩子、getUsageSummary/translateText 等扩展契约变化，不打包反编译核心逻辑。",
       "baselineTag": "v3.1.16",
-      "baselineCommit": "e97f38d",
+      "baselineCommit": "9371132",
       "watchedPaths": [
         "core/daemon.mjs",
         "core/runtime.js",
@@ -36,8 +36,8 @@
       "license": "MIT",
       "absorptionPolicy": "selective-feature-ideas",
       "adoptionBoundary": "关注 Antigravity 凭据库路径变动与有趣轻量小工具/视觉创意；不照搬全盘重写与闭环强耦合逻辑。",
-      "baselineTag": "v2.20.0-beta.9",
-      "baselineCommit": "3e9f51d",
+      "baselineTag": "v2.20.0-beta.11",
+      "baselineCommit": "a711df3",
       "watchedPaths": [
         "lib/credential-vault.mjs",
         "extensions/",

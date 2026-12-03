@@ -1534,7 +1534,7 @@ test('v0.5.0 polish: incremental quota bridge, auto-capture uncaptured account w
     const pkgJson = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
     const pluginJson = JSON.parse(fs.readFileSync(path.join(REPO, 'plugin', 'plugin.json'), 'utf8'));
 
-    assert.equal(pkgJson.version, '1.0.0');
+    assert.equal(pkgJson.version, '1.1.0');
     assert.equal(pluginJson.version, pkgJson.version);
     assert.ok(Array.isArray(pluginJson.suggested_prompts) && pluginJson.suggested_prompts.length <= 3);
     assert.equal(Object.keys(pkgJson.dependencies || {}).length, 0, 'Must maintain zero external runtime npm dependencies');
@@ -4593,7 +4593,7 @@ test('v0.9.3 Anti-Claude v3.1.10 compat, placeholder-masked thought translation,
   assert.equal(rootUp, pluginUp, 'Root upstream.json and plugin/upstream.json must stay byte-for-byte identical');
   const parsedUp = JSON.parse(rootUp);
   assert.equal(parsedUp.upstreams.antiClaude.baselineTag, 'v3.1.16');
-  assert.equal(parsedUp.upstreams.antiClaude.baselineCommit, 'e97f38d');
+  assert.equal(parsedUp.upstreams.antiClaude.baselineCommit, '9371132');
   assert.match(parsedUp.upstreams.agyPowertools.baselineTag, /^v\d+\.\d+\.\d+/);
   assert.match(parsedUp.upstreams.agyPowertools.baselineCommit, /^[0-9a-f]{7,40}$/);
 
@@ -5912,7 +5912,7 @@ test('35. Anti-Claude v3.1.11 bundle, UIA failed-capture notice surfacing, TaskB
   const up2 = fs.readFileSync(path.join(repoRoot, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(up1, up2);
   const upObj = JSON.parse(up1).upstreams;
-  assert.equal(upObj.antiClaude.baselineCommit, 'e97f38d');
+  assert.equal(upObj.antiClaude.baselineCommit, '9371132');
   assert.equal(upObj.windowsMcp.baselineCommit, '294555c');
   assert.equal(upObj.agySwitch.baselineCommit, 'e290af1');
   assert.match(upObj.obsidianPrism.baselineCommit, /^[0-9a-f]{7,40}$/);
@@ -6596,7 +6596,7 @@ test('ConstrainedLanguage vault diagnostics, Windows system proxy HTTP CONNECT f
   const pluginUpstream = fs.readFileSync(path.join(repoRoot, 'plugin', 'upstream.json'));
   assert.equal(Buffer.compare(rootUpstream, pluginUpstream), 0, 'upstream.json and plugin/upstream.json must be byte-identical');
   const syncedUp = JSON.parse(rootUpstream.toString('utf8')).upstreams;
-  assert.equal(syncedUp.agyPowertools.baselineCommit, '3e9f51d');
+  assert.equal(syncedUp.agyPowertools.baselineCommit, 'a711df3');
   assert.equal(syncedUp.obsidianPrism.baselineCommit, 'bf64fdc');
   assert.equal(syncedUp.agyMonitor.baselineCommit, '55130a5');
   assert.equal(syncedUp.playwrightMcp.baselineCommit, '1c32920');
@@ -7877,7 +7877,7 @@ test('42. Native sidePanelV2 right-side workbench open/collapse, 500ms+ anti-cli
   assert.equal(rootUp, pluginUp);
   const upObj = JSON.parse(rootUp);
   assert.equal(upObj.upstreams.antiClaude.baselineTag, 'v3.1.16');
-  assert.equal(upObj.upstreams.antiClaude.baselineCommit, 'e97f38d');
+  assert.equal(upObj.upstreams.antiClaude.baselineCommit, '9371132');
   assert.equal(upObj.upstreams.windowsMcp.baselineCommit, '294555c');
 });
 
@@ -8099,8 +8099,8 @@ test('44. Morning patrol absorption: activeAccountId live-email alignment (no do
   const pluginUp = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(rootUp, pluginUp);
   const up = JSON.parse(rootUp).upstreams;
-  assert.equal(up.agyPowertools.baselineTag, 'v2.20.0-beta.9');
-  assert.equal(up.agyPowertools.baselineCommit, '3e9f51d');
+  assert.equal(up.agyPowertools.baselineTag, 'v2.20.0-beta.11');
+  assert.equal(up.agyPowertools.baselineCommit, 'a711df3');
   assert.equal(up.windowsMcp.baselineTag, 'v0.9.1');
   assert.equal(up.windowsMcp.baselineCommit, '294555c');
   assert.equal(up.macCodexCua.baselineCommit, '39dae07');
@@ -8533,6 +8533,94 @@ test('49. Rendering & input fluidity optimization: observer isolation, scrollbar
   assert.match(fxJs, /scheduleOrbDeferredWake/);
   assert.match(fxCss, /\.ag-ps-beam-ring\[data-scrolling="1"\] \.ag-ps-beam-rotor/);
   assert.match(fxCss, /#ag-ps-orb-dock\[data-yield="1"\]/);
+});
+
+test('50. Upstream evening sync (Anti-Claude 9371132 + agy-powertools v2.20.0-beta.11): sidebar scrolled virtual-slice anti-flicker guard, OWN_SEL coverage, and head-tail anti-hallucination intent prediction', async () => {
+  const customJs = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
+  // 1. Anti-Claude PR #13 scrolled virtual-slice guard & OWN_SEL coverage
+  assert.match(customJs, /const hasPinnedRowInDom = indexed\.some/);
+  assert.match(customJs, /const storeHasPinned = hasAnyVisiblePinnedInStore\(\)/);
+  assert.match(customJs, /const isAtVirtualTop = indexed\[0\]\.idx === 0/);
+  assert.match(customJs, /const isScrolledNonTopCut = cutItem\.idx > 0 && !hasPinnedHdr && !hasPinnedRowInDom && !isAtVirtualTop/);
+  assert.match(customJs, /#ag-paste-attach-pill/);
+  assert.match(customJs, /#ag-ps-img-menu, \.ag-ps-inline-editor, \.ag-ps-thought-zh, \.ag-ps-ssh-status/);
+
+  // 2. agy-powertools #306 Clean-Room: head-tail preservation & anti-hallucination prompt in daemon.mjs
+  const daemonMod = await import(pathToFileURL(path.join(REPO, 'vendor', 'anti-claude', 'core', 'daemon.mjs')).href);
+  assert.equal(typeof daemonMod.truncatePredictHeadTail, 'function');
+  const longAssistant =
+    '【核心结论】全部 50 项回归测试均已通过，未发现任何编译或运行报错。' +
+    '中间过程明细：' + '段落内容填充'.repeat(320) +
+    '【末尾追问】是否现在帮您统一提交并推送到 GitHub 远端仓库？';
+  const truncated = daemonMod.truncatePredictHeadTail(longAssistant, 1400, 0.35);
+  assert.ok(truncated.length <= 1400, `expected truncated length <= 1400, got ${truncated.length}`);
+  assert.ok(truncated.includes('全部 50 项回归测试均已通过'), 'must preserve opening summary');
+  assert.ok(truncated.includes('统一提交并推送到 GitHub'), 'must preserve trailing question');
+  assert.ok(truncated.includes('\n...\n'), 'must separate head and tail with ellipsis');
+
+  // Verify [REDACTED] marker is never torn across head/tail cut boundaries
+  const redactPayload = `${'A'.repeat(42)}[REDACTED_API_KEY]${'B'.repeat(200)}[REDACTED_TOKEN]${'C'.repeat(42)}`;
+  const safeTrunc = daemonMod.truncatePredictHeadTail(redactPayload, 140, 0.35);
+  assert.doesNotMatch(safeTrunc, /\[REDACTED(?:_[A-Z0-9_]*)?\n\.\.\./);
+  assert.doesNotMatch(safeTrunc, /\n\.\.\.\n[A-Z0-9_]*\]/);
+
+  // End-to-end mock predictNextPromptAction call confirms both head & tail and strict anti-hallucination instruction
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-t50-predict-'));
+  try {
+    const profilePath = path.join(tmpDir, 'prism-profile.json');
+    fs.writeFileSync(profilePath, JSON.stringify({
+      endpoints: [
+        {
+          id: 'local-mock',
+          protocol: 'openai-chat',
+          baseUrl: 'http://127.0.0.1:18317/v1',
+          authMode: 'none',
+          allowKeyless: true,
+          models: [{ id: 'gemini-3.5-flash-lite', enabled: true, tier: 'T4' }]
+        }
+      ]
+    }), 'utf8');
+    let capturedBody = null;
+    const res = await daemonMod.predictNextPromptAction(
+      {
+        lastUserText: '请检查并跑全量回归测试',
+        lastAssistantText: longAssistant
+      },
+      {
+        profileFile: profilePath,
+        modelHubFile: path.join(tmpDir, 'missing.json'),
+        ignoreCooldown: true,
+        fetchFn: async (_url, init) => {
+          capturedBody = JSON.parse(init.body);
+          return {
+            ok: true,
+            json: async () => ({
+              choices: [{ message: { content: '帮我提交并推送到 GitHub' } }]
+            })
+          };
+        }
+      }
+    );
+    assert.equal(res.ok, true);
+    assert.equal(res.source, 'ai');
+    assert.equal(res.suggestion, '帮我提交并推送到 GitHub');
+    assert.ok(capturedBody && Array.isArray(capturedBody.messages));
+    assert.match(capturedBody.messages[0].content, /严禁编造或臆测未出现的报错/);
+    assert.ok(capturedBody.messages[1].content.includes('全部 50 项回归测试均已通过'));
+    assert.ok(capturedBody.messages[1].content.includes('统一提交并推送到 GitHub'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 3. Upstream baseline parity check
+  const rootUp = fs.readFileSync(path.join(REPO, 'upstream.json'), 'utf8');
+  const pluginUp = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'), 'utf8');
+  assert.equal(rootUp, pluginUp);
+  const up = JSON.parse(rootUp).upstreams;
+  assert.equal(up.antiClaude.baselineTag, 'v3.1.16');
+  assert.equal(up.antiClaude.baselineCommit, '9371132');
+  assert.equal(up.agyPowertools.baselineTag, 'v2.20.0-beta.11');
+  assert.equal(up.agyPowertools.baselineCommit, 'a711df3');
 });
 
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.0 - 2026-12-03
+
+- **工作台右侧原生分屏直开、T4 提示词润色、深度遥测联动与 Chrome 元素拾取（[prism-suite.js](extensions/prism-suite.js) / [prism-suite-workflow.js](extensions/prism-suite-workflow.js) / [prism-suite-fx.js](extensions/prism-suite-fx.js) / [telemetry-analytics.mjs](plugin/server/telemetry-analytics.mjs) / [app.html](plugin/ui/app.html) / [content-agent.js](extensions/chrome-cua-bridge/content-agent.js)）**：
+  - **右侧原生分屏直开与防裁剪**：支持原生 `sidePanelV2` 零菜单直开与折叠、宽屏展开自适应及 `500ms+` 防裁剪 `ResizeObserver` 自愈；
+  - **输入框 T4 一键润色（Prompt Enhancer）与草稿守卫**：支持单键调用 T4 轻量模型润色草稿、一键撤回尾锚点、32 MiB 超长粘贴保护及草稿脱敏边界校验；
+  - **多维遥测分析进阶**：新增 `Dec-1` 日期感知定价、缓存节省估算与 `P90` 延迟统计、同模型测速缓存穿透（`cacheBust`）、看板跨维联动筛选、单步明细直达与 `0-step`/探测会话过滤；
+  - **Chrome 桥接 Pick Element 与安全脱敏**：新增页面可视化元素拾取、嵌套 URL 凭据脱敏以及 CUA `wait_for` 小数秒支持与多语言字体回退。
+- **全面流畅度与动效性能优化、防遮挡退让及排版修复（[custom.js](vendor/anti-claude/user/custom.js) / [custom.css](vendor/anti-claude/user/custom.css) / [prism-suite.js](extensions/prism-suite.js) / [prism-suite.css](extensions/prism-suite.css) / [prism-suite-fx.js](extensions/prism-suite-fx.js) / [prism-suite-fx.css](extensions/prism-suite-fx.css)）**：
+  - **消除打字与拖滚动条卡顿**：`custom.js` 的 `OWN_SEL` 完整隔离全部 Prism 扩展与浮层节点，打字与拖曳侧栏滚动条期间延后批处理 i18n 与虚拟行同步；取消滚动时反复改写 `<html>` 全局属性，改为仅局部标记当前流光环；
+  - **精简流光合成面积并自动休眠动画**：流光遮罩对角线压缩超 50%，打字或退让期间暂停 `ThinkingOrb` `rAF` 并在结束后平滑唤醒；修复 `ask_question` 宽输入框被精灵球与像素萌宠遮挡、移除多余代码块 `<pre>` 外框、修复 `topbar` 模式底部速度条单开一行及侧栏待审批胶囊布局错位。
+- **账号接力体验、套餐分级推荐与 WSL 切号重启根治（[account-manager.mjs](plugin/server/account-manager.mjs) / [relaunch-client.mjs](plugin/server/relaunch-client.mjs) / [model-hub.mjs](plugin/server/model-hub.mjs) / [app.html](plugin/ui/app.html)）**：
+  - **Starter/Free 末位兜底与套餐防覆盖**：综合排序 `paidTier`/`userTier`/`planStatus` 并修复付费套餐误显示 `STARTER` 问题；将仅支持低级模型的 `Starter`/`Free` 账号降级至末位兜底梯队，仅在全部非 Starter 账号额度耗尽且未恢复时才进入推荐；
+  - **对齐真实活跃账号与消除重复 `Continue` 引导**：`activeAccountId` 严格按 live 邮箱对齐防双激活；切号重启后自动同步 `app_storage.json` 的 `agy.onboarding.lastLoginUsername` 并默认开启引导弹窗静默消除；修复 WSL 切号重启 `powershell.exe ETIMEDOUT`，改用 `-InputFormat None` + `UseShellExecute=true` + detached 回退；
+  - **Model Hub 推理保底与旧模型自动降级**：加固推理模型最低 Token 预算保底（`>=8192`）、流式空回退预算恢复以及 `400/404` 失效模型 ID 自动切备线。
+- **内置内核升级 `Anti-Claude v3.1.16`、防幻觉意图预测与 8/8 源雷达归零（[custom.js](vendor/anti-claude/user/custom.js) / [daemon.mjs](vendor/anti-claude/core/daemon.mjs) / [upstream.json](upstream.json)）**：
+  - **侧栏滚动防闪烁与原生大纲修复**：完整合入 `Anti-Claude v3.1.16`（含 PR #13 侧栏滚离顶部虚拟切片防闪烁护栏、`OWN_SEL` 隔离补全、`.invisible` 原生大纲防隐藏及 `/btw` 旁路提问过滤）；
+  - **意图预测头尾保留截断与防幻觉提示词**：Clean-Room 吸收 `agy-powertools` `#306` 思路，在 `daemon.mjs` 实现 UTF-16 与 `[REDACTED]` 边界安全的 `truncatePredictHeadTail()`，兼顾长回复开头结论与末尾追问并严禁臆造未出现的报错；
+  - **8 路上游监控源全部归零（`aheadBy: 0`）**：同步 `Anti-Claude v3.1.16@9371132`、`agy-powertools v2.20.0-beta.11@a711df3`、`Windows-MCP v0.9.1@294555c`、`AGY-Monitor v1.2.9@55130a5`、`macCodexCua@39dae07` 等全部基线，累计 **50/50** 回归测试全绿。
+
 ## 1.0.0 - 2026-12-01
 
 - **Clean-Room 实时会话遥测引擎、多周期用量账本与三层无感监控看板（[telemetry-engine.mjs](vendor/anti-claude/core/telemetry-engine.mjs) / [telemetry-analytics.mjs](plugin/server/telemetry-analytics.mjs) / [daemon.mjs](vendor/anti-claude/core/daemon.mjs) / [prism-suite-fx.js](extensions/prism-suite-fx.js) / [prism-suite-fx.css](extensions/prism-suite-fx.css) / [app.html](plugin/ui/app.html)）**：

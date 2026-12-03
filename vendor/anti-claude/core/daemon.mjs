@@ -4855,11 +4855,45 @@ async function translateMaskedViaModelHub(maskedText, tl = 'zh-CN', opts = {}) {
   return null;
 }
 
+export function truncatePredictHeadTail(text, maxChars, headRatio = 0.35) {
+  const str = String(text || '').trim();
+  const limit = Number.isFinite(Number(maxChars)) ? Math.max(32, Math.floor(Number(maxChars))) : 1400;
+  if (!str || str.length <= limit) return str;
+  const sep = '\n...\n';
+  const avail = Math.max(20, limit - sep.length);
+  const ratio = Number.isFinite(Number(headRatio)) ? Math.min(0.7, Math.max(0.2, Number(headRatio))) : 0.35;
+  const headBudget = Math.max(10, Math.floor(avail * ratio));
+  const tailBudget = Math.max(10, avail - headBudget);
+
+  // UTF-16 surrogate-safe head slice
+  let head = clipUtf16Safe(str, headBudget).trimEnd();
+  // Avoid leaving a split `[REDACTED...]` token at the head boundary
+  head = head.replace(/\[R(?:E(?:D(?:A(?:C(?:T(?:E(?:D(?:_[A-Z0-9_]*)?)?)?)?)?)?)?)?$/i, '[REDACTED]');
+
+  // UTF-16 surrogate-safe tail slice
+  let tailStart = Math.max(0, str.length - tailBudget);
+  if (tailStart > 0 && tailStart < str.length) {
+    const code = str.charCodeAt(tailStart);
+    if (code >= 0xdc00 && code <= 0xdfff) tailStart += 1;
+  }
+  let tail = str.slice(tailStart).trimStart();
+  const tailPre = str.slice(Math.max(0, tailStart - 24), tailStart);
+  const openRedacted = tailPre.lastIndexOf('[REDACTED');
+  if (openRedacted >= 0 && tailPre.indexOf(']', openRedacted) < 0) {
+    const closeIdx = tail.indexOf(']');
+    if (closeIdx >= 0 && closeIdx < 24) {
+      tail = `[REDACTED]${tail.slice(closeIdx + 1)}`;
+    }
+  }
+
+  return `${head}${sep}${tail}`;
+}
+
 export async function predictNextPromptAction(payload, opts = {}) {
-  const rawUserTail = String(payload?.lastUserText || '').trim().slice(-4000);
-  const rawAssistantTail = String(payload?.lastAssistantText || '').trim().slice(-6000);
-  const lastUserText = redactSensitiveOutboundText(rawUserTail).slice(-900);
-  const lastAssistantText = redactSensitiveOutboundText(rawAssistantTail).slice(-1400);
+  const rawUserInput = truncatePredictHeadTail(String(payload?.lastUserText || '').trim(), 6000, 0.4);
+  const rawAssistantInput = truncatePredictHeadTail(String(payload?.lastAssistantText || '').trim(), 12000, 0.35);
+  const lastUserText = truncatePredictHeadTail(redactSensitiveOutboundText(rawUserInput), 900, 0.4);
+  const lastAssistantText = truncatePredictHeadTail(redactSensitiveOutboundText(rawAssistantInput), 1400, 0.35);
 
   if (lastAssistantText || lastUserText) {
     const cacheSig = crypto.createHash('sha1').update(`${lastUserText}\n---\n${lastAssistantText}`).digest('hex');
@@ -4875,7 +4909,7 @@ export async function predictNextPromptAction(payload, opts = {}) {
     const env = opts.env || process.env;
     const fetchFn = typeof opts.fetchFn === 'function' ? opts.fetchFn : fetch;
     const sysInstruction =
-      '基于最后一轮问答（重点依据助手回复末尾的最新结论或提问，忽略前文已完结的历史背景），站在用户角度预测用户下一步最可能输入的一句简短中文指令（10~24字，直接输出指令本身，不要引号、句号或解释）。';
+      '基于最后一轮问答（综合助手回复开头的核心结论与末尾的提问或选项，严格忠实于给定内容，严禁编造或臆测未出现的报错、文件或任务），站在用户角度预测用户下一步最可能输入的一句简短中文指令（10~24字，直接输出指令本身，不要引号、句号或解释）。';
     const userTurnContent = `${lastUserText ? `【用户上一句】\n${lastUserText}\n\n` : ''}【助手最新回复】\n${lastAssistantText}`;
 
     const configSources = [
