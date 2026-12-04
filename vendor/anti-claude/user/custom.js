@@ -65,7 +65,8 @@
     }
     return defaultVal;
   }
-  const FEAT = {
+  let masterEnabled = effectiveModBool('antiClaudeEnabled', true);
+  const SAVED_FEAT = {
     i18n: effectiveModBool('i18n', false),
     stepUnfold: effectiveModBool('claudeUxStepUnfold', true),
     turnEndFold: effectiveModBool('claudeUxTurnEndFold', false),
@@ -82,6 +83,13 @@
     codeFold: effectiveModBool('claudeUxCodeFold', true),
     overviewPanel: effectiveModBool('claudeUxOverviewPanel', true)
   };
+  const FEAT = Object.assign({}, SAVED_FEAT);
+  function syncEffectiveFeat() {
+    for (const k of Object.keys(SAVED_FEAT)) {
+      FEAT[k] = masterEnabled ? Boolean(SAVED_FEAT[k]) : false;
+    }
+  }
+  syncEffectiveFeat();
   const L = (zh, en) => (FEAT.i18n ? zh : en);
   const isZhLang = () => Boolean(FEAT.i18n);
   const PRISM_TOKEN_UNIT_KEY = 'ag-prism-token-unit';
@@ -983,8 +991,290 @@
 
   const turnProcExpandedKeys = new Set();
   const TURN_PROC_KEYS_MAX = 120;
+  const TURN_PROC_ANIM_MS = 240;
+  const turnProcBlockCleaners = new WeakMap();
   const SVG_PROC_CHEVRON =
     '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>';
+
+  function isTurnProcAnimAllowed() {
+    if (!FEAT.collapseAnim) return false;
+    try {
+      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    } catch {}
+    return true;
+  }
+
+  function clearTurnProcInlineStyles(el) {
+    if (!el || !el.style) return;
+    el.removeAttribute('data-ag-proc-anim');
+    el.style.removeProperty('height');
+    el.style.removeProperty('margin-top');
+    el.style.removeProperty('margin-bottom');
+    el.style.removeProperty('padding-top');
+    el.style.removeProperty('padding-bottom');
+    el.style.removeProperty('opacity');
+    el.style.removeProperty('transform');
+    el.style.removeProperty('transition');
+  }
+
+  function cancelTurnProcBlockAnim(el, resetStyles = true) {
+    if (!el) return;
+    const cancel = turnProcBlockCleaners.get(el);
+    if (typeof cancel === 'function') {
+      turnProcBlockCleaners.delete(el);
+      cancel(resetStyles);
+    } else if (resetStyles) {
+      clearTurnProcInlineStyles(el);
+    }
+  }
+
+  function cancelBodyProcRaf(body) {
+    if (body && body._agProcAnimRaf) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(body._agProcAnimRaf);
+      body._agProcAnimRaf = 0;
+    }
+  }
+
+  function animateTurnProcBlocks(body, procBlocks, collapse) {
+    if (!body || !procBlocks || !procBlocks.length) return;
+    cancelBodyProcRaf(body);
+    const animAllowed = isTurnProcAnimAllowed();
+    const targetHiddenVal = collapse ? 'true' : 'false';
+
+    if (!animAllowed) {
+      for (const el of procBlocks) {
+        cancelTurnProcBlockAnim(el, true);
+        if (el.getAttribute('data-ag-proc-hidden') !== targetHiddenVal) {
+          el.setAttribute('data-ag-proc-hidden', targetHiddenVal);
+        }
+      }
+      return;
+    }
+
+    const rowGap = (() => {
+      try {
+        return parseFloat(getComputedStyle(body).rowGap) || 0;
+      } catch {
+        return 0;
+      }
+    })();
+    const collapsedMb = rowGap > 0 ? `-${rowGap}px` : '0px';
+
+    if (collapse) {
+      const snaps = [];
+      let totalStartH = 0;
+      for (const el of procBlocks) {
+        const curRect = el.getBoundingClientRect ? el.getBoundingClientRect() : { height: 0 };
+        const cs = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+        const h = curRect.height || 0;
+        totalStartH += h;
+        snaps.push({
+          el,
+          h,
+          mt: cs ? cs.marginTop : '0px',
+          mb: cs ? cs.marginBottom : '0px',
+          pt: cs ? cs.paddingTop : '0px',
+          pb: cs ? cs.paddingBottom : '0px',
+          opacity: cs ? cs.opacity : '1',
+          transform: el.style.transform || 'translateY(0)'
+        });
+      }
+      for (const s of snaps) {
+        cancelTurnProcBlockAnim(s.el, false);
+        if (s.el.getAttribute('data-ag-proc-hidden') !== 'true') {
+          s.el.setAttribute('data-ag-proc-hidden', 'true');
+        }
+      }
+      if (totalStartH <= 0.5) {
+        for (const s of snaps) clearTurnProcInlineStyles(s.el);
+        return;
+      }
+
+      const animating = [];
+      for (const s of snaps) {
+        if (s.h <= 0.5) {
+          clearTurnProcInlineStyles(s.el);
+          continue;
+        }
+        s.el.setAttribute('data-ag-proc-anim', 'collapsing');
+        s.el.style.setProperty('transition', 'none', 'important');
+        s.el.style.height = `${s.h}px`;
+        s.el.style.marginTop = s.mt;
+        s.el.style.marginBottom = s.mb;
+        s.el.style.paddingTop = s.pt;
+        s.el.style.paddingBottom = s.pb;
+        s.el.style.opacity = s.opacity;
+        s.el.style.transform = s.transform;
+        animating.push(s);
+      }
+      if (!animating.length) return;
+      void body.offsetHeight;
+
+      for (const s of animating) {
+        const el = s.el;
+        el.style.removeProperty('transition');
+        let cleaned = false;
+        let fallbackTimer = 0;
+        const cleanup = (resetStyles = true) => {
+          if (cleaned) return;
+          cleaned = true;
+          clearTimeout(fallbackTimer);
+          el.removeEventListener('transitionend', onEnd);
+          if (turnProcBlockCleaners.get(el) === cleanup) turnProcBlockCleaners.delete(el);
+          if (resetStyles) clearTurnProcInlineStyles(el);
+        };
+        const onEnd = (ev) => {
+          if (ev && ev.target === el && ev.propertyName === 'height') cleanup(true);
+        };
+        el.addEventListener('transitionend', onEnd);
+        fallbackTimer = setTimeout(() => cleanup(true), TURN_PROC_ANIM_MS + 80);
+        turnProcBlockCleaners.set(el, cleanup);
+
+        el.style.height = '0px';
+        el.style.marginTop = '0px';
+        el.style.marginBottom = collapsedMb;
+        el.style.paddingTop = '0px';
+        el.style.paddingBottom = '0px';
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(-4px)';
+      }
+      return;
+    }
+
+    const hasVisualViewport = (() => {
+      try {
+        const br = body.getBoundingClientRect ? body.getBoundingClientRect() : { width: 0, height: 0 };
+        return br.width > 0 || br.height > 0 || procBlocks.some((el) => el.hasAttribute('data-ag-proc-anim'));
+      } catch {
+        return false;
+      }
+    })();
+
+    const startSnaps = [];
+    for (const el of procBlocks) {
+      const wasAnim = el.hasAttribute('data-ag-proc-anim');
+      const curRect = wasAnim && el.getBoundingClientRect ? el.getBoundingClientRect() : { height: 0 };
+      const cs = wasAnim && typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+      cancelTurnProcBlockAnim(el, false);
+      if (el.getAttribute('data-ag-proc-hidden') !== 'false') {
+        el.setAttribute('data-ag-proc-hidden', 'false');
+      }
+      if (!hasVisualViewport) {
+        clearTurnProcInlineStyles(el);
+        continue;
+      }
+      const startH = wasAnim ? curRect.height || 0 : 0;
+      const startMt = wasAnim && cs ? cs.marginTop : '0px';
+      const startMb = wasAnim && cs ? cs.marginBottom : collapsedMb;
+      const startPt = wasAnim && cs ? cs.paddingTop : '0px';
+      const startPb = wasAnim && cs ? cs.paddingBottom : '0px';
+      const startOp = wasAnim && cs ? cs.opacity : '0';
+      const startTf = wasAnim && el.style.transform ? el.style.transform : 'translateY(-4px)';
+      el.setAttribute('data-ag-proc-anim', 'expanding');
+      el.style.setProperty('transition', 'none', 'important');
+      el.style.height = `${startH}px`;
+      el.style.marginTop = startMt;
+      el.style.marginBottom = startMb;
+      el.style.paddingTop = startPt;
+      el.style.paddingBottom = startPb;
+      el.style.opacity = startOp;
+      el.style.transform = startTf;
+      startSnaps.push({ el, startH, startMt, startMb, startPt, startPb, startOp, startTf });
+    }
+    if (!startSnaps.length) return;
+
+    const runExpandFrame = () => {
+      body._agProcAnimRaf = 0;
+      if (disposed) return;
+      const targets = [];
+      let totalEndH = 0;
+      for (const s of startSnaps) {
+        const el = s.el;
+        if (!el.isConnected || el.getAttribute('data-ag-proc-hidden') === 'true') {
+          clearTurnProcInlineStyles(el);
+          continue;
+        }
+        el.style.setProperty('transition', 'none', 'important');
+        el.style.removeProperty('height');
+        el.style.removeProperty('margin-top');
+        el.style.removeProperty('margin-bottom');
+        el.style.removeProperty('padding-top');
+        el.style.removeProperty('padding-bottom');
+        el.style.removeProperty('opacity');
+        el.style.removeProperty('transform');
+        const endRect = el.getBoundingClientRect ? el.getBoundingClientRect() : { height: 0 };
+        const endCs = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+        const endH = endRect.height || 0;
+        totalEndH += endH;
+        targets.push({
+          ...s,
+          endH,
+          endMt: endCs ? endCs.marginTop : '0px',
+          endMb: endCs ? endCs.marginBottom : '0px',
+          endPt: endCs ? endCs.paddingTop : '0px',
+          endPb: endCs ? endCs.paddingBottom : '0px'
+        });
+      }
+      if (totalEndH <= 0.5 || !targets.length) {
+        for (const t of targets) clearTurnProcInlineStyles(t.el);
+        return;
+      }
+
+      const animating = [];
+      for (const t of targets) {
+        if (t.endH <= 0.5 && t.startH <= 0.5) {
+          clearTurnProcInlineStyles(t.el);
+          continue;
+        }
+        t.el.setAttribute('data-ag-proc-anim', 'expanding');
+        t.el.style.height = `${t.startH}px`;
+        t.el.style.marginTop = t.startMt;
+        t.el.style.marginBottom = t.startMb;
+        t.el.style.paddingTop = t.startPt;
+        t.el.style.paddingBottom = t.startPb;
+        t.el.style.opacity = t.startOp;
+        t.el.style.transform = t.startTf;
+        animating.push(t);
+      }
+      if (!animating.length) return;
+      void body.offsetHeight;
+
+      for (const t of animating) {
+        const el = t.el;
+        el.style.removeProperty('transition');
+        let cleaned = false;
+        let fallbackTimer = 0;
+        const cleanup = (resetStyles = true) => {
+          if (cleaned) return;
+          cleaned = true;
+          clearTimeout(fallbackTimer);
+          el.removeEventListener('transitionend', onEnd);
+          if (turnProcBlockCleaners.get(el) === cleanup) turnProcBlockCleaners.delete(el);
+          if (resetStyles) clearTurnProcInlineStyles(el);
+        };
+        const onEnd = (ev) => {
+          if (ev && ev.target === el && ev.propertyName === 'height') cleanup(true);
+        };
+        el.addEventListener('transitionend', onEnd);
+        fallbackTimer = setTimeout(() => cleanup(true), TURN_PROC_ANIM_MS + 80);
+        turnProcBlockCleaners.set(el, cleanup);
+
+        el.style.height = `${t.endH}px`;
+        el.style.marginTop = t.endMt;
+        el.style.marginBottom = t.endMb;
+        el.style.paddingTop = t.endPt;
+        el.style.paddingBottom = t.endPb;
+        el.style.opacity = '1';
+        el.style.transform = 'translateY(0)';
+      }
+    };
+
+    if (typeof requestAnimationFrame === 'function') {
+      body._agProcAnimRaf = requestAnimationFrame(runExpandFrame);
+    } else {
+      runExpandFrame();
+    }
+  }
 
   function rememberTurnProcExpanded(key, expanded) {
     if (!key) return;
@@ -997,9 +1287,16 @@
     }
   }
 
-  function clearTurnProcFold(turnEl) {
+  function clearTurnProcFold(turnEl, preserveWorkingState = false) {
     if (!turnEl) return;
     delete turnEl._agFinalAnswerEl;
+    if (!preserveWorkingState) {
+      delete turnEl._agProcState;
+      delete turnEl._agProcUserClick;
+    }
+    const body = turnEl.querySelector(':scope > h6')?.nextElementSibling;
+    if (body) cancelBodyProcRaf(body);
+    turnEl.querySelectorAll('[data-ag-proc-anim]').forEach((el) => cancelTurnProcBlockAnim(el, true));
     turnEl.querySelectorAll('[data-ag-proc-hidden]').forEach((el) => el.removeAttribute('data-ag-proc-hidden'));
     turnEl.querySelectorAll('.ag-turn-proc-bar').forEach((el) => el.remove());
   }
@@ -1007,7 +1304,12 @@
   function clearAllTurnProcFolds() {
     document.querySelectorAll('[data-testid="agent-response"]').forEach((el) => {
       delete el._agFinalAnswerEl;
+      delete el._agProcState;
+      delete el._agProcUserClick;
+      const body = el.querySelector(':scope > h6')?.nextElementSibling;
+      if (body) cancelBodyProcRaf(body);
     });
+    document.querySelectorAll('[data-ag-proc-anim]').forEach((el) => cancelTurnProcBlockAnim(el, true));
     document.querySelectorAll('[data-ag-proc-hidden]').forEach((el) => el.removeAttribute('data-ag-proc-hidden'));
     document.querySelectorAll('.ag-turn-proc-bar').forEach((el) => el.remove());
   }
@@ -1120,6 +1422,7 @@
     if (!key || !turnEl) return;
     const nextExpanded = !turnProcExpandedKeys.has(key);
     rememberTurnProcExpanded(key, nextExpanded);
+    turnEl._agProcUserClick = true;
     const workedBtn = turnEl.querySelector('button[data-testid="worked-for-collapsible"]');
     if (workedBtn) {
       userToggled.add(workedBtn);
@@ -1147,12 +1450,13 @@
       (h6 && h6.textContent) ||
       '';
     if (isTurnBusy || AGENT_WORKING_H6_RE.test(rawH6.trim())) {
-      clearTurnProcFold(turnEl);
+      turnEl._agProcState = 'working';
+      clearTurnProcFold(turnEl, true);
       return;
     }
     const body = h6 ? h6.nextElementSibling : null;
     if (!body) {
-      clearTurnProcFold(turnEl);
+      clearTurnProcFold(turnEl, false);
       return;
     }
     const blocks = Array.from(body.children).filter((el) => !el.classList.contains('ag-turn-proc-bar'));
@@ -1167,7 +1471,7 @@
       }
     }
     if (lastWorkedIdx === -1) {
-      clearTurnProcFold(turnEl);
+      clearTurnProcFold(turnEl, false);
       return;
     }
     let lastAnswerIdx = -1;
@@ -1178,7 +1482,7 @@
       }
     }
     if (lastAnswerIdx <= lastWorkedIdx) {
-      clearTurnProcFold(turnEl);
+      clearTurnProcFold(turnEl, turnEl._agProcState === 'working');
       return;
     }
 
@@ -1190,25 +1494,47 @@
     const expanded = turnProcExpandedKeys.has(key);
     turnEl._agFinalAnswerEl = blocks[lastAnswerIdx];
 
-    for (let j = 0; j < blocks.length; j++) {
-      if (j < lastAnswerIdx) {
-        const val = expanded ? 'false' : 'true';
-        if (blocks[j].getAttribute('data-ag-proc-hidden') !== val) {
-          blocks[j].setAttribute('data-ag-proc-hidden', val);
-        }
-      } else if (blocks[j].hasAttribute('data-ag-proc-hidden')) {
-        blocks[j].removeAttribute('data-ag-proc-hidden');
-      }
+    const prevState = turnEl._agProcState;
+    const userClicked = Boolean(turnEl._agProcUserClick);
+    turnEl._agProcUserClick = false;
+    const targetState = expanded ? 'expanded' : 'folded';
+    const shouldAnimate =
+      (userClicked && prevState !== targetState) ||
+      (!expanded && prevState === 'working');
+
+    const procBlocks = blocks.slice(0, lastAnswerIdx);
+    const trailingBlocks = blocks.slice(lastAnswerIdx);
+    for (const tb of trailingBlocks) {
+      cancelTurnProcBlockAnim(tb, true);
+      if (tb.hasAttribute('data-ag-proc-hidden')) tb.removeAttribute('data-ag-proc-hidden');
     }
 
+    const val = expanded ? 'false' : 'true';
+    if (shouldAnimate) {
+      animateTurnProcBlocks(body, procBlocks, !expanded);
+    } else {
+      for (const pb of procBlocks) {
+        if (pb.getAttribute('data-ag-proc-hidden') !== val) {
+          pb.setAttribute('data-ag-proc-hidden', val);
+        }
+      }
+    }
+    turnEl._agProcState = targetState;
+
     let bar = body.querySelector(':scope > .ag-turn-proc-bar');
+    const barCreatedNow = !bar;
     if (!bar) {
       bar = document.createElement('button');
       bar.type = 'button';
       bar.className = 'ag-turn-proc-bar';
       bar.setAttribute('data-ag-i18n-ignore', '1');
+      if (prevState === 'working' && isTurnProcAnimAllowed()) {
+        bar.setAttribute('data-ag-proc-bar-enter', '1');
+      }
       bar.addEventListener('click', onTurnProcBarClick);
       body.insertBefore(bar, body.firstChild);
+    } else if (!barCreatedNow && !prevState) {
+      bar.removeAttribute('data-ag-proc-bar-enter');
     }
     bar._agTurnKey = key;
     bar._agTurnEl = turnEl;
@@ -1257,6 +1583,11 @@
     lastSyncTs = Date.now();
     const runFullChrome = !fromObserver || pendingSyncHasNonChatMut;
     pendingSyncHasNonChatMut = false;
+
+    if (!masterEnabled) {
+      if (runFullChrome) reconcileSettingsPanel();
+      return;
+    }
 
     if (FEAT.stepUnfold) {
       const workedBtns = document.querySelectorAll('button[data-testid="worked-for-collapsible"]');
@@ -1424,24 +1755,66 @@
         if (inView) return inView;
       }
     }
-    const boxes = document.querySelectorAll('[id="antigravity.agentSidePanelInputBox"]');
+    const boxes = Array.from(document.querySelectorAll('[id="antigravity.agentSidePanelInputBox"]'));
     if (boxes.length <= 1) return boxes[0] || null;
+
+    const hasLayoutGeometry = boxes.some((b) => {
+      try {
+        const r = b.getBoundingClientRect && b.getBoundingClientRect();
+        return Boolean(r && r.width > 0 && r.height > 0);
+      } catch {
+        return false;
+      }
+    });
+    const isBoxVisible = (b) => {
+      if (!b || !b.isConnected) return false;
+      try {
+        const cs = getComputedStyle(b);
+        if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+        let cur = b.parentElement;
+        while (cur && cur !== document.body) {
+          const pcs = getComputedStyle(cur);
+          if (pcs.display === 'none' || pcs.visibility === 'hidden') return false;
+          cur = cur.parentElement;
+        }
+        if (hasLayoutGeometry) {
+          const r = b.getBoundingClientRect && b.getBoundingClientRect();
+          if (!r || r.width <= 0 || r.height <= 0) return false;
+        }
+      } catch {}
+      return true;
+    };
+
     const ae = document.activeElement;
     if (ae && ae.closest) {
+      const aeDirect = ae.closest('[id="antigravity.agentSidePanelInputBox"]');
+      if (aeDirect && isBoxVisible(aeDirect)) return aeDirect;
       const aeView = ae.closest('[data-testid="conversation-view"]');
       if (aeView) {
         const aeBox = aeView.querySelector('[id="antigravity.agentSidePanelInputBox"]');
-        if (aeBox) return aeBox;
+        if (aeBox && isBoxVisible(aeBox)) return aeBox;
       }
     }
     const cid = getActiveCascadeId();
+    let mainCidBox = null;
     if (cid) {
       for (const b of boxes) {
         const v = b.closest && b.closest('[data-testid="conversation-view"]');
-        if (v && v.getAttribute('data-cascade-id') === cid) return b;
+        if (v && v.getAttribute('data-cascade-id') === cid) {
+          mainCidBox = b;
+          break;
+        }
       }
     }
-    return boxes[0] || null;
+    const floatingExpanded = boxes.find(
+      (b) => b.closest && b.closest('[data-testid="aux-pane-floating-composer"][data-mode="expanded"]') && isBoxVisible(b)
+    );
+    if (floatingExpanded && (!mainCidBox || !isBoxVisible(mainCidBox))) {
+      return floatingExpanded;
+    }
+    if (mainCidBox && isBoxVisible(mainCidBox)) return mainCidBox;
+    if (floatingExpanded) return floatingExpanded;
+    return boxes.find(isBoxVisible) || mainCidBox || boxes[0] || null;
   }
 
   function discoverAgentInputProps(anchorEl) {
@@ -3745,7 +4118,8 @@
     'open', 'setIsOpen', 'customModels', 'supportsCustomModels', 'showCustomModelHeader', 'onAddCustomModel',
     'onEditCustomModel', 'bestOfNConfig', 'contextWindow', 'isModelListLoading', 'finalFocus', 'footerExtra',
     'orchestratorPick', 'children', 'groups', 'effortIndex', 'orchestratorPlanners', 'orchestratorPlannerIndex',
-    'orchestratorDefaultPlanner', 'orchestratorExecutors', 'lockedReason', 'tooltipNote', 'locked', 'hideThinkingEffort'
+    'orchestratorDefaultPlanner', 'orchestratorExecutors', 'lockedReason', 'tooltipNote', 'locked', 'hideThinkingEffort',
+    'groupedModels', 'modelListFootnote', 'hidePlanAndUsage', 'hasModelIcons'
   ]);
   let bypassNativeModelTriggerUntil = 0;
 
@@ -3770,6 +4144,7 @@
     else if (api.lockedReason !== undefined && api.lockedReason !== null) gaps.hard.push('lockedReason');
     if (api.bestOfNConfig && api.bestOfNConfig.isBestOfNEnabled === true) gaps.hard.push('bestOfN');
     if (api.footerExtra) gaps.soft.push('footerExtra');
+    if (api.modelListFootnote && typeof api.modelListFootnote !== 'string') gaps.soft.push('modelListFootnote');
     if (api.supportsCustomModels === true) gaps.soft.push('customModels');
     if (
       api.contextWindow &&
@@ -4784,6 +5159,11 @@
       }
     };
 
+    const rawFootnote = typeof api?.modelListFootnote === 'string' ? api.modelListFootnote.trim() : '';
+    const modelFootnoteHtml = rawFootnote
+      ? `<div class="ag-cm-note" data-ag-cm-footnote="1">${escapeHtml(rawFootnote)}</div>`
+      : '';
+
     const nextMainHtml = `
       <div class="ag-cm-sec-hdr">${L('模型 · 本次会话', 'Models · This chat')}</div>
       ${tooltipNoteHtml}
@@ -4799,6 +5179,7 @@
           ${SVG_CM_CHEVRON}
         </span>
       </button>
+      ${modelFootnoteHtml}
       ${nativeRowHtml}
     `;
     setPopHtmlIfChanged(mainPop, nextMainHtml);
@@ -8502,7 +8883,7 @@
     if (!el || !el.closest) return;
     if (
       el.closest(
-        'input, textarea, [contenteditable="true"], .monaco-editor, .monaco-diff-editor, .xterm, #ag-recent-row-menu, #ag-project-action-menu, #ag-claude-model-popover, #ag-claude-model-subpop, #ag-claude-model-tripop'
+        'input, textarea, [contenteditable="true"], [data-lexical-editor="true"], .monaco-editor, .monaco-diff-editor, .xterm, [data-testid="bottom-terminal-panel"], [data-testid="voice-dock"], [role="menu"], [data-radix-popper-content-wrapper], #ag-recent-row-menu, #ag-project-action-menu, #ag-claude-model-popover, #ag-claude-model-subpop, #ag-claude-model-tripop'
       )
     ) {
       return;
@@ -8707,43 +9088,67 @@
 
   function renderSettingsPanelContent(panel) {
     if (!panel) return;
-    panel.setAttribute('aria-label', L('界面增强设置', 'UI Enhancements Settings'));
+    const LP = (zh, en) => (SAVED_FEAT.i18n ? zh : en);
+    const shortcutHint = IS_MAC ? '⌥⇧A' : 'Alt+Shift+A';
+    panel.setAttribute('aria-label', LP('界面增强设置', 'UI Enhancements Settings'));
     panel.innerHTML = `
       <div class="ag-cux-settings-wrap">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px">
           <div>
-            <h2 class="text-2xl m-0" style="color:var(--foreground)">${L('界面增强', 'UI Enhancements')}</h2>
-            <div class="ag-cux-settings-desc" style="margin-top:4px">${L(
+            <h2 class="text-2xl m-0" style="color:var(--foreground)">${LP('界面增强', 'UI Enhancements')}</h2>
+            <div class="ag-cux-settings-desc" style="margin-top:4px">${LP(
               '管理整体布局、过程流展示与侧边栏模块开关（底层总控，即时保存生效）。',
               'Configure layout, execution stream, and sidebar modules. Changes apply immediately and persist across restarts.'
             )}</div>
           </div>
-          <span class="ag-cux-toast" data-ag-cux-toast data-visible="false">${L('✓ 已保存并即时生效', '✓ Saved and applied')}</span>
+          <span class="ag-cux-toast" data-ag-cux-toast data-visible="false">${LP('✓ 已保存并即时生效', '✓ Saved and applied')}</span>
         </div>
+        <div class="ag-cux-settings-group" data-ag-cux-master-card="1">
+          <div class="ag-cux-settings-row">
+            <div style="min-width:0">
+              <div class="ag-cux-settings-title" style="display:flex;align-items:center;gap:8px;">
+                <span>${escapeHtml(LP('启用 Anti-Claude 插件', 'Enable Anti-Claude'))}</span>
+                ${
+                  masterEnabled
+                    ? ''
+                    : `<span data-ag-cux-paused-badge="1" style="font-size:11px;font-weight:500;padding:1px 7px;border-radius:9999px;background:var(--secondary, rgba(128,128,128,0.16));color:var(--muted-foreground);">${escapeHtml(LP('已暂停', 'Paused'))}</span>`
+                }
+              </div>
+              <div class="ag-cux-settings-desc">${escapeHtml(
+                LP(
+                  `关闭后一键退回原生界面（保留所有子开关记忆），随时按 ${shortcutHint} 热切换恢复。`,
+                  `Pause all enhancements and return to native UI while preserving module settings. Press ${shortcutHint} anytime to toggle.`
+                )
+              )}</div>
+            </div>
+            <button type="button" class="ag-claude-switch" role="switch" data-ag-cux-master-switch="1" aria-label="${escapeHtml(LP('启用 Anti-Claude 插件', 'Enable Anti-Claude'))}" aria-checked="${Boolean(masterEnabled)}"><span></span></button>
+          </div>
+        </div>
+        <div data-ag-cux-submodules="1" style="display:flex;flex-direction:column;gap:20px;${masterEnabled ? '' : 'opacity:0.45;pointer-events:none;user-select:none;'}">
         <div class="ag-cux-prism-bridge-card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 14px;border-radius:12px;border:1px solid color-mix(in srgb, var(--primary, #2F75C3) 26%, transparent);background:color-mix(in srgb, var(--primary, #2F75C3) 7%, var(--card, var(--background, #FFFFFF)));">
           <div style="min-width:0">
-            <div style="font-size:13px;font-weight:600;color:var(--foreground)">${L('✦ 主题配色、流光动效与日常快捷开关', '✦ Themes, Motion & Quick Controls')}</div>
-            <div class="ag-cux-settings-desc" style="margin-top:2px">${L(
+            <div style="font-size:13px;font-weight:600;color:var(--foreground)">${LP('✦ 主题配色、流光动效与日常快捷开关', '✦ Themes, Motion & Quick Controls')}</div>
+            <div class="ag-cux-settings-desc" style="margin-top:2px">${LP(
               '8 套深浅主题、一键体验模式、输入框边缘光效、思考粒子球与像素伙伴均集中在右上角「✦ 棱镜控制中心」。',
               'Switch 8 palettes, experience presets, composer border light, ThinkingOrb, and pixel mascots from the top-right ✦ Prism menu.'
             )}</div>
           </div>
-          <button type="button" data-ag-open-prism-suite="1" style="flex-shrink:0;padding:6px 12px;border-radius:8px;border:none;background:var(--primary, #2F75C3);color:#FFFFFF;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap">${L('打开 ✦ 棱镜 ↗', 'Open ✦ Prism ↗')}</button>
+          <button type="button" data-ag-open-prism-suite="1" style="flex-shrink:0;padding:6px 12px;border-radius:8px;border:none;background:var(--primary, #2F75C3);color:#FFFFFF;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap">${LP('打开 ✦ 棱镜 ↗', 'Open ✦ Prism ↗')}</button>
         </div>
         ${SETTINGS_GROUPS.map(
           (grp) => `
           <div style="display:flex;flex-direction:column;gap:8px">
-            <h3 class="m-0">${escapeHtml(L(grp.headingZh, grp.headingEn))}</h3>
+            <h3 class="m-0">${escapeHtml(LP(grp.headingZh, grp.headingEn))}</h3>
             <div class="ag-cux-settings-group">
               ${grp.items
                 .map(
                   ([modKey, featKey, titleZh, titleEn, descZh, descEn]) => `
                 <div class="ag-cux-settings-row">
                   <div style="min-width:0">
-                    <div class="ag-cux-settings-title">${escapeHtml(L(titleZh, titleEn))}</div>
-                    <div class="ag-cux-settings-desc">${escapeHtml(L(descZh, descEn))}</div>
+                    <div class="ag-cux-settings-title">${escapeHtml(LP(titleZh, titleEn))}</div>
+                    <div class="ag-cux-settings-desc">${escapeHtml(LP(descZh, descEn))}</div>
                   </div>
-                  <button type="button" class="ag-claude-switch" role="switch" data-ag-cux-switch="${modKey}" data-ag-cux-feat="${featKey}" aria-label="${escapeHtml(L(titleZh, titleEn))}" aria-checked="${Boolean(FEAT[featKey])}"><span></span></button>
+                  <button type="button" class="ag-claude-switch" role="switch" data-ag-cux-switch="${modKey}" data-ag-cux-feat="${featKey}" aria-label="${escapeHtml(LP(titleZh, titleEn))}" aria-checked="${Boolean(SAVED_FEAT[featKey])}"><span></span></button>
                 </div>`
                 )
                 .join('')}
@@ -8752,9 +9157,9 @@
                   ? `
                 <div class="ag-cux-settings-row">
                   <div style="min-width:0">
-                    <div class="ag-cux-settings-title">${escapeHtml(L('中文字体字高校准', 'CJK Optical Font Scale'))}</div>
+                    <div class="ag-cux-settings-title">${escapeHtml(LP('中文字体字高校准', 'CJK Optical Font Scale'))}</div>
                     <div class="ag-cux-settings-desc">${escapeHtml(
-                      L(
+                      LP(
                         IS_MAC
                           ? '调整苹方汉字与西文的视觉字高比例：94.5%（Apple 官网排印）、95%（均衡默认）、100%（系统原生字高）'
                           : '调整中文字体（微软雅黑 / 苹方）与西文的视觉字高比例：94.5%（紧凑排印）、95%（均衡默认）、100%（系统原生字高）',
@@ -8765,7 +9170,7 @@
                     )}</div>
                   </div>
                   <div class="ag-cux-seg-group" role="radiogroup" aria-label="${escapeHtml(
-                    L('中文字体字高校准', 'CJK Optical Font Scale')
+                    LP('中文字体字高校准', 'CJK Optical Font Scale')
                   )}">
                     ${CJK_SCALE_OPTIONS.map(
                       ([val, label]) =>
@@ -8780,13 +9185,20 @@
             </div>
           </div>`
         ).join('')}
+        </div>
       </div>
     `;
+    const masterSw = panel.querySelector('[data-ag-cux-master-switch="1"]');
+    if (masterSw) {
+      masterSw.addEventListener('click', () => {
+        setMasterEnabled(!masterEnabled, { showToast: true });
+      });
+    }
     panel.querySelectorAll('[data-ag-cux-switch]').forEach((sw) => {
       sw.addEventListener('click', () => {
         const modKey = sw.getAttribute('data-ag-cux-switch');
         const featKey = sw.getAttribute('data-ag-cux-feat');
-        setModuleOverride(modKey, featKey, !FEAT[featKey]);
+        setModuleOverride(modKey, featKey, !SAVED_FEAT[featKey]);
       });
     });
     panel.querySelectorAll('[data-ag-cux-cjk-scale]').forEach((btn) => {
@@ -8915,10 +9327,10 @@
       }
     } catch {}
     if (typeof window.__agProjectCall !== 'function') return;
-    const modulesPayload = {};
+    const modulesPayload = { antiClaudeEnabled: Boolean(masterEnabled) };
     for (const grp of SETTINGS_GROUPS) {
       for (const [modKey, featKey] of grp.items) {
-        modulesPayload[modKey] = Boolean(FEAT[featKey]);
+        modulesPayload[modKey] = Boolean(SAVED_FEAT[featKey]);
       }
     }
     const reqPayload = {
@@ -8959,18 +9371,155 @@
     flashSettingsSavedToast();
   }
 
+  let masterToastTimer = 0;
+  function showMasterToggleToast(on) {
+    if (disposed || !document.body) return;
+    const hint = IS_MAC ? '⌥⇧A' : 'Alt+Shift+A';
+    const zh = Boolean(SAVED_FEAT.i18n);
+    const text = on
+      ? zh
+        ? 'Anti-Claude 已开启'
+        : 'Anti-Claude resumed'
+      : zh
+        ? `Anti-Claude 已暂停 · 按 ${hint} 随时恢复`
+        : `Anti-Claude paused · Press ${hint} to resume`;
+    let toast = document.getElementById('ag-master-toggle-toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'ag-master-toggle-toast';
+      toast.setAttribute('data-ag-i18n-ignore', '1');
+      toast.setAttribute('role', 'status');
+      toast.style.cssText =
+        'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:2147483647;' +
+        'padding:8px 16px;border-radius:9999px;font-size:13px;font-weight:500;line-height:1.3;' +
+        'background:var(--card, #FFFFFF);color:var(--foreground, #141413);' +
+        'border:1px solid var(--card-border, var(--border, rgba(128,128,128,0.28)));' +
+        'box-shadow:0 8px 24px rgba(0,0,0,0.16);pointer-events:none;white-space:nowrap;';
+      document.body.appendChild(toast);
+    }
+    toast.textContent = text;
+    cancelLater(masterToastTimer);
+    masterToastTimer = later(() => {
+      masterToastTimer = 0;
+      const el = document.getElementById('ag-master-toggle-toast');
+      if (el) el.remove();
+    }, 1800);
+  }
+
+  function setMasterEnabled(nextOn, { showToast = false } = {}) {
+    const val = Boolean(nextOn);
+    if (val === masterEnabled) return;
+    masterEnabled = val;
+    localModOverrides.antiClaudeEnabled = val;
+    syncEffectiveFeat();
+
+    if (!masterEnabled) {
+      applyUiI18nState(false);
+      closeClaudeModelPopover();
+      closeQuotaPopover();
+      closeInlineEdit(false);
+      teardownProjectsWorkspace({ forceCloseAllModals: true });
+      clearAllFolderBadges();
+      removeRecentSection();
+      clearSidebarHideNativeProjects();
+      clearPinnedSidebarRowTooltips();
+      teardownCustomizationsEnhancement();
+      teardownOverviewPanel();
+      teardownCodeBlocks();
+      clearAllTurnProcFolds();
+      cleanupSettingsStatsGroup(settingsSidebarRef || document.querySelector('[data-testid="settings-sidebar"]'));
+      if (settingsHostRootRef && settingsHostRootRef.isConnected) {
+        settingsHostRootRef.removeAttribute('data-ag-settings-root');
+      }
+      document
+        .querySelectorAll(
+          '.ag-collapse-ghost, .ag-orbit-dots, .ag-elapsed-timer, #ag-claude-ctx-ring, #ag-claude-quota-popover, #ag-claude-model-popover, #ag-claude-model-subpop, #ag-claude-model-tripop'
+        )
+        .forEach((el) => el.remove());
+      document
+        .querySelectorAll('[data-ag-model-open], [data-ag-inline-stream], [data-ag-has-tools], [data-ag-archived-restore-btn]')
+        .forEach((el) => {
+          el.removeAttribute('data-ag-model-open');
+          el.removeAttribute('data-ag-inline-stream');
+          el.removeAttribute('data-ag-has-tools');
+          el.removeAttribute('data-ag-archived-restore-btn');
+        });
+      if (docRoot) {
+        docRoot.removeAttribute('data-ag-ux-lang');
+        docRoot.removeAttribute('data-ag-cjk-scale');
+      }
+      if (typeof ctx !== 'undefined' && ctx && typeof ctx.setMasterEnabled === 'function') {
+        try { ctx.setMasterEnabled(false); } catch {}
+      }
+      if (settingsNavBtn) {
+        settingsNavBtn.innerHTML = '<span class="truncate">Anti-Claude</span>';
+      }
+      if (settingsPanelEl && !settingsPanelEl.hidden) {
+        renderSettingsPanelContent(settingsPanelEl);
+      }
+    } else {
+      if (docRoot) {
+        docRoot.setAttribute('data-ag-ux-lang', FEAT.i18n ? 'zh' : 'en');
+        docRoot.setAttribute('data-ag-cjk-scale', currentCjkScale);
+      }
+      if (typeof ctx !== 'undefined' && ctx && typeof ctx.setMasterEnabled === 'function') {
+        try { ctx.setMasterEnabled(true); } catch {}
+      }
+      if (masterEnabled) {
+      applyUiI18nState(FEAT.i18n);
+    }
+      if (settingsSidebarRef && settingsSidebarRef.isConnected) {
+        tagSettingsHostRoot(settingsSidebarRef);
+        syncSettingsStatsGroup(settingsSidebarRef);
+      }
+      if (settingsNavBtn) {
+        settingsNavBtn.innerHTML = `<span class="truncate">${L('界面增强', 'UI Enhancements')}</span>`;
+      }
+      if (settingsPanelEl && !settingsPanelEl.hidden) {
+        renderSettingsPanelContent(settingsPanelEl);
+      }
+      syncStepStream();
+      syncSidebarEnhancements();
+      syncProjectsWorkspace();
+      syncCustomizationsEnhancement();
+      syncOverviewPanel(true);
+      scheduleSync();
+    }
+
+    persistUiPrefsToDaemon();
+    if (showToast) showMasterToggleToast(masterEnabled);
+    if (settingsPanelEl && !settingsPanelEl.hidden) flashSettingsSavedToast();
+  }
+
+  const onMasterShortcutKeyDown = (e) => {
+    if (disposed || !e || !e.altKey || !e.shiftKey || e.metaKey || e.ctrlKey || e.repeat) return;
+    const isKeyA = e.code === 'KeyA' || String(e.key || '').toLowerCase() === 'a';
+    if (!isKeyA) return;
+    const t = e.target;
+    const el = t && t.nodeType === 1 ? t : t && t.parentElement;
+    if (el && el.closest && el.closest('input, textarea, .xterm')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setMasterEnabled(!masterEnabled, { showToast: true });
+  };
+  document.addEventListener('keydown', onMasterShortcutKeyDown, true);
+
   function setModuleOverride(modKey, featKey, nextBool) {
     const val = Boolean(nextBool);
     localModOverrides[modKey] = val;
-    FEAT[featKey] = val;
-    if (featKey === 'turnEndFold' && val && FEAT.stepUnfold) {
+    SAVED_FEAT[featKey] = val;
+    if (featKey === 'turnEndFold' && val && SAVED_FEAT.stepUnfold) {
       localModOverrides.claudeUxStepUnfold = false;
-      FEAT.stepUnfold = false;
+      SAVED_FEAT.stepUnfold = false;
+      syncEffectiveFeat();
       applyImmediateFeatureEffects('stepUnfold', false);
-    } else if (featKey === 'stepUnfold' && val && FEAT.turnEndFold) {
+    } else if (featKey === 'stepUnfold' && val && SAVED_FEAT.turnEndFold) {
       localModOverrides.claudeUxTurnEndFold = false;
-      FEAT.turnEndFold = false;
+      SAVED_FEAT.turnEndFold = false;
+      syncEffectiveFeat();
       applyImmediateFeatureEffects('turnEndFold', false);
+    } else {
+      syncEffectiveFeat();
     }
     persistUiPrefsToDaemon();
     applyImmediateFeatureEffects(featKey, FEAT[featKey]);
@@ -8980,10 +9529,18 @@
 
   function syncSettingsSwitchesUi() {
     if (!settingsPanelEl) return;
+    const masterSw = settingsPanelEl.querySelector('[data-ag-cux-master-switch="1"]');
+    if (masterSw) masterSw.setAttribute('aria-checked', String(Boolean(masterEnabled)));
+    const subWrap = settingsPanelEl.querySelector('[data-ag-cux-submodules="1"]');
+    if (subWrap) {
+      subWrap.style.opacity = masterEnabled ? '' : '0.45';
+      subWrap.style.pointerEvents = masterEnabled ? '' : 'none';
+      subWrap.style.userSelect = masterEnabled ? '' : 'none';
+    }
     for (const grp of SETTINGS_GROUPS) {
       for (const [modKey, featKey] of grp.items) {
         const sw = settingsPanelEl.querySelector(`[data-ag-cux-switch="${modKey}"]`);
-        if (sw) sw.setAttribute('aria-checked', String(Boolean(FEAT[featKey])));
+        if (sw) sw.setAttribute('aria-checked', String(Boolean(SAVED_FEAT[featKey])));
       }
     }
     settingsPanelEl.querySelectorAll('[data-ag-cux-cjk-scale]').forEach((btn) => {
@@ -15387,11 +15944,39 @@
         }
       });
     }
-    /* Keep positioned directly below Skills & Customizations (`/customizations`), falling back to Automations */
-    const navParent = autoBtn.parentElement;
-    const skillsAnchor =
-      navParent.querySelector('a[href="/customizations"], [data-testid="customizations-button"]') || autoBtn;
-    if (navBtn.previousElementSibling !== skillsAnchor) {
+    /* Keep positioned directly below Skills & Customizations (`/customizations`), falling back to Automations.
+       Lift any nested anchor (e.g. a[href="/customizations"] wrapped inside a horizontal flex-row) up to a direct
+       child of the vertical nav list so navBtn and #ag-claude-projects-drawer never get squeezed horizontally. */
+    let navParent = autoBtn.parentElement;
+    try {
+      let guard = 0;
+      while (navParent && navParent.parentElement && guard < 3) {
+        const cs = typeof getComputedStyle === 'function' ? getComputedStyle(navParent) : null;
+        if (cs && cs.display && cs.display.includes('flex') && cs.flexDirection === 'row') {
+          navParent = navParent.parentElement;
+          guard++;
+        } else {
+          break;
+        }
+      }
+    } catch {}
+    const directAutoChild = (() => {
+      let cur = autoBtn;
+      while (cur && cur.parentElement && cur.parentElement !== navParent) cur = cur.parentElement;
+      return cur && cur.parentElement === navParent ? cur : autoBtn;
+    })();
+    const rawSkills = navParent.querySelector('a[href="/customizations"], [data-testid="customizations-button"]');
+    let skillsAnchor = directAutoChild;
+    if (rawSkills) {
+      let lifted = rawSkills;
+      while (lifted && lifted.parentElement && lifted.parentElement !== navParent) {
+        lifted = lifted.parentElement;
+      }
+      if (lifted && lifted.parentElement === navParent) {
+        skillsAnchor = lifted;
+      }
+    }
+    if (navBtn.parentElement !== navParent || navBtn.previousElementSibling !== skillsAnchor) {
       skillsAnchor.insertAdjacentElement('afterend', navBtn);
     }
     updateProjectsNavActiveVisual();
@@ -16622,7 +17207,7 @@
   }
 
   const OWN_SEL =
-    '.ag-collapse-ghost, .ag-orbit-dots, .ag-elapsed-timer, .ag-turn-proc-bar, #ag-claude-ctx-ring, #ag-claude-quota-popover, #ag-claude-model-popover, #ag-claude-model-subpop, #ag-claude-model-tripop, .ag-claude-inline-editor, .ag-claude-folder-badges, .ag-claude-row-pending-pill, #ag-claude-recent-section, #ag-recent-row-menu, #ag-project-action-menu, #ag-claude-ux-settings-nav, #ag-claude-ux-settings-panel, #ag-settings-stats-wrap, .ag-settings-subhdr-chev, #ag-claude-projects-nav-btn, #ag-claude-projects-drawer, #ag-claude-projects-view, #ag-claude-project-modal, .ag-code-fold-toggle, .ag-code-fold-bar, #ag-claude-ov-sections, #ag-paste-attach-pill, #ag-ps-popover, #ag-ps-tooltip, #ag-ps-outline, #ag-ps-outline-rail, #ag-ps-mascot-dock, #ag-ps-orb-dock, #ag-ps-tel-capsule, #ag-ps-tel-bento, #ag-ps-tel-popover, #ag-ps-return-bar, #ag-ps-quota-nudge, #ag-ps-img-menu, .ag-ps-inline-editor, .ag-ps-thought-zh, .ag-ps-ssh-status, .ag-ps-beam-ring, .ag-ps-quota-ring, .ag-ps-turn-actions, .ag-ps-actor';
+    '.ag-collapse-ghost, .ag-orbit-dots, .ag-elapsed-timer, .ag-turn-proc-bar, #ag-claude-ctx-ring, #ag-claude-quota-popover, #ag-claude-model-popover, #ag-claude-model-subpop, #ag-claude-model-tripop, .ag-claude-inline-editor, .ag-claude-folder-badges, .ag-claude-row-pending-pill, #ag-claude-recent-section, #ag-recent-row-menu, #ag-project-action-menu, #ag-claude-ux-settings-nav, #ag-claude-ux-settings-panel, #ag-settings-stats-wrap, .ag-settings-subhdr-chev, #ag-claude-projects-nav-btn, #ag-claude-projects-drawer, #ag-claude-projects-view, #ag-claude-project-modal, .ag-code-fold-toggle, .ag-code-fold-bar, #ag-claude-ov-sections, #ag-paste-attach-pill, #ag-ps-popover, #ag-ps-tooltip, #ag-ps-outline, #ag-ps-outline-rail, #ag-ps-mascot-dock, #ag-ps-orb-dock, #ag-ps-tel-capsule, #ag-ps-tel-bento, #ag-ps-tel-popover, #ag-ps-return-bar, #ag-ps-quota-nudge, #ag-ps-img-menu, .ag-ps-inline-editor, .ag-ps-thought-zh, .ag-ps-ssh-status, #ag-ps-file-card-menu, .ag-ps-turn-files, .ag-ps-beam-ring, .ag-ps-quota-ring, .ag-ps-turn-actions, .ag-ps-actor';
   const CLASS_WATCH_SEL =
     '[id="antigravity.agentSidePanelInputBox"], [data-testid="tool-group-collapsible"], [data-testid="worked-for-collapsible"], [data-testid="progress-updates-collapsible"], [data-testid="ephemeral-tool-status"]';
 
@@ -16735,7 +17320,9 @@
         el.removeAttribute('data-ag-todo-empty-wrap');
         el.removeAttribute('data-ag-todo-marker-line');
       });
-    applyUiI18nState(FEAT.i18n);
+    if (masterEnabled) {
+      applyUiI18nState(FEAT.i18n);
+    }
     if (needsInitialPrefsSync) {
       persistUiPrefsToDaemon(localOverrideTs || Date.now());
     }
@@ -16820,6 +17407,13 @@
       .querySelectorAll('[data-ag-archived-restore-btn]')
       .forEach((el) => el.removeAttribute('data-ag-archived-restore-btn'));
     document.removeEventListener('click', onDocClick, true);
+    document.removeEventListener('keydown', onMasterShortcutKeyDown, true);
+    if (masterToastTimer) {
+      cancelLater(masterToastTimer);
+      masterToastTimer = 0;
+    }
+    const masterToast = document.getElementById('ag-master-toggle-toast');
+    if (masterToast) masterToast.remove();
     document.removeEventListener('pointerdown', onOutsidePopoverPointerDown, true);
     document.removeEventListener('keydown', onPopoverKeyDown, true);
     document.removeEventListener('pointerdown', onModelTriggerPointerDown, true);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Prism Files MCP App Server (Clean-Room Original, MIT, Zero External Dependencies)
- * Part of Anti-Claude Prism Suite v1.2.0
+ * Part of Anti-Claude Prism Suite v1.3.0
  *
  * Implements MCP stdio JSON-RPC 2.0 + SEP-1865 MCP Apps UI resources:
  *   - Model-visible tools (strictly 8):
@@ -30,6 +30,7 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createAccountManager } from './account-manager.mjs';
+import { createCodexSubagentManager } from './codex-subagent.mjs';
 import { createAccountVault, resolveSafeExecCwd, resolveWslInteropEnv } from './account-vault.mjs';
 import { createClientRelauncher } from './relaunch-client.mjs';
 import { createHandoffMemoryStore } from './handoff-memory.mjs';
@@ -56,7 +57,7 @@ export const APP_URI = 'ui://prism-files/app.html';
 export const INLINE_URI = 'ui://prism-files/inline.html';
 export const APP_MIME_TYPE = 'text/html;profile=mcp-app';
 export const CUA_EXTENSION_ID = 'lbmibnghmlnidfiihkegicaejaacmkca';
-const SERVER_INFO = { name: 'prism-files', version: '1.2.0' };
+const SERVER_INFO = { name: 'prism-files', version: '1.3.0' };
 const MAX_TEXT_PREVIEW_BYTES = 256 * 1024;
 const MAX_IMAGE_PREVIEW_BYTES = 4 * 1024 * 1024;
 const MAX_SAVE_BYTES = 512 * 1024;
@@ -1442,7 +1443,8 @@ export function createPrismFilesServer({
   cuaBrokerPath = '',
   cuaFetch = null,
   conversationsDirs = null,
-  onCompanionPing = null
+  onCompanionPing = null,
+  codexSubagent: injectedCodexSubagent = null
 } = {}) {
   const triggerCompanionPing = () => {
     if (typeof onCompanionPing !== 'function') return;
@@ -1515,6 +1517,11 @@ export function createPrismFilesServer({
     stateDir: resolvedAccountStateDir,
     ...(Array.isArray(conversationsDirs) ? { conversationsDirs } : {}),
     isWsl
+  });
+  const codexSubagent = injectedCodexSubagent || createCodexSubagentManager({
+    stateDir: resolvedAccountStateDir,
+    defaultRoot: defaultRoot || home,
+    platform: process.platform
   });
   const resolvedUpstreamConfigPath = upstreamConfigPath
     ? path.resolve(upstreamConfigPath)
@@ -3661,7 +3668,9 @@ export function createPrismFilesServer({
         properties: {
           cascadeId: { type: 'string' },
           targetAgentId: { type: 'string' },
-          limitSteps: { type: 'number' }
+          limitSteps: { type: 'number' },
+          includeCodexQuota: { type: 'boolean' },
+          sinceRev: { type: 'string' }
         }
       },
       _meta: { ui: { visibility: ['app'] } }
@@ -3675,10 +3684,94 @@ export function createPrismFilesServer({
           window: { type: 'string', enum: ['today', '24h', '7d', '14d', '30d', 'all'] },
           force: { type: 'boolean' },
           filterModel: { type: 'string' },
-          filterWorkspace: { type: 'string' }
+          filterWorkspace: { type: 'string' },
+          includeCodexQuota: { type: 'boolean' },
+          sinceRev: { type: 'string' }
         }
       },
       _meta: { ui: { visibility: ['app'] } }
+    },
+    {
+      name: 'codex_subagent_status',
+      description: 'App-only: inspect local Codex CLI external subagent configuration, CLI probe, and recent task list',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          forceProbe: { type: 'boolean' }
+        }
+      },
+      _meta: { ui: { visibility: ['app'] } }
+    },
+    {
+      name: 'codex_subagent_config',
+      description: 'App-only: explicitly enable/disable or update local Codex CLI external subagent safety bounds',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          enabled: { type: 'boolean' },
+          defaultPermission: { type: 'string', enum: ['read-only', 'workspace-write'] },
+          allowFullAccessCeiling: { type: 'boolean' },
+          defaultWorktree: { type: 'boolean' },
+          defaultEphemeral: { type: 'boolean' },
+          defaultTimeoutSec: { type: 'number' },
+          maxConcurrent: { type: 'number' },
+          defaultModel: { type: 'string' }
+        }
+      },
+      _meta: { ui: { visibility: ['app'] } }
+    },
+    {
+      name: 'codex_subagent_run',
+      description: 'App-only: dispatch a bounded coding/review task to the local Codex CLI external subagent',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          prompt: { type: 'string' },
+          cwd: { type: 'string' },
+          permission: { type: 'string', enum: ['read-only', 'workspace-write', 'full-access'] },
+          model: { type: 'string' },
+          worktree: { type: 'boolean' },
+          ephemeral: { type: 'boolean' },
+          resumeSessionId: { type: 'string' },
+          timeoutSec: { type: 'number' },
+          wait: { type: 'boolean' }
+        },
+        required: ['prompt']
+      },
+      _meta: { ui: { visibility: ['app'] } }
+    },
+    {
+      name: 'codex_subagent_cancel',
+      description: 'App-only: cancel a running local Codex CLI external subagent task',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          taskId: { type: 'string' }
+        },
+        required: ['taskId']
+      },
+      _meta: { ui: { visibility: ['app'] } }
+    },
+    {
+      name: 'prism_codex_subagent',
+      description:
+        'Delegate a bounded coding, refactoring, or test execution task to the user\'s local Codex CLI (consumes independent local Codex quota, zero Antigravity quota). Opt-in only; defaults to workspace-write sandbox and supports --worktree isolation.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['run', 'status', 'cancel'], description: 'Operation to perform (default: run)' },
+          prompt: { type: 'string', description: 'Task brief when action=run' },
+          cwd: { type: 'string', description: 'Target project directory (never credential folders)' },
+          permission: { type: 'string', enum: ['read-only', 'workspace-write', 'full-access'], description: 'Sandbox permission (defaults to workspace-write; full-access requires explicit global ceiling)' },
+          model: { type: 'string', description: 'Optional Codex model override' },
+          worktree: { type: 'boolean', description: 'Run inside an isolated Git worktree to prevent concurrent edit conflicts' },
+          ephemeral: { type: 'boolean', description: 'Run without persisting session files' },
+          resumeSessionId: { type: 'string', description: 'Optional prior Codex session ID to resume' },
+          timeoutSec: { type: 'number', description: 'Timeout in seconds (30-900)' },
+          wait: { type: 'boolean', description: 'Wait synchronously for completion (default: true for run)' },
+          taskId: { type: 'string', description: 'Task ID for action=status or action=cancel' }
+        }
+      }
     }
   ];
 
@@ -3715,7 +3808,9 @@ export function createPrismFilesServer({
 
   function getExposedToolsList() {
     const exp = loadState().mcpExposure || { fileTools: true, memoryTools: true, modelHubTools: true };
+    const codexSubEnabled = Boolean(codexSubagent.getConfig().enabled);
     return TOOLS.filter((t) => {
+      if (t.name === 'prism_codex_subagent') return codexSubEnabled;
       const vis = t?._meta?.ui?.visibility;
       if (Array.isArray(vis) && vis.includes('app')) return true;
       if (FILE_TOOL_NAMES.has(t.name)) return exp.fileTools !== false;
@@ -4208,11 +4303,17 @@ export function createPrismFilesServer({
     }
 
     if (name === 'accounts_status') {
-      const res = accountManager.getStatus({
-        activeModel: args.activeModel || '',
-        quotaHints: args.quotaHints && typeof args.quotaHints === 'object' ? args.quotaHints : null,
-        forceRefresh: Boolean(args.forceRefresh)
-      });
+      const res = typeof accountManager.getStatusAsync === 'function'
+        ? await accountManager.getStatusAsync({
+            activeModel: args.activeModel || '',
+            quotaHints: args.quotaHints && typeof args.quotaHints === 'object' ? args.quotaHints : null,
+            forceRefresh: Boolean(args.forceRefresh)
+          })
+        : accountManager.getStatus({
+            activeModel: args.activeModel || '',
+            quotaHints: args.quotaHints && typeof args.quotaHints === 'object' ? args.quotaHints : null,
+            forceRefresh: Boolean(args.forceRefresh)
+          });
       return { content: [{ type: 'text', text: `Accounts enabled=${res.enabled}, count=${res.accounts.length}` }], structuredContent: res };
     }
 
@@ -4893,10 +4994,12 @@ export function createPrismFilesServer({
       const snap = telemetryEngine.getTelemetryLive({
         cascadeId: typeof args?.cascadeId === 'string' ? args.cascadeId.trim() : '',
         targetAgentId: typeof args?.targetAgentId === 'string' ? args.targetAgentId.trim() : '',
-        limitSteps: Number(args?.limitSteps) || 36
+        limitSteps: Number(args?.limitSteps) || 36,
+        includeCodexQuota: Boolean(args?.includeCodexQuota),
+        sinceRev: typeof args?.sinceRev === 'string' ? args.sinceRev.trim() : ''
       });
       return {
-        content: [{ type: 'text', text: snap.ok ? `Telemetry live: ${snap.title || 'idle'}` : (snap.error || 'unavailable') }],
+        content: [{ type: 'text', text: snap.ok ? `Telemetry live: ${snap.title || (snap.unchanged ? 'unchanged' : 'idle')}` : (snap.error || 'unavailable') }],
         structuredContent: snap
       };
     }
@@ -4906,12 +5009,109 @@ export function createPrismFilesServer({
         window: typeof args?.window === 'string' ? args.window : 'today',
         force: Boolean(args?.force),
         filterModel: typeof args?.filterModel === 'string' ? args.filterModel.trim() : '',
-        filterWorkspace: typeof args?.filterWorkspace === 'string' ? args.filterWorkspace.trim() : ''
+        filterWorkspace: typeof args?.filterWorkspace === 'string' ? args.filterWorkspace.trim() : '',
+        includeCodexQuota: Boolean(args?.includeCodexQuota),
+        sinceRev: typeof args?.sinceRev === 'string' ? args.sinceRev.trim() : ''
       });
       return {
-        content: [{ type: 'text', text: snap.ok ? `Telemetry analytics (${snap.window}): ${snap.totals?.totalTokens ?? 0} tokens` : (snap.error || 'unavailable') }],
+        content: [{ type: 'text', text: snap.ok ? `Telemetry analytics (${snap.window || 'today'}): ${snap.unchanged ? 'unchanged' : `${snap.totals?.totalTokens ?? 0} tokens`}` : (snap.error || 'unavailable') }],
         structuredContent: snap
       };
+    }
+
+    if (name === 'codex_subagent_status') {
+      const st = codexSubagent.getStatus({ forceProbe: Boolean(args?.forceProbe) });
+      return {
+        content: [{ type: 'text', text: `Codex subagent enabled=${st.config.enabled}, cli=${st.cli.available ? st.cli.version : 'unavailable'}, running=${st.runningCount}` }],
+        structuredContent: st
+      };
+    }
+
+    if (name === 'codex_subagent_config') {
+      const nextCfg = codexSubagent.setConfig({
+        enabled: args?.enabled,
+        defaultPermission: args?.defaultPermission,
+        allowFullAccessCeiling: args?.allowFullAccessCeiling,
+        defaultWorktree: args?.defaultWorktree,
+        defaultEphemeral: args?.defaultEphemeral,
+        defaultTimeoutSec: args?.defaultTimeoutSec,
+        maxConcurrent: args?.maxConcurrent,
+        defaultModel: args?.defaultModel
+      });
+      const st = codexSubagent.getStatus({ forceProbe: false });
+      return {
+        content: [{ type: 'text', text: `Codex subagent config saved (enabled=${nextCfg.enabled}, default=${nextCfg.defaultPermission})` }],
+        structuredContent: { ok: true, config: nextCfg, status: st }
+      };
+    }
+
+    if (name === 'codex_subagent_run') {
+      try {
+        const res = await codexSubagent.runTask({
+          prompt: args?.prompt || '',
+          cwd: args?.cwd || defaultRoot,
+          permission: args?.permission,
+          model: args?.model || '',
+          worktree: args?.worktree,
+          ephemeral: args?.ephemeral,
+          resumeSessionId: args?.resumeSessionId || '',
+          timeoutSec: args?.timeoutSec,
+          wait: Boolean(args?.wait)
+        });
+        return {
+          content: [{ type: 'text', text: res.task?.output || `Codex task ${res.task?.id || ''} (${res.task?.status || 'started'})` }],
+          structuredContent: res
+        };
+      } catch (err) {
+        const errRes = { ok: false, code: err?.code || 'CODEX_RUN_FAILED', error: String(err?.message || err) };
+        return { content: [{ type: 'text', text: errRes.error }], structuredContent: errRes };
+      }
+    }
+
+    if (name === 'codex_subagent_cancel') {
+      const res = codexSubagent.cancelTask(args?.taskId || '');
+      return {
+        content: [{ type: 'text', text: res.ok ? `Cancelled ${args?.taskId}` : (res.error || 'cancel failed') }],
+        structuredContent: res
+      };
+    }
+
+    if (name === 'prism_codex_subagent') {
+      const act = String(args?.action || 'run').trim().toLowerCase();
+      if (act === 'status') {
+        const task = args?.taskId ? codexSubagent.getTask(args.taskId) : null;
+        const st = codexSubagent.getStatus({ forceProbe: false });
+        const payload = task ? { ok: true, task, runningCount: st.runningCount } : st;
+        return {
+          content: [{ type: 'text', text: task ? `${task.id}: ${task.status}${task.output ? `\n${task.output}` : ''}` : `Codex subagent running=${st.runningCount}, recent=${st.tasks.length}` }],
+          structuredContent: payload
+        };
+      }
+      if (act === 'cancel') {
+        const res = codexSubagent.cancelTask(args?.taskId || '');
+        return { content: [{ type: 'text', text: res.ok ? `Cancelled ${args?.taskId}` : (res.error || 'failed') }], structuredContent: res };
+      }
+      try {
+        const res = await codexSubagent.runTask({
+          prompt: args?.prompt || '',
+          cwd: args?.cwd || defaultRoot,
+          permission: args?.permission,
+          model: args?.model || '',
+          worktree: args?.worktree,
+          ephemeral: args?.ephemeral,
+          resumeSessionId: args?.resumeSessionId || '',
+          timeoutSec: args?.timeoutSec,
+          wait: args?.wait !== false
+        });
+        const t = res.task || {};
+        return {
+          content: [{ type: 'text', text: t.output || t.error || `Codex subagent ${t.id || ''} (${t.status || 'done'})` }],
+          structuredContent: res
+        };
+      } catch (err) {
+        const errRes = { ok: false, code: err?.code || 'CODEX_RUN_FAILED', error: String(err?.message || err) };
+        return { content: [{ type: 'text', text: errRes.error }], structuredContent: errRes };
+      }
     }
 
     throw Object.assign(new Error(`Unknown tool: ${name}`), { code: -32601 });
@@ -5025,6 +5225,7 @@ export function createPrismFilesServer({
     prismProfile,
     modelHub,
     clientRelauncher,
+    codexSubagent,
     close: () => {
       unregisterExitCleanup();
       try { handoffMemory?.close?.(); } catch {}

@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updatedAt": "2026-12-03",
+  "updatedAt": "2026-12-04",
   "principle": "Selective adoption only: inspect breaking host/credential changes first, surface useful/fun ideas for user approval, never copy-paste wholesale or import GPL-3.0 code.",
   "upstreams": {
     "antiClaude": {
@@ -9,8 +9,8 @@
       "license": "MIT",
       "absorptionPolicy": "compat-first-selective",
       "adoptionBoundary": "仅追踪 user/extensions 加载钩子、getUsageSummary/translateText 等扩展契约变化，不打包反编译核心逻辑。",
-      "baselineTag": "v3.1.16",
-      "baselineCommit": "9371132",
+      "baselineTag": "v3.1.18",
+      "baselineCommit": "56d96a5",
       "watchedPaths": [
         "core/daemon.mjs",
         "core/runtime.js",
@@ -36,8 +36,8 @@
       "license": "MIT",
       "absorptionPolicy": "selective-feature-ideas",
       "adoptionBoundary": "关注 Antigravity 凭据库路径变动与有趣轻量小工具/视觉创意；不照搬全盘重写与闭环强耦合逻辑。",
-      "baselineTag": "v2.20.0-beta.11",
-      "baselineCommit": "a711df3",
+      "baselineTag": "v2.20.0-beta.12",
+      "baselineCommit": "f59b9b1",
       "watchedPaths": [
         "lib/credential-vault.mjs",
         "extensions/",

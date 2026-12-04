@@ -5,6 +5,7 @@
   "contextLimit": 256000,
   "cjkFontScale": "95",
   "modules": {
+    "antiClaudeEnabled": true,
     "i18n": false,
     "metrics": true,
     "composerWaxSeal": false,

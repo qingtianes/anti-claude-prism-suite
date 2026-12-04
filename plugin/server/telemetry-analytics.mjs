@@ -430,15 +430,17 @@ function discoverCrossHostConversationDirs({
   return out;
 }
 
-function getDbSignature(dbPath) {
+export function getDbSignature(dbPath) {
   try {
     const st = fs.statSync(dbPath, { throwIfNoEntry: false });
     if (!st || !st.isFile()) return null;
     const wst = fs.statSync(`${dbPath}-wal`, { throwIfNoEntry: false });
-    const walSig = wst ? `${wst.size}:${Math.floor(wst.mtimeMs)}` : '0:0';
+    // Normalize missing and 0-byte SQLite WAL files to the same cache stamp (avoids Windows read-only WAL churn)
+    const walHasData = Boolean(wst && wst.isFile() && wst.size > 0);
+    const walSig = walHasData ? `${wst.size}:${Math.floor(wst.mtimeMs)}` : '0:0';
     return {
       dbPath,
-      mtimeMs: Math.max(st.mtimeMs, wst ? wst.mtimeMs : 0),
+      mtimeMs: Math.max(st.mtimeMs, walHasData ? wst.mtimeMs : 0),
       sig: `${st.size}:${Math.floor(st.mtimeMs)}|${walSig}`
     };
   } catch {
@@ -651,6 +653,171 @@ function formatLocalTimeHms(epochSec) {
 }
 
 /* ---------------- Main Telemetry Engine Factory ---------------- */
+
+/* ---------------- Clean-Room Opt-In Read-Only Local Codex Quota ---------------- */
+// Security invariant: ONLY reads bounded tail bytes (64 KiB) of `sessions/**/rollout-*.jsonl`.
+// NEVER opens, enumerates, or touches `~/.codex/auth.json`, `config.toml`, or any credential file.
+const CODEX_ROLLOUT_NAME_RE = /^rollout-.*\.jsonl$/i;
+const CODEX_TAIL_BYTES = 65536;
+const CODEX_QUOTA_CACHE_TTL_MS = 25000;
+let codexQuotaCache = { key: '', at: 0, value: null };
+
+function discoverCodexSessionRoots({ homeDir = os.homedir(), platform = process.platform, env = process.env } = {}) {
+  const roots = [];
+  const seen = new Set();
+  const pushSessionsDir = (codexHome) => {
+    const clean = String(codexHome || '').trim();
+    if (!clean) return;
+    const sessDir = path.join(clean, 'sessions');
+    const norm = sessDir.toLowerCase();
+    if (seen.has(norm)) return;
+    seen.add(norm);
+    try {
+      const st = fs.statSync(sessDir, { throwIfNoEntry: false });
+      if (st && st.isDirectory()) roots.push(sessDir);
+    } catch {}
+  };
+  if (env && env.CODEX_HOME) pushSessionsDir(env.CODEX_HOME);
+  pushSessionsDir(path.join(homeDir, '.codex'));
+  if (platform === 'linux') {
+    const wslUsersDir = '/mnt/c/Users';
+    try {
+      if (fs.existsSync(wslUsersDir)) {
+        for (const ent of fs.readdirSync(wslUsersDir, { withFileTypes: true })) {
+          if (!ent.isDirectory()) continue;
+          if (/^(all users|default|default user|public)$/i.test(ent.name)) continue;
+          pushSessionsDir(path.join(wslUsersDir, ent.name, '.codex'));
+        }
+      }
+    } catch {}
+  }
+  return roots;
+}
+
+function collectLatestCodexRollouts(sessionRoots, maxFiles = 3) {
+  const found = [];
+  const scanDir = (dirPath, depth) => {
+    if (depth > 4) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    const subDirs = [];
+    for (const ent of entries) {
+      if (ent.isFile() && CODEX_ROLLOUT_NAME_RE.test(ent.name)) {
+        const full = path.join(dirPath, ent.name);
+        try {
+          const st = fs.statSync(full, { throwIfNoEntry: false });
+          if (st && st.isFile() && st.size > 0) {
+            found.push({ filePath: full, mtimeMs: st.mtimeMs, size: st.size });
+          }
+        } catch {}
+      } else if (ent.isDirectory() && /^\d{2,4}$/.test(ent.name)) {
+        subDirs.push(ent.name);
+      }
+    }
+    subDirs.sort((a, b) => b.localeCompare(a));
+    for (const d of subDirs.slice(0, 2)) {
+      scanDir(path.join(dirPath, d), depth + 1);
+    }
+  };
+  for (const r of sessionRoots) scanDir(r, 0);
+  found.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return found.slice(0, Math.max(1, maxFiles));
+}
+
+function parseCodexRateLimitWindow(winObj) {
+  if (!winObj || typeof winObj !== 'object') return null;
+  const usedRaw = winObj.used_percent ?? winObj.usedPercent;
+  const remRaw = winObj.remaining_percent ?? winObj.remainingPercent;
+  let remainingPct = null;
+  let usedPct = null;
+  if (usedRaw !== undefined && usedRaw !== null && Number.isFinite(Number(usedRaw))) {
+    usedPct = Math.max(0, Math.min(100, Math.round(Number(usedRaw) * 10) / 10));
+    remainingPct = Math.max(0, Math.min(100, Math.round((100 - usedPct) * 10) / 10));
+  } else if (remRaw !== undefined && remRaw !== null && Number.isFinite(Number(remRaw))) {
+    remainingPct = Math.max(0, Math.min(100, Math.round(Number(remRaw) * 10) / 10));
+    usedPct = Math.max(0, Math.min(100, Math.round((100 - remainingPct) * 10) / 10));
+  }
+  if (remainingPct === null) return null;
+  const rawReset = winObj.resets_at ?? winObj.resetsAt ?? winObj.reset_at ?? winObj.resetAt;
+  let resetAt = '';
+  if (typeof rawReset === 'number' && Number.isFinite(rawReset) && rawReset > 0) {
+    const ms = rawReset < 1e12 ? rawReset * 1000 : rawReset;
+    resetAt = new Date(ms).toISOString();
+  } else if (typeof rawReset === 'string' && rawReset.trim() && Number.isFinite(Date.parse(rawReset))) {
+    resetAt = new Date(Date.parse(rawReset)).toISOString();
+  }
+  const winMin = Number(winObj.window_minutes ?? winObj.windowMinutes ?? 0) || 0;
+  return { usedPct, remainingPct, resetAt, windowMinutes: winMin };
+}
+
+export function readLocalCodexQuotaReadOnly(opts = {}) {
+  const now = Date.now();
+  const explicitDirs = Array.isArray(opts.codexDirs) ? opts.codexDirs.filter(Boolean) : null;
+  const cacheKey = explicitDirs ? explicitDirs.join('|') : `${opts.homeDir || os.homedir()}|${opts.platform || process.platform}`;
+  if (!opts.force && codexQuotaCache.value && codexQuotaCache.key === cacheKey && now - codexQuotaCache.at < CODEX_QUOTA_CACHE_TTL_MS) {
+    return codexQuotaCache.value;
+  }
+
+  const sessionRoots = explicitDirs
+    ? explicitDirs.map((d) => (path.basename(d).toLowerCase() === 'sessions' ? d : path.join(d, 'sessions')))
+    : discoverCodexSessionRoots(opts);
+  const rollouts = collectLatestCodexRollouts(sessionRoots, 3);
+  for (const item of rollouts) {
+    let fd = null;
+    try {
+      fd = fs.openSync(item.filePath, 'r');
+      const readLen = Math.min(item.size, CODEX_TAIL_BYTES);
+      const startPos = Math.max(0, item.size - readLen);
+      const buf = Buffer.alloc(readLen);
+      const bytesRead = fs.readSync(fd, buf, 0, readLen, startPos);
+      const text = buf.subarray(0, bytesRead).toString('utf8');
+      const lines = text.split(/\r?\n/);
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i].trim();
+        if (!line || !line.includes('rate_limits')) continue;
+        let obj;
+        try {
+          obj = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        const rl =
+          obj?.payload?.rate_limits ||
+          obj?.payload?.info?.rate_limits ||
+          obj?.info?.rate_limits ||
+          obj?.rate_limits ||
+          null;
+        if (!rl || typeof rl !== 'object') continue;
+        const primary = parseCodexRateLimitWindow(rl.primary);
+        const secondary = parseCodexRateLimitWindow(rl.secondary);
+        if (!primary && !secondary) continue;
+        const res = {
+          ok: true,
+          available: true,
+          primary,
+          secondary,
+          observedAt: new Date(item.mtimeMs).toISOString(),
+          source: 'codex-rollout-tail'
+        };
+        codexQuotaCache = { key: cacheKey, at: now, value: res };
+        return res;
+      }
+    } catch {
+      // ignore single unreadable rollout
+    } finally {
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch {}
+      }
+    }
+  }
+  const miss = { ok: true, available: false, primary: null, secondary: null, observedAt: '', source: 'none' };
+  codexQuotaCache = { key: cacheKey, at: now, value: miss };
+  return miss;
+}
 
 export function createTelemetryEngine({
   homeDir = os.homedir(),
@@ -1097,7 +1264,7 @@ export function createTelemetryEngine({
     });
   }
 
-  function getTelemetryLive({ cascadeId = '', targetAgentId = '', limitSteps = 36, force = false, convDirs = null } = {}) {
+  function getTelemetryLive({ cascadeId = '', targetAgentId = '', limitSteps = 36, force = false, convDirs = null, includeCodexQuota = false, sinceRev = '' } = {}) {
     if (!DatabaseSync) return { ok: false, error: 'sqlite_unavailable' };
     const dirs = getConversationDirs(convDirs);
     if (!dirs.length) return { ok: true, hasData: false, recentConversations: [] };
@@ -1182,8 +1349,14 @@ export function createTelemetryEngine({
     }
 
     const runningSubCount = subagents.filter((s) => s.running).length;
+    const rev = `${effectiveRootId}:${wantedAgent ? wantedAgent.id : 'main'}:${activeTargetSig}:${runningSubCount}:${detail?.stepCount || 0}`;
+    if (sinceRev && sinceRev === rev && !includeCodexQuota) {
+      return { ok: true, unchanged: true, rev };
+    }
+    const codexQuota = includeCodexQuota ? readLocalCodexQuotaReadOnly({ homeDir, platform }) : undefined;
     return {
       ok: true,
+      rev,
       hasData: Boolean(detail?.hasData),
       cascadeId: effectiveRootId,
       targetAgentId: wantedAgent ? wantedAgent.id : 'main',
@@ -1206,6 +1379,7 @@ export function createTelemetryEngine({
         workspaceName: c.workspaceName,
         running: c.running
       })),
+      ...(codexQuota ? { codexQuota } : {}),
       ...(detail?.hasData ? detail : {})
     };
   }
@@ -1333,7 +1507,9 @@ export function createTelemetryEngine({
     force = false,
     convDirs = null,
     filterModel: rawFilterModel = '',
-    filterWorkspace: rawFilterWorkspace = ''
+    filterWorkspace: rawFilterWorkspace = '',
+    includeCodexQuota = false,
+    sinceRev = ''
   } = {}) {
     if (!DatabaseSync) return { ok: false, error: 'sqlite_unavailable' };
     const nowMs = injectedNowMs > 0 ? Number(injectedNowMs) : Date.now();
@@ -1774,8 +1950,15 @@ export function createTelemetryEngine({
         };
       });
 
+    const rev = `${win}:${filterModel || ''}:${filterWorkspace || ''}:${grandTotal}:${totalCalls}:${remainingUncached}`;
+    if (sinceRev && sinceRev === rev && !includeCodexQuota) {
+      return { ok: true, unchanged: true, rev, window: win };
+    }
+    const codexQuota = includeCodexQuota ? readLocalCodexQuotaReadOnly({ homeDir, platform }) : undefined;
+
     return {
       ok: true,
+      rev,
       window: win,
       granularity,
       partial: remainingUncached > 0,
@@ -1784,6 +1967,7 @@ export function createTelemetryEngine({
         model: filterModel || '',
         workspace: filterWorkspace || ''
       },
+      ...(codexQuota ? { codexQuota } : {}),
       totals: {
         totalTokens: grandTotal,
         inputTokens: totalInput,

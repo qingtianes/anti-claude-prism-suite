@@ -1733,6 +1733,21 @@ export function createAccountManager(options = {}) {
     };
   }
 
+  async function getStatusAsync({ activeModel = '', quotaHints = null, forceRefresh = false } = {}) {
+    const force = Boolean(forceRefresh);
+    if (typeof vault.probeAsync === 'function') {
+      try { await vault.probeAsync({ force }); } catch {}
+    }
+    const preState = loadState();
+    if (preState.accounts.length > 0 && typeof vault.inspectSavedManyAsync === 'function') {
+      try {
+        await vault.inspectSavedManyAsync(preState.accounts.map((a) => a.id), { force });
+      } catch {}
+    }
+    // Re-read fresh state & pendingSwitch after async warmup so concurrent switches are never overwritten
+    return getStatus({ activeModel, quotaHints, forceRefresh: false });
+  }
+
   function setEnabled(enabled, { countdownSeconds, primaryHysteresisPct, autoRelaunchAfterSwitch, autoSwitch } = {}) {
     const state = loadState();
     if (enabled !== undefined && enabled !== null) {
@@ -2307,6 +2322,7 @@ export function createAccountManager(options = {}) {
   return {
     stateDir,
     getStatus,
+    getStatusAsync,
     setEnabled,
     captureCurrentAccount,
     updateAccount,

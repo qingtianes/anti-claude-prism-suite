@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.0 - 2026-12-04
+
+- **Antigravity 2.38.0 全面适配、内置内核 `Anti-Claude v3.1.18` 与左侧栏横向挤压 Bug 根治（[custom.js](vendor/anti-claude/user/custom.js) / [custom.css](vendor/anti-claude/user/custom.css) / [i18n.json](vendor/anti-claude/core/i18n.json) / [telemetry-engine.mjs](vendor/anti-claude/core/telemetry-engine.mjs) / [telemetry-analytics.mjs](plugin/server/telemetry-analytics.mjs) / [upstream.json](upstream.json)）**：
+  - **兼容 Antigravity 2.38.0 全部新特性**：补齐 `--shell-canvas`、`.agy-floating-composer-expanded`、`data-agy-font` 原生主题字体护栏、模型弹窗 4 个新 Props + `modelListFootnote`、多输入框可见性 + `aux-pane-floating-composer` 拾取、`bottom-terminal-panel/voice-dock` 菜单护栏、14 条 2.38.0 新词条及 10 条原生链接右键菜单词条；
+  - **Clean-Room 吸收 `agy-powertools #310`**：新增 0 字节 SQLite WAL 签名归一化（`walHasData`），消除高频遥测轮询伪缓存失效，并同步 8/8 路上游监控源全部归零（`Anti-Claude v3.1.18@56d96a5` + `agy-powertools v2.20.0-beta.12@f59b9b1`）；
+  - **根治左侧边栏「扩展 / 项目 / 项目抽屉」横向挤压**：自动检测并上溯脱离 2.38.0 外层 `flex-row` 包装盒，将 `skillsAnchor` 提升为竖排导航直接子元素，并为 `#ag-claude-projects-nav-btn` 与 `#ag-claude-projects-drawer` 增加全宽防压缩护栏。
+- **一键总开关、过程流平滑折叠、每轮文件卡片与异步性能升级（[daemon.mjs](vendor/anti-claude/core/daemon.mjs) / [runtime.js](vendor/anti-claude/core/runtime.js) / [prism-suite-workflow.js](extensions/prism-suite-workflow.js) / [prism-suite.css](extensions/prism-suite.css) / [account-vault.mjs](plugin/server/account-vault.mjs) / [account-manager.mjs](plugin/server/account-manager.mjs)）**：
+  - **一键总开关（`antiClaudeEnabled` / `Alt+Shift+A`）**：支持在设置页主控卡片或全局快捷键瞬时开启/关闭全部样式与脚本增强，方便排障与原版对照；
+  - **回合尾过程流平滑折叠 & 每轮底部文件卡片聚合**：新增 `animateTurnProcBlocks`（遵循 `prefers-reduced-motion`）与每轮末尾文件卡片聚合条 + `document.body` 顶层防裁切菜单（复用零 C# `revealInOsFileManager`，维持 AV 零误报门禁）；
+  - **异步冷探测与遥测 `sinceRev` 短路**：凭据库 `probeAsync` / `inspectSavedManyAsync` 与 `getStatusAsync` 全面非阻塞化，遥测分析支持 `sinceRev` 命中直接返回 `unchanged: true` 省去重复传输。
+- **安全收敛版 Codex 外部子代理、本机 Codex 额度只读胶囊与 3 款联动像素玩偶（[codex-subagent.mjs](plugin/server/codex-subagent.mjs) / [index.mjs](plugin/server/index.mjs) / [app.html](plugin/ui/app.html) / [prism-suite.js](extensions/prism-suite.js)）**：
+  - **安全收敛版 Codex 外部子代理（默认关闭 · 0× Antigravity 额度）**：在「Prism 工作台 → 监控统计 → 🤖 Codex 子代理」一键启停，关闭时不暴露工具、开启后动态暴露 `prism_codex_subagent`；调用本机 `codex exec` 并支持 WSL→Windows 路径映射、`--worktree` 隔离、`--ephemeral`、并发上限、超时回收、一键中止与会话续接；严禁触碰 `.codex`/`.claude`/`.cc-switch`/`.ssh` 等凭据目录，默认权限锁定 `workspace-write`，`full-access` 须全局上限 + 单次显式声明双重授权，提示词一律经 `stdin` 传递防注入；
+  - **本机 Codex 5h/7d 额度只读胶囊**：监控顶栏默认关闭、按需开启，仅只读解析 `sessions/**/rollout-*.jsonl` 尾 64 KiB，绝不触碰任何认证文件，与 Google 账号体系完全隔离；
+  - **15 款联动像素伙伴**：新增 `spark`（琥珀火灵 🔥）、`phantom`（星云幽灵 👻）、`pixelbot`（翡翠像素偶 👾）3 款经典像素偶与 **`像素偶`**（`dolls`）组合预设，支持 `codex` 等子代理角色联动；
+  - **回归验证**：新增 **Test 52 / 53 / 54**，全套 **54/54** 单测全部绿灯通过。
+
 ## 1.2.0 - 2026-12-04
 
 - **低额度阈值倒计时自动切号与无人值守自动返航续跑（[account-manager.mjs](plugin/server/account-manager.mjs) / [index.mjs](plugin/server/index.mjs) / [app.html](plugin/ui/app.html) / [prism-suite.js](extensions/prism-suite.js) / [prism-suite-fx.js](extensions/prism-suite-fx.js) / [prism-suite-fx.css](extensions/prism-suite-fx.css) / [prism-suite-workflow.js](extensions/prism-suite-workflow.js)）**：

@@ -120,6 +120,7 @@
   const DICT = boot.dict && typeof boot.dict === 'object' ? boot.dict : {};
   const MODULES = Object.assign(
     {
+      antiClaudeEnabled: true,
       i18n: false,
       metrics: true,
       zoomShortcuts: true,
@@ -128,6 +129,8 @@
     },
     boot.modules || {}
   );
+  let masterPaused = MODULES.antiClaudeEnabled === false;
+  window.__ag_master_paused = masterPaused;
   const SELECTORS = Object.assign(
     {
       inputBoxId: 'antigravity.agentSidePanelInputBox',
@@ -376,10 +379,44 @@
     return null;
   }
 
-  document.documentElement.setAttribute('data-ag-os', DETECTED_OS);
+  if (!masterPaused) {
+    document.documentElement.setAttribute('data-ag-os', DETECTED_OS);
+  }
+
+  function applyRuntimeMasterState(on) {
+    if (runtimeDisposed || !ENABLED) return;
+    const nextPaused = !on;
+    masterPaused = nextPaused;
+    window.__ag_master_paused = nextPaused;
+    if (nextPaused) {
+      for (const id of ['ag-custom-fonts', 'ag-user-theme-vars', 'antigravity-user-custom-style', 'ag-live-metrics-pill', 'ag-live-metrics-tooltip']) {
+        const el = document.getElementById(id);
+        if (el) el.remove();
+      }
+      applyThemeVars({}, {});
+      for (const attr of ['data-ag-theme-mode', 'data-ag-native-theme', 'data-ag-page-type', 'data-ag-os', 'data-ag-ux-lang', 'data-ag-custom-font-size', 'data-ag-cjk-scale']) {
+        document.documentElement.removeAttribute(attr);
+      }
+      if (document.body) restoreAllTranslations(document.body);
+      window.__ag_resolved_theme_mode = null;
+      return;
+    }
+    document.documentElement.setAttribute('data-ag-os', DETECTED_OS);
+    ensureStylesMounted();
+    syncThemeMode();
+    if (document.body || IS_SWARM_PLUGIN_FRAME) {
+      checkRouteAndMountMetrics();
+    }
+  }
+
+  if (masterPaused && IS_SWARM_PLUGIN_FRAME) {
+    applyRuntimeMasterState(false);
+    return null;
+  }
 
   /* Ensure <style> tags stay at the end of <head> after native CSS links */
   function ensureStylesMounted() {
+    if (masterPaused) return;
     const head = document.head || document.getElementsByTagName('head')[0] || document.documentElement;
     if (!head) return;
 
@@ -414,7 +451,11 @@
     }
   }
 
-  ensureStylesMounted();
+  if (masterPaused) {
+    applyRuntimeMasterState(false);
+  } else {
+    ensureStylesMounted();
+  }
 
   /* Resolve Light / Dark mode and sync across main window + swarm plugin iframes */
   function detectHostDarkMode() {
@@ -447,6 +488,7 @@
   }
 
   function syncThemeMode() {
+    if (runtimeDisposed || !ENABLED || masterPaused) return null;
     const isDark = detectHostDarkMode();
     const mode = isDark ? 'dark' : 'light';
     window.__ag_resolved_theme_mode = mode;
@@ -505,6 +547,7 @@
   /* Optional zoom shortcuts (Cmd/Ctrl + =, -, 0) */
   if (!IS_SWARM_PLUGIN_FRAME && MODULES.zoomShortcuts !== false && window.electronNative) {
     const onZoomKey = (ev) => {
+      if (masterPaused) return;
       const mod = DETECTED_OS === 'darwin' ? ev.metaKey && !ev.ctrlKey : ev.ctrlKey && !ev.metaKey;
       if (!mod || ev.altKey) return;
       const en = window.electronNative;
@@ -637,7 +680,7 @@
   }
 
   function ensureMetricsPill(forceLayout = false, resetHysteresis = false) {
-    if (runtimeDisposed || !ENABLED) return null;
+    if (runtimeDisposed || !ENABLED || masterPaused) return null;
     if (!MODULES.metrics) {
       const existing = document.getElementById('ag-live-metrics-pill');
       if (existing) existing.style.display = 'none';
@@ -732,7 +775,7 @@
 
   window.__ag_render_metrics = function (payload) {
     try {
-      if (runtimeDisposed || !ENABLED || !MODULES.metrics) return;
+      if (runtimeDisposed || !ENABLED || masterPaused || !MODULES.metrics) return;
       window.__ag_last_metrics = payload;
       const currentId = extractCascadeId();
       const pill = ensureMetricsPill(false);
@@ -759,7 +802,7 @@
 
   function checkRouteAndMountMetrics() {
     try {
-      if (runtimeDisposed || !ENABLED) return;
+      if (runtimeDisposed || !ENABLED || masterPaused) return;
       if (IS_SWARM_PLUGIN_FRAME) {
         if (document.documentElement.getAttribute('data-ag-page-type') !== 'plugin') {
           document.documentElement.setAttribute('data-ag-page-type', 'plugin');
@@ -886,7 +929,11 @@
         } catch {}
         window.__ag_doc_body_observer = null;
       }
-      ensureStylesMounted();
+      if (masterPaused) {
+        applyRuntimeMasterState(false);
+      } else {
+        ensureStylesMounted();
+      }
       if (document.body && window.__ag_theme_mode_observer) {
         try {
           window.__ag_theme_mode_observer.observe(document.body, {
@@ -960,6 +1007,7 @@
     },
     syncPreset: syncThemeMode,
     ensureMetricsPill,
+    setMasterEnabled: applyRuntimeMasterState,
     onCleanup(fn) {
       if (typeof fn === 'function') {
         window.__ag_cleanup_fns.push(fn);

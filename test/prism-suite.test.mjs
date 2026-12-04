@@ -1534,7 +1534,7 @@ test('v0.5.0 polish: incremental quota bridge, auto-capture uncaptured account w
     const pkgJson = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
     const pluginJson = JSON.parse(fs.readFileSync(path.join(REPO, 'plugin', 'plugin.json'), 'utf8'));
 
-    assert.equal(pkgJson.version, '1.2.0');
+    assert.equal(pkgJson.version, '1.3.0');
     assert.equal(pluginJson.version, pkgJson.version);
     assert.ok(Array.isArray(pluginJson.suggested_prompts) && pluginJson.suggested_prompts.length <= 3);
     assert.equal(Object.keys(pkgJson.dependencies || {}).length, 0, 'Must maintain zero external runtime npm dependencies');
@@ -1758,7 +1758,7 @@ test('v0.6.0 bundled Anti-Claude v3.1.9 kernel, per-pool quota recommendation ve
     assert.equal(daemonCompat.found, true);
     assert.equal(daemonCompat.compatible, true, `Bundled kernel missing hooks: ${daemonCompat.missing.join(', ')}`);
     const vendorPkg = JSON.parse(fs.readFileSync(path.join(vendorKernelDir, 'package.json'), 'utf8'));
-    assert.equal(vendorPkg.version, '3.1.16');
+    assert.equal(vendorPkg.version, '3.1.18');
 
     const sandboxStateDir = path.join(tmp, 'anti-claude');
     const sandboxUserDir = path.join(sandboxStateDir, 'user');
@@ -4592,8 +4592,8 @@ test('v0.9.3 Anti-Claude v3.1.10 compat, placeholder-masked thought translation,
   const pluginUp = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(rootUp, pluginUp, 'Root upstream.json and plugin/upstream.json must stay byte-for-byte identical');
   const parsedUp = JSON.parse(rootUp);
-  assert.equal(parsedUp.upstreams.antiClaude.baselineTag, 'v3.1.16');
-  assert.equal(parsedUp.upstreams.antiClaude.baselineCommit, '9371132');
+  assert.equal(parsedUp.upstreams.antiClaude.baselineTag, 'v3.1.18');
+  assert.equal(parsedUp.upstreams.antiClaude.baselineCommit, '56d96a5');
   assert.match(parsedUp.upstreams.agyPowertools.baselineTag, /^v\d+\.\d+\.\d+/);
   assert.match(parsedUp.upstreams.agyPowertools.baselineCommit, /^[0-9a-f]{7,40}$/);
 
@@ -5912,7 +5912,7 @@ test('35. Anti-Claude v3.1.11 bundle, UIA failed-capture notice surfacing, TaskB
   const up2 = fs.readFileSync(path.join(repoRoot, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(up1, up2);
   const upObj = JSON.parse(up1).upstreams;
-  assert.equal(upObj.antiClaude.baselineCommit, '9371132');
+  assert.equal(upObj.antiClaude.baselineCommit, '56d96a5');
   assert.equal(upObj.windowsMcp.baselineCommit, '294555c');
   assert.equal(upObj.agySwitch.baselineCommit, 'e290af1');
   assert.match(upObj.obsidianPrism.baselineCommit, /^[0-9a-f]{7,40}$/);
@@ -6596,7 +6596,7 @@ test('ConstrainedLanguage vault diagnostics, Windows system proxy HTTP CONNECT f
   const pluginUpstream = fs.readFileSync(path.join(repoRoot, 'plugin', 'upstream.json'));
   assert.equal(Buffer.compare(rootUpstream, pluginUpstream), 0, 'upstream.json and plugin/upstream.json must be byte-identical');
   const syncedUp = JSON.parse(rootUpstream.toString('utf8')).upstreams;
-  assert.equal(syncedUp.agyPowertools.baselineCommit, 'a711df3');
+  assert.equal(syncedUp.agyPowertools.baselineCommit, 'f59b9b1');
   assert.equal(syncedUp.obsidianPrism.baselineCommit, 'bf64fdc');
   assert.equal(syncedUp.agyMonitor.baselineCommit, '55130a5');
   assert.equal(syncedUp.playwrightMcp.baselineCommit, '1c32920');
@@ -7876,8 +7876,8 @@ test('42. Native sidePanelV2 right-side workbench open/collapse, 500ms+ anti-cli
   const pluginUp = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(rootUp, pluginUp);
   const upObj = JSON.parse(rootUp);
-  assert.equal(upObj.upstreams.antiClaude.baselineTag, 'v3.1.16');
-  assert.equal(upObj.upstreams.antiClaude.baselineCommit, '9371132');
+  assert.equal(upObj.upstreams.antiClaude.baselineTag, 'v3.1.18');
+  assert.equal(upObj.upstreams.antiClaude.baselineCommit, '56d96a5');
   assert.equal(upObj.upstreams.windowsMcp.baselineCommit, '294555c');
 });
 
@@ -8099,8 +8099,8 @@ test('44. Morning patrol absorption: activeAccountId live-email alignment (no do
   const pluginUp = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(rootUp, pluginUp);
   const up = JSON.parse(rootUp).upstreams;
-  assert.equal(up.agyPowertools.baselineTag, 'v2.20.0-beta.11');
-  assert.equal(up.agyPowertools.baselineCommit, 'a711df3');
+  assert.equal(up.agyPowertools.baselineTag, 'v2.20.0-beta.12');
+  assert.equal(up.agyPowertools.baselineCommit, 'f59b9b1');
   assert.equal(up.windowsMcp.baselineTag, 'v0.9.1');
   assert.equal(up.windowsMcp.baselineCommit, '294555c');
   assert.equal(up.macCodexCua.baselineCommit, '39dae07');
@@ -8617,10 +8617,10 @@ test('50. Upstream evening sync (Anti-Claude 9371132 + agy-powertools v2.20.0-be
   const pluginUp = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(rootUp, pluginUp);
   const up = JSON.parse(rootUp).upstreams;
-  assert.equal(up.antiClaude.baselineTag, 'v3.1.16');
-  assert.equal(up.antiClaude.baselineCommit, '9371132');
-  assert.equal(up.agyPowertools.baselineTag, 'v2.20.0-beta.11');
-  assert.equal(up.agyPowertools.baselineCommit, 'a711df3');
+  assert.equal(up.antiClaude.baselineTag, 'v3.1.18');
+  assert.equal(up.antiClaude.baselineCommit, '56d96a5');
+  assert.equal(up.agyPowertools.baselineTag, 'v2.20.0-beta.12');
+  assert.equal(up.agyPowertools.baselineCommit, 'f59b9b1');
 });
 
 test('51. Low-quota threshold countdown auto-switch & unattended post-relaunch auto-resume', async () => {
@@ -8759,5 +8759,368 @@ test('51. Low-quota threshold countdown auto-switch & unattended post-relaunch a
   assert.match(fxCss, /\.ag-ps-nudge-progress-fill/);
   assert.match(wfJs, /bus\.registerComposerSender/);
 });
+
+test('52. Daily patrol (Anti-Claude v3.1.18 / Antigravity 2.38.0 compat + agy-powertools #310 0-byte WAL cache normalization)', async () => {
+  const customCss = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.css'), 'utf8');
+  const customJs = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
+  const i18nJson = JSON.parse(fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'core', 'i18n.json'), 'utf8'));
+  const suiteJs = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite.js'), 'utf8');
+
+  // 1. Antigravity 2.38.0 CSS & i18n compatibility
+  assert.match(customCss, /--shell-canvas:\s*#F9F9F8/);
+  assert.match(customCss, /--shell-canvas:\s*#191918/);
+  assert.match(customCss, /\.agy-floating-composer-expanded \.surface-composer > \.surface-composer-card/);
+  assert.match(customCss, /html:not\(\[data-ag-native-theme="1"\]\) body\[data-agy-font\]/);
+  assert.equal(i18nJson['Conversation width'], '对话面板宽度');
+  assert.equal(i18nJson['Banked Resets'], '预存重置次数');
+  assert.equal(i18nJson['Typeface'], '界面字体');
+
+  // 2. Antigravity 2.38.0 model popover props, footnote, floating composer & menu guards
+  assert.match(customJs, /'groupedModels', 'modelListFootnote', 'hidePlanAndUsage', 'hasModelIcons'/);
+  assert.match(customJs, /data-ag-cm-footnote="1"/);
+  assert.match(customJs, /aux-pane-floating-composer"\]\[data-mode="expanded"/);
+  assert.match(customJs, /bottom-terminal-panel/);
+  assert.match(suiteJs, /aux-pane-floating-composer"\]\[data-mode="expanded"/);
+
+  // 3. Clean-Room #310: missing WAL and 0-byte WAL must produce identical cache signature
+  const { getDbSignature } = await import(
+    pathToFileURL(path.join(REPO, 'vendor', 'anti-claude', 'core', 'telemetry-engine.mjs')).href
+  );
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-t52-wal-'));
+  try {
+    const dbPath = path.join(tmpDir, 'state.vscdb');
+    fs.writeFileSync(dbPath, Buffer.from('sqlite-stub-header'));
+    const sigMissing = getDbSignature(dbPath);
+    assert.ok(sigMissing && sigMissing.sig.endsWith('|0:0'));
+
+    // Create a 0-byte -wal file with a future mtime: must normalize to the exact same stamp
+    const walPath = `${dbPath}-wal`;
+    fs.writeFileSync(walPath, Buffer.alloc(0));
+    const futureSec = Math.floor(Date.now() / 1000) + 120;
+    fs.utimesSync(walPath, futureSec, futureSec);
+    const sigZeroWal = getDbSignature(dbPath);
+    assert.equal(sigZeroWal.sig, sigMissing.sig, '0-byte WAL must match missing WAL signature');
+    assert.equal(sigZeroWal.mtimeMs, sigMissing.mtimeMs, '0-byte WAL mtime must not bump db mtimeMs');
+
+    // Once WAL actually holds data (>0 bytes), signature must change immediately
+    fs.writeFileSync(walPath, Buffer.from('real-wal-frame-bytes'));
+    const sigNonEmptyWal = getDbSignature(dbPath);
+    assert.notEqual(sigNonEmptyWal.sig, sigMissing.sig);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 4. Upstream baseline parity
+  const rootUp = fs.readFileSync(path.join(REPO, 'upstream.json'), 'utf8');
+  const pluginUp = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'), 'utf8');
+  assert.equal(rootUp, pluginUp);
+  const up = JSON.parse(rootUp).upstreams;
+  assert.equal(up.antiClaude.baselineTag, 'v3.1.18');
+  assert.equal(up.antiClaude.baselineCommit, '56d96a5');
+  assert.equal(up.agyPowertools.baselineTag, 'v2.20.0-beta.12');
+  assert.equal(up.agyPowertools.baselineCommit, 'f59b9b1');
+});
+
+test('53. Expanded patrol absorption: one-click master toggle, turnEndFold animations, per-turn file cards (no C#), link menu i18n, read-only local Codex quota, async vault & telemetry sinceRev', async () => {
+  // 1. One-click master toggle & link context menu i18n
+  const daemonJs = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'core', 'daemon.mjs'), 'utf8');
+  const runtimeJs = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'core', 'runtime.js'), 'utf8');
+  const customJs = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
+  const customCss = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.css'), 'utf8');
+  const i18nJson = JSON.parse(fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'core', 'i18n.json'), 'utf8'));
+
+  assert.match(daemonJs, /'antiClaudeEnabled'/);
+  assert.match(runtimeJs, /setMasterEnabled:\s*applyRuntimeMasterState/);
+  assert.match(customJs, /function setMasterEnabled/);
+  assert.match(customJs, /onMasterShortcutKeyDown/);
+  assert.match(customJs, /data-ag-cux-master-switch="1"/);
+  assert.equal(i18nJson['Open In'], '打开方式');
+  assert.equal(i18nJson['Built-in Browser (Default)'], '内置浏览器（默认）');
+
+  // 2. Smooth turnEndFold animations + prefers-reduced-motion guard
+  assert.match(customJs, /function animateTurnProcBlocks/);
+  assert.match(customJs, /prefers-reduced-motion: reduce/);
+  assert.match(customCss, /\[data-ag-proc-anim\]/);
+  assert.match(customCss, /@keyframes agProcBarIn/);
+
+  // 3. Clean-Room per-turn file cards + top-layer portal menu (zero C# AV-safe)
+  const wfJs = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite-workflow.js'), 'utf8');
+  const suiteCss = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite.css'), 'utf8');
+  assert.match(wfJs, /turnFileCards:\s*true/);
+  assert.match(wfJs, /function syncTurnFileCards/);
+  assert.match(wfJs, /function openFileCardContextMenu/);
+  assert.doesNotMatch(wfJs, /Win32UiActivator|Add-Type/i);
+  assert.match(suiteCss, /\.ag-ps-turn-files\s*\{/);
+  assert.match(suiteCss, /#ag-ps-file-card-menu\s*\{/);
+  assert.match(customJs, /#ag-ps-file-card-menu, \.ag-ps-turn-files/);
+
+  // 4. Clean-Room opt-in read-only local Codex quota (rollout tail only, never reads auth.json)
+  const { readLocalCodexQuotaReadOnly, createTelemetryEngine } = await import(
+    pathToFileURL(path.join(REPO, 'vendor', 'anti-claude', 'core', 'telemetry-engine.mjs')).href
+  );
+  const tmpCodex = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-t53-codex-'));
+  try {
+    const sessDir = path.join(tmpCodex, 'sessions', '2026', '12', '04');
+    fs.mkdirSync(sessDir, { recursive: true });
+    // Decoy auth.json must never be read or returned
+    fs.writeFileSync(path.join(tmpCodex, 'auth.json'), JSON.stringify({ access_token: 'secret-never-touch' }), 'utf8');
+    const rolloutPath = path.join(sessDir, 'rollout-2026-12-04T10-00-00.jsonl');
+    const reset5h = Math.floor(Date.now() / 1000) + 7200;
+    const reset7d = Math.floor(Date.now() / 1000) + 86400 * 5;
+    fs.writeFileSync(
+      rolloutPath,
+      [
+        JSON.stringify({ type: 'session_meta', payload: { id: 's1' } }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: {
+            type: 'token_count',
+            rate_limits: {
+              primary: { used_percent: 22.5, resets_at: reset5h, window_minutes: 300 },
+              secondary: { used_percent: 15, resets_at: reset7d, window_minutes: 10080 }
+            }
+          }
+        })
+      ].join('\n') + '\n',
+      'utf8'
+    );
+    const cq = readLocalCodexQuotaReadOnly({ codexDirs: [tmpCodex], force: true });
+    assert.equal(cq.ok, true);
+    assert.equal(cq.available, true);
+    assert.equal(cq.primary.remainingPct, 77.5);
+    assert.equal(cq.secondary.remainingPct, 85);
+    assert.ok(!JSON.stringify(cq).includes('secret-never-touch'));
+
+    // Verify telemetry analytics sinceRev short-circuit returns unchanged: true
+    const telEngine = createTelemetryEngine({ homeDir: tmpCodex, stateDir: path.join(tmpCodex, 'state') });
+    const a1 = telEngine.getTelemetryAnalytics({ window: 'today', convDirs: [path.join(tmpCodex, 'empty-convs')] });
+    assert.equal(a1.ok, true);
+    assert.ok(typeof a1.rev === 'string' && a1.rev.length > 0);
+    const a2 = telEngine.getTelemetryAnalytics({ window: 'today', convDirs: [path.join(tmpCodex, 'empty-convs')], sinceRev: a1.rev });
+    assert.equal(a2.ok, true);
+    assert.equal(a2.unchanged, true);
+    assert.equal(a2.rev, a1.rev);
+  } finally {
+    fs.rmSync(tmpCodex, { recursive: true, force: true });
+  }
+
+  // 5. Async non-blocking vault probe & batch inspect + getStatusAsync
+  const { createAccountManager } = await import(
+    pathToFileURL(path.join(REPO, 'plugin', 'server', 'account-manager.mjs')).href
+  );
+  const { createAccountVault } = await import(
+    pathToFileURL(path.join(REPO, 'plugin', 'server', 'account-vault.mjs')).href
+  );
+  const vaultApi = createAccountVault({ platform: 'linux', isWsl: false, runCmd: () => ({ status: 0, stdout: '', stderr: '' }) });
+  assert.equal(typeof vaultApi.probeAsync, 'function');
+  assert.equal(typeof vaultApi.inspectSavedManyAsync, 'function');
+  const tmpAcc = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-t53-acc-'));
+  try {
+    let probeAsyncCalled = 0;
+    let inspectManyAsyncCalled = 0;
+    const mockVault = {
+      probe: () => ({ supported: true, backend: 'mock' }),
+      probeAsync: async () => { probeAsyncCalled += 1; return { ok: true, supported: true, backend: 'mock' }; },
+      inspectActive: () => ({ exists: true, email: 'a@example.com', hashPrefix: 'h1', hasUserScope: true }),
+      saveActiveTo: () => ({ ok: true, hashPrefix: 'h1' }),
+      inspectSaved: () => ({ exists: true, email: 'a@example.com' }),
+      inspectSavedMany: (ids) => Object.fromEntries(ids.map((id) => [id, { exists: true, email: 'a@example.com' }])),
+      inspectSavedManyAsync: async (ids) => {
+        inspectManyAsyncCalled += 1;
+        return Object.fromEntries(ids.map((id) => [id, { exists: true, email: 'a@example.com' }]));
+      }
+    };
+    const mgr = createAccountManager({ stateDir: tmpAcc, vault: mockVault });
+    mgr.setEnabled(true);
+    mgr.captureCurrentAccount({ role: 'primary', alias: 'Main' });
+    const stAsync = await mgr.getStatusAsync({ forceRefresh: true });
+    assert.equal(stAsync.ok, true);
+    assert.equal(probeAsyncCalled, 1);
+    assert.equal(inspectManyAsyncCalled, 1);
+  } finally {
+    fs.rmSync(tmpAcc, { recursive: true, force: true });
+  }
+
+  // 6. Workbench opt-in Codex quota pill defaults OFF
+  const appHtml = fs.readFileSync(path.join(REPO, 'plugin', 'ui', 'app.html'), 'utf8');
+  assert.match(appHtml, /id="btn-tel-codex-quota"/);
+  assert.match(appHtml, /id="tel-codex-quota-pill"/);
+  assert.match(appHtml, /CODEX_QUOTA_PREF_KEY = 'ag_prism_show_codex_quota'/);
+});
+
+test('Test 54: sidebar horizontal-squeeze fix, 3 pixel doll companion sprites, and opt-in sandboxed Codex external subagent', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { PassThrough } = await import('node:stream');
+
+  // 1. Sidebar horizontal-squeeze fix: lift skillsAnchor to vertical navParent direct child + CSS full-width guards
+  const customJs = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
+  const customCss = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.css'), 'utf8');
+  assert.match(customJs, /cs\.flexDirection === 'row'/);
+  assert.match(customJs, /while \(lifted && lifted\.parentElement && lifted\.parentElement !== navParent\)/);
+  assert.match(customCss, /#ag-claude-projects-nav-btn\s*\{[\s\S]*?width:\s*100%\s*!important;[\s\S]*?flex:\s*0 0 auto\s*!important;/);
+  assert.match(customCss, /#ag-claude-projects-drawer\s*\{[\s\S]*?width:\s*100%\s*!important;[\s\S]*?flex:\s*0 0 auto\s*!important;/);
+
+  // 2. Three new interactive pixel-doll companion sprites (spark, phantom, pixelbot) + dolls preset + codex role mapping
+  const prismSuiteJs = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite.js'), 'utf8');
+  assert.match(prismSuiteJs, /const SVG_SPARK =/);
+  assert.match(prismSuiteJs, /const SVG_PHANTOM =/);
+  assert.match(prismSuiteJs, /const SVG_PIXELBOT =/);
+  assert.match(prismSuiteJs, /id:\s*'spark'[\s\S]*?id:\s*'phantom'[\s\S]*?id:\s*'pixelbot'/);
+  assert.match(prismSuiteJs, /styleKey === 'dolls'[\s\S]*?'spark'[\s\S]*?'phantom'[\s\S]*?'pixelbot'/);
+  assert.match(prismSuiteJs, /codex\|external\|sandbox\|worktree\|exec/);
+  assert.match(prismSuiteJs, /data-mascot-style="dolls"/);
+
+  // 3. Opt-in Codex external subagent engine: security boundaries, dual full-access ceiling, mock execution & cancellation
+  const {
+    createCodexSubagentManager,
+    resolveSandboxFlagForPermission,
+    validateCodexTaskCwd,
+    buildCodexExecArgs,
+    wslPathToWindows
+  } = await import(pathToFileURL(path.join(REPO, 'plugin', 'server', 'codex-subagent.mjs')).href);
+
+  assert.equal(wslPathToWindows('/mnt/d/AIWorkspace/projects/demo'), 'D:\\AIWorkspace\\projects\\demo');
+  assert.deepEqual(resolveSandboxFlagForPermission('', { defaultPermission: 'workspace-write', allowFullAccessCeiling: false }), {
+    permission: 'workspace-write',
+    sandboxFlag: 'workspace-write'
+  });
+  assert.throws(
+    () => resolveSandboxFlagForPermission('full-access', { defaultPermission: 'workspace-write', allowFullAccessCeiling: false }),
+    (err) => err && err.code === 'FULL_ACCESS_DENIED'
+  );
+  assert.deepEqual(
+    resolveSandboxFlagForPermission('full-access', { defaultPermission: 'workspace-write', allowFullAccessCeiling: true }),
+    { permission: 'full-access', sandboxFlag: 'danger-full-access' }
+  );
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-t54-codex-'));
+  try {
+    const safeProjectDir = path.join(tmpRoot, 'safe-proj');
+    const fakeCodexCredDir = path.join(tmpRoot, '.codex');
+    const stateDir = path.join(tmpRoot, 'state');
+    fs.mkdirSync(safeProjectDir, { recursive: true });
+    fs.mkdirSync(fakeCodexCredDir, { recursive: true });
+    fs.mkdirSync(stateDir, { recursive: true });
+
+    assert.throws(
+      () => validateCodexTaskCwd(fakeCodexCredDir),
+      (err) => err && err.code === 'SENSITIVE_CWD_BLOCKED'
+    );
+
+    const execArgs = buildCodexExecArgs({
+      cwd: safeProjectDir,
+      sandboxFlag: 'workspace-write',
+      worktree: true,
+      ephemeral: true,
+      model: 'gpt-5.4'
+    });
+    assert.ok(execArgs.includes('--json') && execArgs.includes('--worktree') && execArgs.includes('--ephemeral'));
+    assert.equal(execArgs[execArgs.length - 1], '-', 'Prompt must always be passed via stdin ("-")');
+
+    let capturedStdin = '';
+    let capturedArgs = null;
+    let holdChild = null;
+    const mockSpawn = (cmd, args) => {
+      capturedArgs = { cmd, args };
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      child.stdin = new PassThrough();
+      child.killed = false;
+      child.kill = () => {
+        child.killed = true;
+      };
+      child.stdin.on('data', (buf) => {
+        capturedStdin += buf.toString('utf8');
+      });
+      if (args.includes('read-only')) {
+        // Long-running task to test cancelTask
+        holdChild = child;
+      } else {
+        setTimeout(() => {
+          child.stdout.write(`${JSON.stringify({ type: 'thread.started', thread_id: 'thr_demo_001' })}\n`);
+          child.stdout.write(`${JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'Unit tests passed 100%.' } })}\n`);
+          child.stdout.end();
+          child.stderr.end();
+          child.emit('close', 0, null);
+        }, 15);
+      }
+      return child;
+    };
+
+    const mgr = createCodexSubagentManager({
+      stateDir,
+      defaultRoot: safeProjectDir,
+      platform: 'linux',
+      env: {},
+      spawnImpl: mockSpawn,
+      probeImpl: () => ({ available: true, version: 'codex-cli 0.173.0-mock', mode: 'native', command: 'codex', argsPrefix: [] })
+    });
+
+    // Default OFF: refuse runTask
+    assert.equal(mgr.getConfig().enabled, false);
+    assert.throws(
+      () => mgr.runTask({ prompt: 'Run tests', cwd: safeProjectDir }),
+      (err) => err && err.code === 'CODEX_SUBAGENT_DISABLED'
+    );
+
+    // MCP tools/list dynamic exposure gate: hidden when OFF, visible when ON
+    const srv = createPrismFilesServer({
+      dataDir: path.join(tmpRoot, 'mcp-data'),
+      defaultRoot: safeProjectDir,
+      homeDir: tmpRoot,
+      accountStateDir: stateDir,
+      codexSubagent: mgr
+    });
+    const listOff = await srv.handleRpc({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
+    const namesOff = listOff.result.tools.map((t) => t.name);
+    assert.ok(!namesOff.includes('prism_codex_subagent'), 'prism_codex_subagent must stay hidden while default OFF');
+
+    // Enable via config and verify dynamic exposure
+    mgr.setConfig({ enabled: true, defaultPermission: 'workspace-write', allowFullAccessCeiling: false });
+    const listOn = await srv.handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+    const namesOn = listOn.result.tools.map((t) => t.name);
+    assert.ok(namesOn.includes('prism_codex_subagent'), 'prism_codex_subagent must be exposed when enabled');
+
+    // Full-access rejected when allowFullAccessCeiling is false
+    assert.throws(
+      () => mgr.runTask({ prompt: 'Do full access', cwd: safeProjectDir, permission: 'full-access' }),
+      (err) => err && err.code === 'FULL_ACCESS_DENIED'
+    );
+
+    // Successful run with wait: true
+    const runRes = await mgr.runTask({ prompt: 'Implement helper and run tests', cwd: safeProjectDir, wait: true });
+    assert.equal(runRes.ok, true);
+    assert.equal(runRes.task.status, 'completed');
+    assert.equal(runRes.task.sessionId, 'thr_demo_001');
+    assert.match(runRes.task.output, /Unit tests passed 100%/);
+    assert.match(capturedStdin, /Implement helper and run tests/);
+    assert.ok(capturedArgs && capturedArgs.args.includes('workspace-write'));
+
+    // Async run + cancelTask
+    const bgRes = await mgr.runTask({ prompt: 'Long read-only audit', cwd: safeProjectDir, permission: 'read-only', wait: false });
+    assert.equal(bgRes.ok, true);
+    assert.equal(bgRes.started, true);
+    assert.equal(bgRes.task.status, 'running');
+    const cancelRes = mgr.cancelTask(bgRes.task.id);
+    assert.equal(cancelRes.ok, true);
+    assert.equal(cancelRes.cancelled, true);
+    assert.equal(cancelRes.task.status, 'cancelled');
+    assert.equal(holdChild?.killed, true);
+    srv.close();
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  // 4. Workbench UI wiring for Codex external subagent panel
+  const appHtml = fs.readFileSync(path.join(REPO, 'plugin', 'ui', 'app.html'), 'utf8');
+  assert.match(appHtml, /id="btn-tel-sub-codex"/);
+  assert.match(appHtml, /id="codex-subagent-wrap"/);
+  assert.match(appHtml, /callServerTool\('codex_subagent_status'/);
+  assert.match(appHtml, /callServerTool\('codex_subagent_config'/);
+  assert.match(appHtml, /callServerTool\('codex_subagent_run'/);
+  assert.match(appHtml, /callServerTool\('codex_subagent_cancel'/);
+});
+
 
 

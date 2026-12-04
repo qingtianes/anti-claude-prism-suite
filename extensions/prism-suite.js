@@ -1,5 +1,5 @@
 /* ============================================================================
- * Anti-Claude Prism Suite v1.2.0 (Clean-Room Original, MIT)
+ * Anti-Claude Prism Suite v1.3.0 (Clean-Room Original, MIT)
  * Performance-first architecture:
  *   - Zero document.body MutationObserver (0.0ms typing latency in composer)
  *   - Stream ink observer attaches ONLY to [data-testid="autoscroll-viewport"]
@@ -12,7 +12,7 @@
     try { window.__agPrismSuiteDispose(); } catch {}
   }
 
-  const SUITE_VERSION = '1.2.0';
+  const SUITE_VERSION = '1.3.0';
   const REPO_RELEASES_API = 'https://api.github.com/repos/wushuai0802/anti-claude-prism-suite/releases/latest';
   const REPO_RELEASES_URL = 'https://github.com/wushuai0802/anti-claude-prism-suite/releases/latest';
   const STORAGE_KEY = 'ag_prism_suite_prefs_v1';
@@ -70,7 +70,7 @@
     mascot: boolValidator,
     mascotCountMode: enumValidator(['fixed', 'agents']),
     mascotMinCount: (v) => (Number.isFinite(Number(v)) ? clampMascotMinCount(v) : undefined),
-    mascotStyle: enumValidator(['trio', 'zoo', 'cyber', 'crab', 'cat', 'penguin', 'fox', 'shiba', 'robot', 'owlet', 'axolotl', 'bunny', 'frog', 'chick', 'slime']),
+    mascotStyle: enumValidator(['trio', 'zoo', 'cyber', 'dolls', 'crab', 'cat', 'penguin', 'fox', 'shiba', 'robot', 'owlet', 'axolotl', 'bunny', 'frog', 'chick', 'slime', 'spark', 'phantom', 'pixelbot']),
     mascotRoam: boolValidator,
     mascotVibe: enumValidator(['calm', 'lively']),
     mascotSize: (v) => (Number.isFinite(Number(v)) ? clampMascotSize(v) : undefined),
@@ -793,16 +793,21 @@
         }
       }
       if (!picked) {
+        const floatingExpanded = pool.find(
+          (b) => b.closest && b.closest('[data-testid="aux-pane-floating-composer"][data-mode="expanded"]')
+        );
         const cid = getActiveCascadeId();
+        let mainCidBox = null;
         if (cid) {
           for (const b of pool) {
             const v = b.closest('[data-testid="conversation-view"]');
             if (v && v.getAttribute('data-cascade-id') === cid) {
-              picked = b;
+              mainCidBox = b;
               break;
             }
           }
         }
+        picked = mainCidBox || floatingExpanded || null;
       }
       if (picked) resolved = picked;
     }
@@ -1953,6 +1958,37 @@
     <rect x="3" y="8" width="2" height="2" fill="#334155"/><rect x="7" y="8" width="2" height="2" fill="#334155"/>
   </svg>`;
 
+  const SVG_SPARK = `<svg viewBox="0 0 12 10" width="24" height="20" shape-rendering="crispEdges" aria-hidden="true">
+    <rect x="5" y="0" width="2" height="1" fill="#FDE047"/>
+    <rect x="4" y="1" width="4" height="1" fill="#FACC15"/>
+    <rect x="3" y="2" width="6" height="2" fill="#F97316"/>
+    <rect x="2" y="4" width="8" height="4" fill="#EA580C"/>
+    <rect x="3" y="4" width="6" height="3" fill="#FB923C"/>
+    <rect x="4" y="4" width="1" height="2" fill="#1C1917"/><rect x="7" y="4" width="1" height="2" fill="#1C1917"/>
+    <rect x="4" y="4" width="1" height="1" fill="#FEF9C3"/><rect x="7" y="4" width="1" height="1" fill="#FEF9C3"/>
+    <rect x="3" y="8" width="2" height="2" fill="#C2410C"/><rect x="7" y="8" width="2" height="2" fill="#C2410C"/>
+  </svg>`;
+
+  const SVG_PHANTOM = `<svg viewBox="0 0 12 10" width="24" height="20" shape-rendering="crispEdges" aria-hidden="true">
+    <rect x="4" y="1" width="4" height="1" fill="#E0E7FF"/>
+    <rect x="3" y="2" width="6" height="1" fill="#C7D2FE"/>
+    <rect x="2" y="3" width="8" height="5" fill="#A5B4FC"/>
+    <rect x="3" y="3" width="6" height="4" fill="#EEF2FF"/>
+    <rect x="4" y="4" width="1" height="2" fill="#312E81"/><rect x="7" y="4" width="1" height="2" fill="#312E81"/>
+    <rect x="3" y="6" width="1" height="1" fill="#F472B6"/><rect x="8" y="6" width="1" height="1" fill="#F472B6"/>
+    <rect x="2" y="8" width="2" height="2" fill="#818CF8"/><rect x="5" y="8" width="2" height="2" fill="#818CF8"/><rect x="8" y="8" width="2" height="2" fill="#818CF8"/>
+  </svg>`;
+
+  const SVG_PIXELBOT = `<svg viewBox="0 0 12 10" width="24" height="20" shape-rendering="crispEdges" aria-hidden="true">
+    <rect x="3" y="0" width="1" height="2" fill="#10B981"/><rect x="8" y="0" width="1" height="2" fill="#10B981"/>
+    <rect x="2" y="2" width="8" height="6" fill="#059669"/>
+    <rect x="3" y="3" width="6" height="4" fill="#34D399"/>
+    <rect x="1" y="4" width="1" height="3" fill="#047857"/><rect x="10" y="4" width="1" height="3" fill="#047857"/>
+    <rect x="4" y="4" width="1" height="2" fill="#022C22"/><rect x="7" y="4" width="1" height="2" fill="#022C22"/>
+    <rect x="5" y="6" width="2" height="1" fill="#A7F3D0"/>
+    <rect x="3" y="8" width="2" height="2" fill="#065F46"/><rect x="7" y="8" width="2" height="2" fill="#065F46"/>
+  </svg>`;
+
   const SPRITE_CATALOG = [
     { id: 'crab', name: '橘蟹', emoji: '🦀', svg: SVG_CRAB, lines: ['钳子蓄力，缓存命中稳稳的 ✨', '横行无阻，构建一遍过 🦀', '主控钳就位，Token 省到极致！'] },
     { id: 'cat', name: '紫猫', emoji: '🐱', svg: SVG_CAT, lines: ['喵～零重排丝滑如猫步 🐾', '踩踩键盘，灵感自动补全 ✨', '呼噜呼噜，空闲稳稳 0fps 💤'] },
@@ -1965,7 +2001,10 @@
     { id: 'penguin', name: 'WSL 企鹅', emoji: '🐧', svg: SVG_PENGUIN, lines: ['WSL 跨盘路径已就绪，丝滑互通 🐧', 'Linux 内核级冷静，零挂起秒回 ❄️', '拍拍雪白肚皮，终端命令稳稳落地 ⚡'] },
     { id: 'owlet', name: '博学猫头鹰', emoji: '🦉', svg: SVG_OWLET, lines: ['琥珀大眼交叉二审，逻辑严丝合缝 🦉', '架构全貌尽收眼底，零盲区 ✨', '咕咕～边界条件全部核验完毕 📚'] },
     { id: 'axolotl', name: '霓虹六角恐龙', emoji: '🦎', svg: SVG_AXOLOTL, lines: ['六角外鳃接收灵感电波中 🌈', '微动效丝滑再生，像素级治愈 ✨', '保持微笑，复杂交互也能很轻盈 💖'] },
-    { id: 'robot', name: '棱镜小机甲', emoji: '🤖', svg: SVG_ROBOT, lines: ['小天线满格，多模型协同在线 🤖', 'GPU 合成层引擎全开，空闲 0fps ⚡', '棱镜光谱校准完成，随时出击 🔷'] }
+    { id: 'robot', name: '棱镜小机甲', emoji: '🤖', svg: SVG_ROBOT, lines: ['小天线满格，多模型协同在线 🤖', 'GPU 合成层引擎全开，空闲 0fps ⚡', '棱镜光谱校准完成，随时出击 🔷'] },
+    { id: 'spark', name: '琥珀火灵', emoji: '🔥', svg: SVG_SPARK, lines: ['火苗蓄能中，编译热力全开 🔥', '全速奔跑不掉帧，灵感啪啪冒火花 ✨', '温暖守护深夜长任务，绝不掉链子 🚀'] },
+    { id: 'phantom', name: '星云幽灵', emoji: '👻', svg: SVG_PHANTOM, lines: ['飘过后台静默巡检，零打扰 👻', '无人值守自动返航就绪 ✨', '轻轻飘浮 0fps，节能又安心 🌙'] },
+    { id: 'pixelbot', name: '翡翠像素偶', emoji: '👾', svg: SVG_PIXELBOT, lines: ['外部 Codex 频道联动待命 👾', '沙箱隔离就位，零耗主池额度 ⚡', '复古像素能量满格，代码一次跑通 ✅'] }
   ];
   const SPRITE_BY_ID = Object.fromEntries(SPRITE_CATALOG.map((s) => [s.id, s]));
   const SPRITE_POOL = SPRITE_CATALOG.map((s) => s.svg);
@@ -2003,7 +2042,8 @@
     { re: /ui|ux|frontend|css|design|motion|canvas|svg|workbench|theme|visual|前端|界面/i, ids: ['bunny', 'axolotl', 'cat'] },
     { re: /review|audit|security|verify|qa|test|check|guard|safe|审计|审查|安全|测试/i, ids: ['owlet', 'shiba'] },
     { re: /research|search|explore|doc|read|analy|investigat|radar|upstream|调研|检索|分析/i, ids: ['fox', 'owlet'] },
-    { re: /mcp|hub|model|council|bridge|browser|api|proto|rpc|swarm|模型|会诊/i, ids: ['robot', 'slime', 'chick'] }
+    { re: /codex|external|sandbox|worktree|exec/i, ids: ['pixelbot', 'spark', 'robot'] },
+    { re: /mcp|hub|model|council|bridge|browser|api|proto|rpc|swarm|模型|会诊/i, ids: ['robot', 'slime', 'chick', 'phantom'] }
   ];
 
   function pickDistinctSpriteSpec(preferredIds, fallbackSeed, usedIds) {
@@ -2136,6 +2176,12 @@
         makeFixedMascotEntry('fixed:robot', 'robot', '棱镜小机甲', busy),
         makeFixedMascotEntry('fixed:owlet', 'owlet', '博学猫头鹰', busy),
         makeFixedMascotEntry('fixed:axolotl', 'axolotl', '霓虹六角恐龙', busy)
+      ];
+    } else if (styleKey === 'dolls') {
+      fixedItems = [
+        makeFixedMascotEntry('fixed:spark', 'spark', '琥珀火灵', busy),
+        makeFixedMascotEntry('fixed:phantom', 'phantom', '星云幽灵', busy),
+        makeFixedMascotEntry('fixed:pixelbot', 'pixelbot', '翡翠像素偶', busy)
       ];
     } else {
       fixedItems = [
@@ -5876,6 +5922,7 @@
                             <button type="button" class="ag-ps-seg-btn" data-mascot-style="trio" data-selected="${prefs.mascotStyle === 'trio' ? '1' : '0'}">三萌</button>
                             <button type="button" class="ag-ps-seg-btn" data-mascot-style="zoo" data-selected="${prefs.mascotStyle === 'zoo' ? '1' : '0'}">萌宠队</button>
                             <button type="button" class="ag-ps-seg-btn" data-mascot-style="cyber" data-selected="${prefs.mascotStyle === 'cyber' ? '1' : '0'}">极客队</button>
+                            <button type="button" class="ag-ps-seg-btn" data-mascot-style="dolls" data-selected="${prefs.mascotStyle === 'dolls' ? '1' : '0'}">像素偶</button>
                             <button type="button" class="ag-ps-seg-btn" data-mascot-style="crab" data-selected="${prefs.mascotStyle === 'crab' ? '1' : '0'}">橘蟹</button>
                             <button type="button" class="ag-ps-seg-btn" data-mascot-style="cat" data-selected="${prefs.mascotStyle === 'cat' ? '1' : '0'}">紫猫</button>
                             <button type="button" class="ag-ps-seg-btn" data-mascot-style="penguin" data-selected="${prefs.mascotStyle === 'penguin' ? '1' : '0'}">企鹅</button>

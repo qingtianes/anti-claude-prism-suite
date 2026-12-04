@@ -129,10 +129,10 @@ html,
 body,
 body[data-agy-theme],
 body[data-agy-theme] :where(.font-sans),
-body[data-agy-font],
-body[data-agy-font="google-sans"],
-body[data-agy-font="inter"],
-body[data-agy-font] :where(.font-sans),
+html:not([data-ag-native-theme="1"]) body[data-agy-font],
+html:not([data-ag-native-theme="1"]) body[data-agy-font="google-sans"],
+html:not([data-ag-native-theme="1"]) body[data-agy-font="inter"],
+html:not([data-ag-native-theme="1"]) body[data-agy-font] :where(.font-sans),
 .pdf-sdk-root {
   --vscode-font-family: var(--ag-sans-stack) !important;
   --editor-font-family: 'SF Mono', 'Anthropic Mono', 'Anthropic Mono Web', Menlo, Consolas, 'PingFang SC', 'Microsoft YaHei UI', ui-monospace, monospace !important;
@@ -433,6 +433,7 @@ html:not([data-ag-native-theme="1"]):not([data-ag-theme-mode="dark"])[data-ag-pr
 
   --sidebar: #F9F9F8 !important;
   --shell: #F9F9F8 !important;
+  --shell-canvas: #F9F9F8 !important;
   --vscode-sideBar-background: #F9F9F8 !important;
   --sidebar-secondary: #EFEFED !important;
   --sidebar-muted: #F4F4F2 !important;
@@ -514,6 +515,7 @@ html:not([data-ag-native-theme="1"])[data-ag-preset] body[data-agy-theme].dark {
   --placeholder: #72716C !important;
 
   --shell: #191918 !important;
+  --shell-canvas: #191918 !important;
   --sidebar: #191918 !important;
   --vscode-sideBar-background: #191918 !important;
   --sidebar-secondary: #2F2F2D !important;
@@ -674,8 +676,8 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) :is(#antigravity\.agentSid
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.34) !important;
 }
 
-body[data-agy-theme][data-newux-theme="onyx"] .surface-composer > .surface-composer-card,
-body[data-agy-theme][data-newux-theme="onyx"] .surface-composer:focus-within > .surface-composer-card,
+.agy-floating-composer-expanded .surface-composer > .surface-composer-card,
+.agy-floating-composer-expanded .surface-composer:focus-within > .surface-composer-card,
 #antigravity\.agentSidePanelInputBox .surface-composer-card,
 #antigravity\.agentSidePanelInputBox:focus-within .surface-composer-card,
 #antigravity\.agentSidePanelInputBox > div.bg-card:not([data-mention-menu]):not([role="listbox"]),
@@ -3595,6 +3597,22 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) .ag-cux-settings-group {
   border: 1px solid var(--card-border, rgba(255, 255, 255, 0.10)) !important;
 }
 
+[data-ag-cux-master-card="1"] {
+  border-radius: 12px !important;
+  overflow: hidden !important;
+}
+
+html:not([data-ag-theme-mode="dark"]) body:not(.dark) [data-ag-cux-master-card="1"] {
+  background-color: var(--card, #FFFFFF) !important;
+  border: 1px solid rgba(47, 117, 195, 0.28) !important;
+  box-shadow: 0 1px 3px rgba(47, 117, 195, 0.06) !important;
+}
+
+:is(html[data-ag-theme-mode="dark"] body, body.dark) [data-ag-cux-master-card="1"] {
+  background-color: var(--card, #2A2A28) !important;
+  border: 1px solid rgba(47, 113, 227, 0.34) !important;
+}
+
 .ag-cux-settings-row {
   display: flex !important;
   align-items: center !important;
@@ -3765,6 +3783,12 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) .ag-cux-seg-btn[aria-check
 /* ============================================================================
  * 10. Claude-Style Projects Workspace & Pure-Local Context Modal
  * ============================================================================ */
+#ag-claude-projects-nav-btn {
+  width: 100% !important;
+  flex: 0 0 auto !important;
+  box-sizing: border-box !important;
+}
+
 #ag-claude-projects-nav-btn[data-active="true"] {
   background-color: #EFEFED !important;
   color: #191918 !important;
@@ -3820,6 +3844,8 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) .ag-cux-seg-btn[aria-check
 
 #ag-claude-projects-drawer {
   display: none;
+  width: 100% !important;
+  flex: 0 0 auto !important;
   margin-top: 2px !important;
   padding: 4px !important;
   border-radius: 10px !important;
@@ -8078,8 +8104,41 @@ button[data-ag-archived-restore-btn="1"]::before {
 }
 
 /* Codex-style end-of-turn process fold (when claudeUxTurnEndFold is enabled) */
-[data-ag-proc-hidden="true"] {
+[data-ag-proc-hidden="true"]:not([data-ag-proc-anim]) {
   display: none !important;
+}
+
+[data-ag-proc-anim] {
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+  will-change: height, opacity, margin-top, margin-bottom, padding-top, padding-bottom, transform;
+  transition:
+    height 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-top 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-bottom 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding-top 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding-bottom 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease-out;
+}
+
+[data-ag-proc-anim="collapsing"] {
+  pointer-events: none !important;
+}
+
+@keyframes agProcBarIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ag-turn-proc-bar[data-ag-proc-bar-enter="1"] {
+  animation: agProcBarIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .ag-turn-proc-bar {
@@ -8124,7 +8183,17 @@ button[data-ag-archived-restore-btn="1"]::before {
   width: 12px;
   height: 12px;
   flex-shrink: 0;
-  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-ag-proc-anim],
+  .ag-turn-proc-bar svg {
+    transition: none !important;
+  }
+  .ag-turn-proc-bar[data-ag-proc-bar-enter="1"] {
+    animation: none !important;
+  }
 }
 
 .ag-turn-proc-bar[aria-expanded="true"] svg {

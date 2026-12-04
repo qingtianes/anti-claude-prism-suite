@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 export const ACTIVE_WIN_TARGET = 'gemini:antigravity';
 export const PRISM_WIN_PREFIX = 'prism-suite:account:';
@@ -764,6 +764,101 @@ export function createAccountVault(options = {}) {
     throw Object.assign(new Error('Windows 凭据管理器批量响应格式异常'), { code: 'VAULT_COMMAND_FAILED' });
   }
 
+  function runCmdAsync(cmd, args, { input = '', timeoutMs = 20000, cwd, env } = {}) {
+    if (typeof opts.runCmd === 'function') {
+      return Promise.resolve(runCmd(cmd, args, { input, timeoutMs, cwd, env }));
+    }
+    return new Promise((resolve) => {
+      let stdout = '';
+      let stderr = '';
+      let settled = false;
+      let timer = null;
+      let child = null;
+      const done = (payload) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        resolve(payload);
+      };
+      try {
+        child = spawn(cmd, args, {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
+          cwd,
+          env
+        });
+      } catch (err) {
+        done({ status: -1, signal: null, stdout: '', stderr: String(err?.message || err) });
+        return;
+      }
+      timer = setTimeout(() => {
+        try { child.kill('SIGKILL'); } catch {}
+        done({ status: null, signal: 'SIGTERM', stdout, stderr: stderr || 'command_timeout' });
+      }, Math.max(1000, Number(timeoutMs) || 20000));
+      child.stdout?.on('data', (c) => { stdout += String(c); });
+      child.stderr?.on('data', (c) => { stderr += String(c); });
+      child.on('error', (err) => {
+        done({ status: -1, signal: null, stdout, stderr: String(err?.message || err) });
+      });
+      child.on('close', (code, signal) => {
+        done({ status: code, signal, stdout, stderr });
+      });
+      try {
+        if (input) child.stdin?.write(input, 'utf8');
+        child.stdin?.end();
+      } catch {}
+    });
+  }
+
+  async function invokeWinCredAsync(payload) {
+    const psExe = resolvePowerShellExe(isWsl);
+    const jsonIn = JSON.stringify(payload);
+    const execCwd = resolveSafeExecCwd({ isWsl, platform, homeDir });
+    const execEnv = resolveWslInteropEnv(process.env, isWsl);
+    const res = await runCmdAsync(
+      psExe,
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', PS_ENCODED_SCRIPT],
+      { input: jsonIn, timeoutMs: 20000, cwd: execCwd, env: execEnv }
+    );
+    if (res.status !== 0) {
+      if (isConstrainedLanguageError(res.stderr, res.stdout)) {
+        throw Object.assign(new Error(CONSTRAINED_LANGUAGE_DIAG_ZH), {
+          code: 'VAULT_COMMAND_FAILED',
+          reason: 'CONSTRAINED_LANGUAGE',
+          constrainedLanguage: true
+        });
+      }
+      const safeMsg = cleanPowerShellError(res.stderr, res.stdout, res.status, res.signal);
+      throw Object.assign(new Error(`Windows 凭据管理器调用失败: ${safeMsg.slice(0, 180)}`), {
+        code: 'VAULT_COMMAND_FAILED'
+      });
+    }
+    const line = String(res.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || '{}';
+    const parsed = JSON.parse(line);
+    if (parsed && parsed.ok === false && parsed.code === 'CONSTRAINED_LANGUAGE') {
+      throw Object.assign(new Error(CONSTRAINED_LANGUAGE_DIAG_ZH), {
+        code: 'VAULT_COMMAND_FAILED',
+        reason: 'CONSTRAINED_LANGUAGE',
+        constrainedLanguage: true
+      });
+    }
+    return parsed;
+  }
+
+  async function invokeWinCredBatchAsync(ops) {
+    const list = Array.isArray(ops) ? ops : [];
+    if (!list.length) return [];
+    if (!allowBatch) {
+      const out = [];
+      for (const item of list) out.push(await invokeWinCredAsync(item));
+      return out;
+    }
+    const res = await invokeWinCredAsync({ op: 'batch', ops: list });
+    if (Array.isArray(res?.results)) return res.results;
+    if (res?.results && typeof res.results === 'object') return [res.results];
+    throw Object.assign(new Error('Windows 凭据管理器批量响应格式异常'), { code: 'VAULT_COMMAND_FAILED' });
+  }
+
   function readWinCredBuffer(target) {
     const res = invokeWinCred({ op: 'read', target });
     if (!res.found) return null;
@@ -1023,6 +1118,40 @@ export function createAccountVault(options = {}) {
     }
   }
 
+  async function probeAsync({ force = false } = {}) {
+    if (!backendInfo.supported) {
+      return { ok: false, ...backendInfo, error: '当前操作系统不支持原生凭据库' };
+    }
+    const now = Date.now();
+    if (!force && probeCache && probeCache.value?.ok && now < probeCache.expiresAt) {
+      return { ...probeCache.value };
+    }
+    try {
+      if (backendInfo.backend === 'win32-credman' || backendInfo.backend === 'wsl-wincred') {
+        await invokeWinCredAsync({ op: 'probe' });
+      } else if (backendInfo.backend === 'darwin-keychain') {
+        await runCmdAsync('security', ['-h'], { timeoutMs: 5000 });
+      } else if (backendInfo.backend === 'linux-secret-service') {
+        await runCmdAsync('secret-tool', ['--help'], { timeoutMs: 5000 });
+      }
+      const res = {
+        ok: true,
+        ...backendInfo,
+        note: '隔离命名空间生效，绝不读写会话 SQLite / brain / memory。'
+      };
+      probeCache = { value: res, expiresAt: Date.now() + PROBE_TTL_MS };
+      return { ...res };
+    } catch (err) {
+      probeCache = null;
+      return {
+        ok: false,
+        ...backendInfo,
+        ...(err?.constrainedLanguage ? { constrainedLanguage: true, reason: 'CONSTRAINED_LANGUAGE' } : {}),
+        error: String(err?.message || err)
+      };
+    }
+  }
+
   function inspectActive() {
     const raw = readActiveRaw();
     if (!raw.exists || !raw.buf) {
@@ -1154,6 +1283,61 @@ export function createAccountVault(options = {}) {
       out[cleanId] = inspectSaved(cleanId, { force });
     }
     return out;
+  }
+
+  async function inspectSavedManyAsync(accountIds = [], { force = false } = {}) {
+    const ids = Array.isArray(accountIds) ? accountIds.map((id) => sanitizeAccountId(id)) : [];
+    const out = {};
+    if (!ids.length) return out;
+    const now = Date.now();
+    const missingIds = [];
+    for (const cleanId of ids) {
+      if (!force) {
+        const cached = savedMetaCache.get(cleanId);
+        if (cached && cached.rev === savedCacheRev && now < cached.expiresAt) {
+          out[cleanId] = { ...cached.value };
+          continue;
+        }
+      }
+      missingIds.push(cleanId);
+    }
+    if (!missingIds.length) return out;
+
+    const reqRev = savedCacheRev;
+    if (backendInfo.backend === 'win32-credman' || backendInfo.backend === 'wsl-wincred') {
+      const ops = missingIds.map((id) => ({ op: 'read', target: savedTargetName(id) }));
+      const results = await invokeWinCredBatchAsync(ops);
+      for (let i = 0; i < missingIds.length; i++) {
+        const cleanId = missingIds[i];
+        const r = results[i];
+        if (!r || !r.found) {
+          const emptyMeta = { ok: true, exists: false, accountId: cleanId, email: '', hashPrefix: '', refreshHash: '', byteLength: 0, backend: backendInfo.backend };
+          out[cleanId] = emptyMeta;
+          if (reqRev === savedCacheRev) updateSavedCacheEntry(cleanId, emptyMeta);
+          continue;
+        }
+        const buf = Buffer.from(String(r.blobB64 || ''), 'base64');
+        try {
+          const parsedMeta = extractCredentialMeta(buf);
+          const meta = {
+            ok: true,
+            exists: true,
+            accountId: cleanId,
+            email: parsedMeta.email,
+            hashPrefix: fingerprintBuffer(buf),
+            refreshHash: parsedMeta.refreshHash,
+            byteLength: buf.length,
+            backend: backendInfo.backend
+          };
+          out[cleanId] = meta;
+          if (reqRev === savedCacheRev) updateSavedCacheEntry(cleanId, meta);
+        } finally {
+          buf.fill(0);
+        }
+      }
+      return out;
+    }
+    return inspectSavedMany(accountIds, { force });
   }
 
   function saveActiveTo(accountId, { expectedEmail = '' } = {}) {
@@ -1484,10 +1668,12 @@ export function createAccountVault(options = {}) {
   return {
     backendInfo,
     probe,
+    probeAsync,
     invalidateCache,
     inspectActive,
     inspectSaved,
     inspectSavedMany,
+    inspectSavedManyAsync,
     saveActiveTo,
     swapActiveFromSaved,
     activateSaved: swapActiveFromSaved,

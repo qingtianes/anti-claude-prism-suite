@@ -1,5 +1,5 @@
 /* ============================================================================
- * Anti-Claude Prism Suite v1.2.0 — Workflow & i18n Module (Clean-Room, MIT)
+ * Anti-Claude Prism Suite v1.3.0 — Workflow & i18n Module (Clean-Room, MIT)
  * Zero external dependencies. Joins Frozen Bus v4 safely regardless of load order.
  *
  * Features:
@@ -45,7 +45,8 @@
     i18nExtraMode: 'off',
     inlineEditHelper: true,
     sessionFork: true,
-    promptEnhancer: true
+    promptEnhancer: true,
+    turnFileCards: true
   });
 
   const VALID_I18N_MODES = new Set(['off', 'zh-CN', 'zh-TW', 'en']);
@@ -3429,6 +3430,275 @@
       }
     }
 
+    /* ========================================================================
+     * 6.5 Clean-Room Per-Turn Aggregated File Cards & Top-Layer Context Menu
+     *     (Zero C# / AV-safe: reuses daemon revealInOsFileManager + WSL mapping)
+     * ======================================================================== */
+    const turnFileCardSigMap = new WeakMap();
+    const turnFileCardExpandedSet = new WeakSet();
+    let activeFileCardMenu = null;
+    let activeFileCardMenuAc = null;
+
+    function closeFileCardContextMenu() {
+      if (activeFileCardMenuAc) {
+        try { activeFileCardMenuAc.abort(); } catch {}
+        activeFileCardMenuAc = null;
+      }
+      if (activeFileCardMenu) {
+        try { activeFileCardMenu.remove(); } catch {}
+        activeFileCardMenu = null;
+      }
+    }
+    addCleanup(closeFileCardContextMenu);
+
+    function cleanupAllTurnFileCards() {
+      closeFileCardContextMenu();
+      document.querySelectorAll('.ag-ps-turn-files').forEach((el) => {
+        try { el.remove(); } catch {}
+      });
+    }
+    addCleanup(cleanupAllTurnFileCards);
+
+    function getFileExtGlyph(fileName) {
+      const ext = String(fileName || '').toLowerCase().split('.').pop() || '';
+      if (['js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'go', 'rs', 'cs', 'java', 'cpp', 'c', 'sh', 'ps1'].includes(ext)) return '📄';
+      if (['json', 'yaml', 'yml', 'toml', 'ini', 'env', 'xml'].includes(ext)) return '⚙️';
+      if (['md', 'txt', 'rst', 'pdf', 'doc', 'docx'].includes(ext)) return '📝';
+      if (['css', 'scss', 'less', 'html', 'svg'].includes(ext)) return '🎨';
+      if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'ico'].includes(ext)) return '🖼️';
+      if (['zip', 'tar', 'gz', '7z', 'exe', 'msi'].includes(ext)) return '📦';
+      return '📎';
+    }
+
+    function revealFileCardTarget(targetPath) {
+      const clean = String(targetPath || '').trim();
+      if (!clean) return;
+      if (typeof window.__agProjectCall === 'function') {
+        const wslDistro = typeof detectWslDistroFromDom === 'function' ? detectWslDistroFromDom() : '';
+        window.__agProjectCall('revealInOsFileManager', { targetPath: clean, wslDistro }, 6000)
+          .then((res) => {
+            if (res && res.ok) {
+              safeToast('已在系统文件管理器中定位');
+            } else if (window.electronNative && typeof window.electronNative.revealInFilePicker === 'function') {
+              try { void window.electronNative.revealInFilePicker(clean); } catch {}
+            } else {
+              safeToast(res?.error || '未能打开文件所在位置');
+            }
+          })
+          .catch(() => {
+            if (window.electronNative && typeof window.electronNative.revealInFilePicker === 'function') {
+              try { void window.electronNative.revealInFilePicker(clean); } catch {}
+            }
+          });
+      } else if (window.electronNative && typeof window.electronNative.revealInFilePicker === 'function') {
+        try { void window.electronNative.revealInFilePicker(clean); } catch {}
+      }
+    }
+
+    function openFileCardContextMenu(item, clientX, clientY) {
+      closeFileCardContextMenu();
+      if (!document.body || !item || !item.path) return;
+      activeFileCardMenuAc = new AbortController();
+      const msig = activeFileCardMenuAc.signal;
+      const menu = document.createElement('div');
+      menu.id = 'ag-ps-file-card-menu';
+      menu.setAttribute('role', 'menu');
+      menu.setAttribute('data-ag-i18n-ignore', '1');
+
+      const meta = document.createElement('div');
+      meta.className = 'ag-ps-img-menu-meta';
+      meta.textContent = item.name + (item.hash ? ` (${item.hash})` : '');
+      meta.title = item.path;
+      menu.appendChild(meta);
+
+      const sep = document.createElement('div');
+      sep.className = 'ag-ps-img-menu-sep';
+      menu.appendChild(sep);
+
+      const menuActions = [
+        {
+          ico: '📂',
+          label: '在文件资源管理器中定位',
+          run: () => revealFileCardTarget(item.path)
+        },
+        {
+          ico: '📋',
+          label: '复制完整路径',
+          run: () => {
+            writeClipboardText(item.path).then((ok) => safeToast(ok ? '已复制完整路径' : '复制失败'));
+          }
+        },
+        {
+          ico: '📝',
+          label: '复制文件名',
+          run: () => {
+            writeClipboardText(item.name).then((ok) => safeToast(ok ? `已复制 ${item.name}` : '复制失败'));
+          }
+        },
+        {
+          ico: '✦',
+          label: '在 Prism 文件工作台查看',
+          run: () => {
+            if (typeof bus.openWorkbench === 'function') bus.openWorkbench('files');
+          }
+        }
+      ];
+
+      for (const act of menuActions) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ag-ps-img-menu-item';
+        btn.setAttribute('role', 'menuitem');
+        btn.innerHTML = `<span class="ag-ps-img-menu-ico">${act.ico}</span><span>${act.label}</span>`;
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          closeFileCardContextMenu();
+          act.run();
+        }, { signal: msig });
+        menu.appendChild(btn);
+      }
+
+      menu.style.visibility = 'hidden';
+      document.body.appendChild(menu);
+      const mr = menu.getBoundingClientRect();
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const left = Math.max(8, Math.min(vw - mr.width - 8, Math.round(clientX)));
+      const top = Math.max(8, Math.min(vh - mr.height - 8, Math.round(clientY)));
+      menu.style.left = `${left}px`;
+      menu.style.top = `${top}px`;
+      menu.style.visibility = 'visible';
+      activeFileCardMenu = menu;
+
+      document.addEventListener('pointerdown', (ev) => {
+        if (!activeFileCardMenu || !activeFileCardMenu.contains(ev.target)) {
+          closeFileCardContextMenu();
+        }
+      }, { capture: true, signal: msig });
+      document.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') {
+          ev.stopPropagation();
+          closeFileCardContextMenu();
+        }
+      }, { capture: true, signal: msig });
+      window.addEventListener('blur', closeFileCardContextMenu, { signal: msig });
+    }
+
+    function collectTurnReferencedFiles(turnEl) {
+      if (!turnEl) return [];
+      const links = turnEl.querySelectorAll('a[href^="file://"]');
+      if (!links.length) return [];
+      const seen = new Map();
+      const out = [];
+      for (let i = 0; i < links.length; i++) {
+        const a = links[i];
+        if (!a || a.closest('.ag-ps-turn-files, .ag-ps-turn-actions')) continue;
+        const href = String(a.getAttribute('href') || '').trim();
+        const hashIdx = href.indexOf('#');
+        const baseUri = hashIdx >= 0 ? href.slice(0, hashIdx) : href;
+        const hash = hashIdx >= 0 ? href.slice(hashIdx + 1).slice(0, 24) : '';
+        const localPath = decodeFileUriToPath(baseUri);
+        if (!localPath) continue;
+        const normKey = localPath.replace(/\\/g, '/').toLowerCase();
+        if (seen.has(normKey)) continue;
+        const parts = localPath.replace(/\\/g, '/').split('/').filter(Boolean);
+        const name = parts[parts.length - 1] || localPath;
+        if (!name || name.length > 140) continue;
+        const rec = { path: localPath, name, hash, href, anchorEl: a };
+        seen.set(normKey, rec);
+        out.push(rec);
+        if (out.length >= 12) break;
+      }
+      return out;
+    }
+
+    function syncTurnFileCards(force = false) {
+      if (disposed || document.hidden) return;
+      const p = getPrefs();
+      if (p.turnFileCards === false) {
+        if (document.querySelector('.ag-ps-turn-files')) cleanupAllTurnFileCards();
+        return;
+      }
+      const turns = document.querySelectorAll('[data-testid="agent-response"]');
+      if (!turns.length) return;
+      const busy = typeof bus.isBusy === 'function' && bus.isBusy();
+      const limit = busy ? Math.max(0, turns.length - 1) : turns.length;
+
+      for (let i = 0; i < limit; i++) {
+        const turnEl = turns[i];
+        if (!turnEl || !turnEl.isConnected) continue;
+        const files = collectTurnReferencedFiles(turnEl);
+        const isExpanded = turnFileCardExpandedSet.has(turnEl);
+        const sig = `${files.length}:${isExpanded ? 1 : 0}:${files.map((f) => f.path).join('|')}`;
+        const existingBar = turnEl.querySelector(':scope > .ag-ps-turn-files, .ag-ps-turn-files');
+        if (!files.length) {
+          if (existingBar) existingBar.remove();
+          turnFileCardSigMap.delete(turnEl);
+          continue;
+        }
+        if (!force && existingBar && turnFileCardSigMap.get(turnEl) === sig) {
+          continue;
+        }
+        turnFileCardSigMap.set(turnEl, sig);
+        if (existingBar) existingBar.remove();
+
+        const bar = document.createElement('div');
+        bar.className = 'ag-ps-turn-files';
+        bar.setAttribute('data-ag-i18n-ignore', '1');
+        bar.setAttribute('role', 'group');
+        bar.setAttribute('aria-label', `本轮引用文件 (${files.length})`);
+
+        const head = document.createElement('span');
+        head.className = 'ag-ps-turn-files-label';
+        head.textContent = `📎 本轮文件 (${files.length})`;
+        bar.appendChild(head);
+
+        const maxVisible = isExpanded ? files.length : 5;
+        for (let j = 0; j < Math.min(files.length, maxVisible); j++) {
+          const item = files[j];
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'ag-ps-turn-file-chip';
+          chip.title = `${item.path}\n左键打开 · 右键定位/复制路径`;
+          chip.innerHTML = `<span class="ag-ps-turn-file-ico" aria-hidden="true">${getFileExtGlyph(item.name)}</span><span class="ag-ps-turn-file-name"></span>`;
+          const nameSpan = chip.querySelector('.ag-ps-turn-file-name');
+          if (nameSpan) nameSpan.textContent = item.name;
+          chip.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (item.anchorEl && item.anchorEl.isConnected) {
+              try { item.anchorEl.click(); return; } catch {}
+            }
+            revealFileCardTarget(item.path);
+          });
+          chip.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openFileCardContextMenu(item, e.clientX, e.clientY);
+          });
+          bar.appendChild(chip);
+        }
+
+        if (files.length > 5) {
+          const toggleBtn = document.createElement('button');
+          toggleBtn.type = 'button';
+          toggleBtn.className = 'ag-ps-turn-file-more';
+          toggleBtn.textContent = isExpanded ? '收起' : `+${files.length - 5} 更多`;
+          toggleBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (turnFileCardExpandedSet.has(turnEl)) turnFileCardExpandedSet.delete(turnEl);
+            else turnFileCardExpandedSet.add(turnEl);
+            syncTurnFileCards(true);
+          });
+          bar.appendChild(toggleBtn);
+        }
+
+        const hostBody = turnEl.querySelector(':scope > h6')?.nextElementSibling || turnEl;
+        hostBody.appendChild(bar);
+      }
+    }
+
     function syncTurnActionBars(force = false) {
       if (disposed || document.hidden) return;
       const p = getPrefs();
@@ -4382,6 +4652,13 @@
               </div>
               <div class="ag-ps-toggle-row">
                 <div class="ag-ps-toggle-label">
+                  <span>每轮底部聚合文件卡片</span>
+                  <span class="ag-ps-toggle-sub">自动汇总本轮引用/修改文件，右键一键定位或复制路径</span>
+                </div>
+                <button type="button" class="ag-ps-switch" data-wf-toggle="turnFileCards" data-on="${p.turnFileCards !== false ? '1' : '0'}" aria-label="每轮底部聚合文件卡片"></button>
+              </div>
+              <div class="ag-ps-toggle-row">
+                <div class="ag-ps-toggle-label">
                   <span>对话图片右键菜单</span>
                   <span class="ag-ps-toggle-sub">右键图片一键引用到提问、复制或保存</span>
                 </div>
@@ -4499,19 +4776,24 @@
             syncComposerEnhanceToolbar(true);
             tryConsumePendingForkPrefill();
             syncTurnActionBars();
+            syncTurnFileCards(true);
             runI18nPass();
           } else if (type === 'prefs') {
             if (!getPrefs().imageContextMenu) closeImageMenu();
             if (!getPrefs().inlineEditHelper) closeActiveInlineEditor();
+            if (getPrefs().turnFileCards === false) cleanupAllTurnFileCards();
             syncComposerEnhanceToolbar(true);
             syncTurnActionBars(true);
+            syncTurnFileCards(true);
             runI18nPass();
           } else if (type === 'visibility') {
             if (document.hidden) {
               closeImageMenu();
+              closeFileCardContextMenu();
             } else {
               syncComposerEnhanceToolbar(true);
               syncTurnActionBars(true);
+              syncTurnFileCards(false);
               runI18nPass();
             }
           } else if (type === 'tick') {
@@ -4520,6 +4802,7 @@
             if (pendingForkPrefill) tryConsumePendingForkPrefill();
             if (typeof bus.isTyping === 'function' && bus.isTyping()) return;
             syncTurnActionBars(false);
+            syncTurnFileCards(false);
             runI18nPass();
           }
         })
@@ -4570,6 +4853,7 @@
     // Initial lightweight sync
     syncComposerEnhanceToolbar(true);
     syncTurnActionBars();
+    syncTurnFileCards(true);
     runI18nPass();
 
     function dispose() {

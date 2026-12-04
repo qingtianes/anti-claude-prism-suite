@@ -3225,8 +3225,11 @@
             <div class="seg-toggle" role="tablist" aria-label="监控子视图">
               <button type="button" id="btn-tel-sub-live" class="seg-btn is-active" data-tel-sub="live">⚡ 实时监控</button>
               <button type="button" id="btn-tel-sub-ana" class="seg-btn" data-tel-sub="analytics">📊 用量统计</button>
+              <button type="button" id="btn-tel-sub-codex" class="seg-btn" data-tel-sub="codex" title="安全收敛版 Codex CLI 外部子代理（默认关闭 · 零耗 Antigravity 额度）">🤖 Codex 子代理</button>
             </div>
             <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;">
+              <span id="tel-codex-quota-pill" class="pill" style="display:none;font-size:11px;"></span>
+              <button type="button" id="btn-tel-codex-quota" class="ctrl-btn" title="默认关闭 · 仅只读解析本机 Codex 会话尾部用量，绝不触碰任何认证凭据，与 Google 账号接力完全隔离">Codex 额度</button>
               <button type="button" id="btn-tel-currency" class="ctrl-btn" title="一键切换金额币种：美元 ($) / 人民币 (¥ · 汇率 7.25)">$ / ¥</button>
               <button type="button" id="btn-tel-copy-md" class="ctrl-btn" title="复制当前统计视图的 Markdown 摘要报表">复制 MD</button>
               <button type="button" id="btn-tel-export-csv" class="ctrl-btn" title="导出当前列表或排行榜为 CSV 文件">导出 CSV</button>
@@ -3235,6 +3238,9 @@
           </div>
           <div id="telemetry-wrap" class="list-scroll relay-scroll">
             <div class="empty-state">正在读取本机实时遥测与 Token 账本…</div>
+          </div>
+          <div id="codex-subagent-wrap" class="list-scroll relay-scroll" hidden>
+            <div class="empty-state">正在检测本机 Codex CLI 与安全边界配置…</div>
           </div>
         </section>
       </div>
@@ -3493,6 +3499,24 @@
           liveData: null,
           anaData: null
         },
+        codexSubagent: {
+          loaded: false,
+          loading: false,
+          saving: false,
+          dispatching: false,
+          data: null,
+          lastError: '',
+          pollTimer: null,
+          draft: {
+            cwd: '',
+            prompt: '',
+            permission: '',
+            model: '',
+            worktree: null,
+            ephemeral: null,
+            resumeSessionId: ''
+          }
+        },
         preview: {
           visible: false,
           userClosedInWideByTab: {
@@ -3602,7 +3626,44 @@
       const cuaWrap = $('cua-wrap');
       const telemetryWrap = $('telemetry-wrap');
       const btnTelSubLive = $('btn-tel-sub-live');
+      const btnTelCodexQuota = $('btn-tel-codex-quota');
+      const telCodexQuotaPill = $('tel-codex-quota-pill');
+      const CODEX_QUOTA_PREF_KEY = 'ag_prism_show_codex_quota';
+      function isCodexQuotaDisplayEnabled() {
+        try { return localStorage.getItem(CODEX_QUOTA_PREF_KEY) === '1'; } catch { return false; }
+      }
+      function renderCodexQuotaPill(cq) {
+        const on = isCodexQuotaDisplayEnabled();
+        if (btnTelCodexQuota) {
+          btnTelCodexQuota.classList.toggle('is-primary', on);
+          btnTelCodexQuota.textContent = on ? 'Codex 额度 ✓' : 'Codex 额度';
+        }
+        if (!telCodexQuotaPill) return;
+        if (!on || !cq || !cq.available) {
+          telCodexQuotaPill.style.display = 'none';
+          return;
+        }
+        const parts = [];
+        const tips = ['本机 Codex 额度（只读 rollout 尾部 · 与 Google 账号隔离）'];
+        if (cq.primary && typeof cq.primary.remainingPct === 'number') {
+          parts.push(`5h ${cq.primary.remainingPct}%`);
+          tips.push(`5h 剩余 ${cq.primary.remainingPct}%${cq.primary.resetAt ? ` · 重置 ${cq.primary.resetAt.slice(11, 16)} UTC` : ''}`);
+        }
+        if (cq.secondary && typeof cq.secondary.remainingPct === 'number') {
+          parts.push(`7d ${cq.secondary.remainingPct}%`);
+          tips.push(`7d 剩余 ${cq.secondary.remainingPct}%${cq.secondary.resetAt ? ` · 重置 ${cq.secondary.resetAt.slice(0, 10)}` : ''}`);
+        }
+        if (!parts.length) {
+          telCodexQuotaPill.style.display = 'none';
+          return;
+        }
+        telCodexQuotaPill.textContent = `🤖 Codex · ${parts.join(' · ')}`;
+        telCodexQuotaPill.title = tips.join('\n');
+        telCodexQuotaPill.style.display = 'inline-flex';
+      }
       const btnTelSubAna = $('btn-tel-sub-ana');
+      const btnTelSubCodex = $('btn-tel-sub-codex');
+      const codexSubagentWrap = $('codex-subagent-wrap');
       const btnTelCurrency = $('btn-tel-currency');
       const btnTelCopyMd = $('btn-tel-copy-md');
       const btnTelExportCsv = $('btn-tel-export-csv');
@@ -7357,7 +7418,7 @@
           accountsWrap.innerHTML = isStaleServer
             ? `<article class="relay-card is-warn">` +
                 `<div class="relay-card-head"><span class="relay-title">🔄 后台插件进程仍为旧版本</span><button type="button" class="mini-btn is-primary" data-acc-action="reload-tab">重新检测</button></div>` +
-                `<p class="relay-sub">界面已更新到 v1.2.0，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程。</p>` +
+                `<p class="relay-sub">界面已更新到 v1.3.0，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程。</p>` +
                 `<p class="relay-sub"><strong>生效方法：</strong>在 <strong>Plugins Manager</strong> 中把 <code>prism-files</code> 关闭再重新开启，或直接重启一次 Antigravity 即可恢复。</p>` +
                 `<p class="relay-sub" style="opacity:0.78;">原始信息：<code>${escapeHtml(st.error)}</code></p>` +
               `</article>`
@@ -8264,7 +8325,7 @@
               ? `<span class="pill pill-warn">新版本 ${escapeHtml(suInfo.latestTag)}</span>`
               : st.radarLoading
                 ? '<span class="pill">检查中</span>'
-                : (rad?.summary?.high ? `<span class="pill pill-danger">上游重要 ${rad.summary.high}</span>` : '<span class="pill">v1.2.0</span>');
+                : (rad?.summary?.high ? `<span class="pill pill-danger">上游重要 ${rad.summary.high}</span>` : '<span class="pill">v1.3.0</span>');
         const expSnap = st.exposure || null;
         const expMcp = expSnap?.mcpExposure || appState.prefs?.mcpExposure || { fileTools: true, memoryTools: true, modelHubTools: true };
         const activeMcpCnt = (expMcp.fileTools !== false ? 2 : 0) + (expMcp.memoryTools !== false ? 4 : 0) + (expMcp.modelHubTools !== false ? 2 : 0);
@@ -8460,7 +8521,7 @@
           cuaWrap.innerHTML = isStaleServer
             ? `<article class="relay-card is-warn">` +
                 `<div class="relay-card-head"><span class="relay-title">🔄 后台插件进程仍为旧版本</span><button type="button" class="mini-btn is-primary" data-cua-action="refresh">重新检测</button></div>` +
-                `<p class="relay-sub">界面已更新到 v1.2.0，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程；请在 Plugins Manager 重载插件或重启一次 Antigravity。</p>` +
+                `<p class="relay-sub">界面已更新到 v1.3.0，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程；请在 Plugins Manager 重载插件或重启一次 Antigravity。</p>` +
               `</article>`
             : `<article class="relay-card is-warn">` +
                 `<div class="relay-card-head"><span class="relay-title">读取电脑操控状态失败</span><button type="button" class="mini-btn is-primary" data-cua-action="refresh">重试</button></div>` +
@@ -9398,6 +9459,18 @@
         const st = appState.telemetry;
         const seq = ++st.reqSeq;
         const wantedSubView = st.subView;
+        if (wantedSubView === 'codex') {
+          if (btnTelSubLive) btnTelSubLive.classList.remove('is-active');
+          if (btnTelSubAna) btnTelSubAna.classList.remove('is-active');
+          if (btnTelSubCodex) btnTelSubCodex.classList.add('is-active');
+          if (telemetryWrap) telemetryWrap.hidden = true;
+          if (codexSubagentWrap) codexSubagentWrap.hidden = false;
+          await loadCodexSubagentStatus({ forceProbe: Boolean(force) });
+          return;
+        }
+        if (telemetryWrap) telemetryWrap.hidden = false;
+        if (codexSubagentWrap) codexSubagentWrap.hidden = true;
+        stopCodexSubagentPolling();
         const wantedCascadeId = (!st.userPinnedCascade && st.hostActiveCascadeId)
           ? st.hostActiveCascadeId
           : (st.cascadeId || st.hostActiveCascadeId || '');
@@ -9426,7 +9499,8 @@
                 const res = await callServerTool('telemetry_live', {
                   cascadeId: wantedCascadeId,
                   targetAgentId: wantedAgentId,
-                  limitSteps: 48
+                  limitSteps: 48,
+                  includeCodexQuota: isCodexQuotaDisplayEnabled()
                 }, 8000);
                 const cand = res?.structuredContent || res || null;
                 if (cand && cand.ok) {
@@ -9475,7 +9549,8 @@
                   window: wantedAnaWin,
                   force: Boolean(force),
                   filterModel: wantedFilterModel,
-                  filterWorkspace: wantedFilterWorkspace
+                  filterWorkspace: wantedFilterWorkspace,
+                  includeCodexQuota: isCodexQuotaDisplayEnabled()
                 }, 12000);
                 const cand = res?.structuredContent || res || null;
                 if (cand && cand.ok) {
@@ -9574,6 +9649,16 @@
         const st = appState.telemetry;
         if (btnTelSubLive) btnTelSubLive.classList.toggle('is-active', st.subView === 'live');
         if (btnTelSubAna) btnTelSubAna.classList.toggle('is-active', st.subView === 'analytics');
+        if (btnTelSubCodex) btnTelSubCodex.classList.toggle('is-active', st.subView === 'codex');
+        if (st.subView === 'codex') {
+          telemetryWrap.hidden = true;
+          if (codexSubagentWrap) codexSubagentWrap.hidden = false;
+          renderCodexSubagentView();
+          return;
+        }
+        telemetryWrap.hidden = false;
+        if (codexSubagentWrap) codexSubagentWrap.hidden = true;
+        renderCodexQuotaPill((st.subView === 'live' ? st.liveData?.codexQuota : st.anaData?.codexQuota) || st.liveData?.codexQuota || st.anaData?.codexQuota || null);
 
         if (st.subView === 'live') {
           const d = st.liveData;
@@ -9997,6 +10082,15 @@
         }, { signal });
       }
 
+      if (btnTelCodexQuota) {
+        btnTelCodexQuota.addEventListener('click', () => {
+          const next = !isCodexQuotaDisplayEnabled();
+          try { localStorage.setItem(CODEX_QUOTA_PREF_KEY, next ? '1' : '0'); } catch {}
+          renderCodexQuotaPill(null);
+          showToast(next ? '已开启本机 Codex 额度胶囊（只读 · 绝不触碰凭据）' : '已隐藏本机 Codex 额度胶囊');
+          loadTelemetryTab({ force: true, userInitiated: true });
+        }, { signal });
+      }
       if (btnTelSubLive) {
         btnTelSubLive.addEventListener('click', () => {
           appState.telemetry.subView = 'live';
@@ -10007,6 +10101,400 @@
         btnTelSubAna.addEventListener('click', () => {
           appState.telemetry.subView = 'analytics';
           loadTelemetryTab({ force: false });
+        }, { signal });
+      }
+      function stopCodexSubagentPolling() {
+        if (appState.codexSubagent.pollTimer) {
+          clearInterval(appState.codexSubagent.pollTimer);
+          appState.codexSubagent.pollTimer = null;
+        }
+      }
+
+      function syncCodexSubagentPolling() {
+        const cs = appState.codexSubagent;
+        const hasRunning = Number(cs.data?.runningCount || 0) > 0;
+        const shouldPoll = appState.activeTab === 'telemetry' && appState.telemetry.subView === 'codex' && hasRunning;
+        if (shouldPoll && !cs.pollTimer) {
+          cs.pollTimer = setInterval(() => {
+            if (appState.activeTab !== 'telemetry' || appState.telemetry.subView !== 'codex') {
+              stopCodexSubagentPolling();
+              return;
+            }
+            loadCodexSubagentStatus({ forceProbe: false, silent: true });
+          }, 2500);
+        } else if (!shouldPoll) {
+          stopCodexSubagentPolling();
+        }
+      }
+
+      function captureCodexDraftFromDom() {
+        if (!codexSubagentWrap) return;
+        const d = appState.codexSubagent.draft;
+        const cwdEl = codexSubagentWrap.querySelector('#cs-task-cwd');
+        const promptEl = codexSubagentWrap.querySelector('#cs-task-prompt');
+        const permEl = codexSubagentWrap.querySelector('#cs-task-perm');
+        const modelEl = codexSubagentWrap.querySelector('#cs-task-model');
+        const wtEl = codexSubagentWrap.querySelector('#cs-task-worktree');
+        const ephEl = codexSubagentWrap.querySelector('#cs-task-ephemeral');
+        const resEl = codexSubagentWrap.querySelector('#cs-task-resume');
+        if (cwdEl) d.cwd = cwdEl.value;
+        if (promptEl) d.prompt = promptEl.value;
+        if (permEl) d.permission = permEl.value;
+        if (modelEl) d.model = modelEl.value;
+        if (wtEl) d.worktree = wtEl.checked;
+        if (ephEl) d.ephemeral = ephEl.checked;
+        if (resEl) d.resumeSessionId = resEl.value;
+      }
+
+      async function loadCodexSubagentStatus({ forceProbe = false, silent = false } = {}) {
+        const cs = appState.codexSubagent;
+        if (!silent) {
+          cs.loading = true;
+          cs.lastError = '';
+          renderCodexSubagentView();
+        }
+        try {
+          const res = await callServerTool('codex_subagent_status', { forceProbe: Boolean(forceProbe) }, 12000);
+          const data = res?.structuredContent || res || null;
+          if (data && data.ok) {
+            cs.data = data;
+            cs.loaded = true;
+            cs.lastError = '';
+          } else {
+            cs.lastError = data?.error || '读取 Codex 外部子代理状态失败';
+          }
+        } catch (err) {
+          cs.lastError = String(err?.message || err || '调用失败');
+        } finally {
+          cs.loading = false;
+          renderCodexSubagentView();
+          syncCodexSubagentPolling();
+        }
+      }
+
+      async function saveCodexSubagentConfig(patch, toastMsg = '已保存 Codex 外部子代理策略') {
+        const cs = appState.codexSubagent;
+        captureCodexDraftFromDom();
+        cs.saving = true;
+        renderCodexSubagentView();
+        try {
+          const res = await callServerTool('codex_subagent_config', patch, 8000);
+          const data = res?.structuredContent || res || null;
+          if (data && data.ok) {
+            cs.data = data;
+            cs.loaded = true;
+            cs.lastError = '';
+            showToast(toastMsg);
+          } else {
+            showToast(data?.error || '保存失败');
+          }
+        } catch (err) {
+          showToast(`保存失败：${err?.message || err}`);
+        } finally {
+          cs.saving = false;
+          renderCodexSubagentView();
+          syncCodexSubagentPolling();
+        }
+      }
+
+      async function dispatchCodexSubagentTask() {
+        const cs = appState.codexSubagent;
+        captureCodexDraftFromDom();
+        const d = cs.draft;
+        const prompt = String(d.prompt || '').trim();
+        if (prompt.length < 2) {
+          showToast('请先填写清晰的 Codex 执行指令');
+          return;
+        }
+        const cfg = cs.data?.config || {};
+        cs.dispatching = true;
+        renderCodexSubagentView();
+        try {
+          const payload = {
+            prompt,
+            cwd: String(d.cwd || '').trim() || undefined,
+            permission: d.permission || cfg.defaultPermission || 'workspace-write',
+            model: String(d.model || '').trim() || undefined,
+            worktree: d.worktree === null ? Boolean(cfg.defaultWorktree) : Boolean(d.worktree),
+            ephemeral: d.ephemeral === null ? Boolean(cfg.defaultEphemeral) : Boolean(d.ephemeral),
+            resumeSessionId: String(d.resumeSessionId || '').trim() || undefined,
+            wait: false
+          };
+          const res = await callServerTool('codex_subagent_run', payload, 15000);
+          const out = res?.structuredContent || res || null;
+          if (!out || !out.ok) {
+            showToast(out?.error || '派发失败');
+          } else {
+            d.prompt = '';
+            showToast(`已后台派发给本机 Codex（${out.task?.id || '运行中'}）`);
+            await loadCodexSubagentStatus({ forceProbe: false, silent: true });
+          }
+        } catch (err) {
+          showToast(`派发失败：${err?.message || err}`);
+        } finally {
+          cs.dispatching = false;
+          renderCodexSubagentView();
+          syncCodexSubagentPolling();
+        }
+      }
+
+      async function cancelCodexSubagentTask(taskId) {
+        if (!taskId) return;
+        try {
+          const res = await callServerTool('codex_subagent_cancel', { taskId }, 8000);
+          const out = res?.structuredContent || res || null;
+          showToast(out?.ok ? `已中止任务 ${taskId}` : (out?.error || '中止失败'));
+          await loadCodexSubagentStatus({ forceProbe: false, silent: true });
+        } catch (err) {
+          showToast(`中止失败：${err?.message || err}`);
+        }
+      }
+
+      function renderCodexSubagentView() {
+        if (!codexSubagentWrap) return;
+        const cs = appState.codexSubagent;
+        if (btnTelSubCodex) {
+          const on = Boolean(cs.data?.config?.enabled);
+          const running = Number(cs.data?.runningCount || 0);
+          btnTelSubCodex.textContent = running > 0 ? `🤖 Codex (${running})` : (on ? '🤖 Codex ✓' : '🤖 Codex 子代理');
+        }
+        if (cs.loading && !cs.loaded) {
+          codexSubagentWrap.innerHTML = '<div class="empty-state">正在检测本机 Codex CLI 与安全边界配置…</div>';
+          return;
+        }
+        const d = cs.data;
+        if (!d || !d.ok) {
+          codexSubagentWrap.innerHTML = `<div class="empty-state">无法加载 Codex 外部子代理状态${cs.lastError ? `：${escapeHtml(cs.lastError)}` : ''}<div style="margin-top:10px;"><button type="button" class="ctrl-btn" data-cs-refresh="1">↻ 重试检测</button></div></div>`;
+          return;
+        }
+        const cfg = d.config || {};
+        const cli = d.cli || {};
+        const tasks = Array.isArray(d.tasks) ? d.tasks : [];
+        const draft = cs.draft;
+        const effCwd = draft.cwd || appState.browse?.cwd || '';
+        const effPerm = draft.permission || cfg.defaultPermission || 'workspace-write';
+        const effWt = draft.worktree === null ? Boolean(cfg.defaultWorktree) : Boolean(draft.worktree);
+        const effEph = draft.ephemeral === null ? Boolean(cfg.defaultEphemeral) : Boolean(draft.ephemeral);
+
+        const cliBadge = cli.available
+          ? `<span class="pill" style="background:rgba(16,185,129,0.14);color:#10b981;border-color:rgba(16,185,129,0.35);">● ${escapeHtml(cli.version || 'codex-cli 可用')} (${escapeHtml(cli.mode || 'local')})</span>`
+          : `<span class="pill pill-warn">○ 未检测到本机 codex CLI</span>`;
+        const enabledBadge = cfg.enabled
+          ? `<span class="pill" style="background:rgba(99,102,241,0.14);color:#6366f1;border-color:rgba(99,102,241,0.35);">已开启 · MCP 工具 prism_codex_subagent 可见</span>`
+          : `<span class="pill">默认关闭 · 不占用 MCP 工具面</span>`;
+
+        const statusMeta = {
+          running: { label: '运行中', color: '#0ea5e9' },
+          completed: { label: '已完成', color: '#10b981' },
+          failed: { label: '失败', color: '#ef4444' },
+          timeout: { label: '超时中止', color: '#f59e0b' },
+          cancelled: { label: '已取消', color: '#64748b' }
+        };
+
+        const tasksHtml = tasks.length
+          ? tasks.map((tk) => {
+              const sm = statusMeta[tk.status] || { label: tk.status || '未知', color: '#64748b' };
+              const dur = tk.durationMs ? `${(tk.durationMs / 1000).toFixed(1)}s` : (tk.status === 'running' ? '进行中…' : '—');
+              const bodyText = tk.output || tk.outputPreview || tk.error || '';
+              return `<div class="tel-card" style="padding:10px 12px;margin-top:8px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span class="pill" style="color:${sm.color};border-color:${sm.color}44;">${escapeHtml(sm.label)}</span>
+                    <strong style="font-size:12px;">${escapeHtml(tk.id)}</strong>
+                    <span class="pill" style="font-size:10.5px;">${escapeHtml(tk.permission || 'workspace-write')}</span>
+                    ${tk.worktree ? '<span class="pill" style="font-size:10.5px;">worktree</span>' : ''}
+                    <span style="font-size:11px;opacity:0.72;">${escapeHtml(dur)}</span>
+                  </div>
+                  <div style="display:inline-flex;align-items:center;gap:5px;">
+                    ${tk.sessionId ? `<button type="button" class="ctrl-btn" data-cs-resume="${escapeHtml(tk.sessionId)}" title="填入续接会话 ID，多轮复用同一 Codex 线程">续接</button>` : ''}
+                    ${bodyText ? `<button type="button" class="ctrl-btn" data-cs-copy="${escapeHtml(tk.id)}">复制结果</button>` : ''}
+                    ${tk.status === 'running' ? `<button type="button" class="ctrl-btn" style="color:#ef4444;border-color:rgba(239,68,68,0.4);" data-cs-cancel="${escapeHtml(tk.id)}">■ 中止</button>` : ''}
+                  </div>
+                </div>
+                <div style="font-size:11.5px;opacity:0.78;margin-top:5px;word-break:break-all;">目录：<code>${escapeHtml(tk.cwd || '')}</code>${tk.sessionId ? ` · 线程 <code>${escapeHtml(tk.sessionId)}</code>` : ''}</div>
+                <div style="font-size:12px;margin-top:4px;">指令：${escapeHtml(tk.promptPreview || '')}</div>
+                ${bodyText ? `<pre style="margin:6px 0 0;padding:8px 10px;border-radius:8px;background:var(--bg-subtle,rgba(128,128,128,0.08));font-size:11.5px;white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto;">${escapeHtml(bodyText)}</pre>` : ''}
+              </div>`;
+            }).join('')
+          : '<div class="empty-state" style="padding:18px 12px;">暂无 Codex 外部子代理任务记录</div>';
+
+        codexSubagentWrap.innerHTML = `<div class="tel-stage">
+          <div class="tel-card">
+            <div class="tel-card-hdr" style="flex-wrap:wrap;gap:8px;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="tel-card-title">🤖 本机 Codex 外部子代理（安全收敛版）</span>
+                ${cliBadge}
+                ${enabledBadge}
+              </div>
+              <div style="display:inline-flex;align-items:center;gap:6px;">
+                <button type="button" class="ctrl-btn" data-cs-refresh="1">↻ 重新检测</button>
+                <button type="button" class="ctrl-btn ${cfg.enabled ? '' : 'is-primary'}" data-cs-toggle-enable="1" ${cs.saving ? 'disabled' : ''}>${cfg.enabled ? '关闭子代理' : '开启子代理'}</button>
+              </div>
+            </div>
+            <div style="font-size:12px;opacity:0.82;line-height:1.55;margin-top:6px;">
+              通过本机 <code>codex exec</code> 派发独立编码/单测任务，消耗您独立的 Codex 额度（<b>0× Antigravity 额度</b>）。
+              严格禁止触碰 <code>.codex/.claude/.cc-switch/.ssh</code> 等凭据目录，提示词一律经 <code>stdin</code> 传递防注入，关闭时不向 AI 暴露工具。
+            </div>
+            ${!cli.available && cli.error ? `<div style="margin-top:6px;font-size:11.5px;color:#f59e0b;">检测信息：${escapeHtml(cli.error)}</div>` : ''}
+          </div>
+
+          <div class="tel-card">
+            <div class="tel-card-hdr">
+              <span class="tel-card-title">🛡️ 权限边界与默认策略</span>
+              <button type="button" class="ctrl-btn is-primary" data-cs-save-cfg="1" ${cs.saving ? 'disabled' : ''}>${cs.saving ? '保存中…' : '保存策略'}</button>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-top:8px;font-size:12px;">
+              <label style="display:flex;flex-direction:column;gap:4px;">
+                <span>默认沙箱权限</span>
+                <select id="cs-cfg-perm" class="tel-select">
+                  <option value="workspace-write" ${cfg.defaultPermission !== 'read-only' ? 'selected' : ''}>workspace-write（工作区读写 · 推荐）</option>
+                  <option value="read-only" ${cfg.defaultPermission === 'read-only' ? 'selected' : ''}>read-only（仅只读审查）</option>
+                </select>
+              </label>
+              <label style="display:flex;flex-direction:column;gap:4px;">
+                <span>默认超时（秒，30–900）</span>
+                <input id="cs-cfg-timeout" type="number" min="30" max="900" class="tel-select" value="${Number(cfg.defaultTimeoutSec || 300)}">
+              </label>
+              <label style="display:flex;flex-direction:column;gap:4px;">
+                <span>最大并发数（1–4）</span>
+                <input id="cs-cfg-conc" type="number" min="1" max="4" class="tel-select" value="${Number(cfg.maxConcurrent || 2)}">
+              </label>
+              <label style="display:flex;flex-direction:column;gap:4px;">
+                <span>默认模型（可选，留空跟随本机配置）</span>
+                <input id="cs-cfg-model" type="text" class="tel-select" placeholder="例如 gpt-5.4 / o4-mini" value="${escapeHtml(cfg.defaultModel || '')}">
+              </label>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:6px;margin-top:10px;font-size:12px;">
+              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+                <input id="cs-cfg-wt" type="checkbox" ${cfg.defaultWorktree ? 'checked' : ''}>
+                <span>默认开启 <code>--worktree</code> 隔离（与主控并行改代码时推荐，防止覆盖工作区）</span>
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+                <input id="cs-cfg-eph" type="checkbox" ${cfg.defaultEphemeral ? 'checked' : ''}>
+                <span>默认开启 <code>--ephemeral</code>（一次性临时执行，不写入 Codex 会话历史）</span>
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:${cfg.allowFullAccessCeiling ? '#f59e0b' : 'inherit'};">
+                <input id="cs-cfg-full" type="checkbox" ${cfg.allowFullAccessCeiling ? 'checked' : ''}>
+                <span>允许单次显式声明 <code>full-access</code> 上限（高危 · 仍需每次调用显式指定才生效）</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="tel-card">
+            <div class="tel-card-hdr">
+              <span class="tel-card-title">🚀 快捷派单给本机 Codex</span>
+              <span style="font-size:11.5px;opacity:0.75;">运行中 ${Number(d.runningCount || 0)} / ${Number(cfg.maxConcurrent || 2)}</span>
+            </div>
+            ${!cfg.enabled ? '<div style="margin-top:8px;font-size:12px;opacity:0.78;">当前已关闭：点击上方「开启子代理」后即可从这里或直接让 AI 通过 <code>prism_codex_subagent</code> 派发任务。</div>' : `
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-top:8px;font-size:12px;">
+              <label style="display:flex;flex-direction:column;gap:4px;">
+                <span>目标项目目录 (cwd)</span>
+                <input id="cs-task-cwd" type="text" class="tel-select" placeholder="/mnt/d/AIWorkspace/projects/..." value="${escapeHtml(effCwd)}">
+              </label>
+              <label style="display:flex;flex-direction:column;gap:4px;">
+                <span>本次权限档位</span>
+                <select id="cs-task-perm" class="tel-select">
+                  <option value="workspace-write" ${effPerm === 'workspace-write' ? 'selected' : ''}>workspace-write</option>
+                  <option value="read-only" ${effPerm === 'read-only' ? 'selected' : ''}>read-only</option>
+                  ${cfg.allowFullAccessCeiling ? `<option value="full-access" ${effPerm === 'full-access' ? 'selected' : ''}>full-access（高危）</option>` : ''}
+                </select>
+              </label>
+              <label style="display:flex;flex-direction:column;gap:4px;">
+                <span>指定模型（可选）</span>
+                <input id="cs-task-model" type="text" class="tel-select" placeholder="留空使用默认" value="${escapeHtml(draft.model || '')}">
+              </label>
+              <label style="display:flex;flex-direction:column;gap:4px;">
+                <span>续接会话 ID（可选）</span>
+                <input id="cs-task-resume" type="text" class="tel-select" placeholder="留空新建会话" value="${escapeHtml(draft.resumeSessionId || '')}">
+              </label>
+            </div>
+            <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:12px;">
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;"><input id="cs-task-worktree" type="checkbox" ${effWt ? 'checked' : ''}><span>本次使用 <code>--worktree</code></span></label>
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;"><input id="cs-task-ephemeral" type="checkbox" ${effEph ? 'checked' : ''}><span>本次 <code>--ephemeral</code></span></label>
+            </div>
+            <textarea id="cs-task-prompt" rows="3" style="width:100%;margin-top:8px;padding:8px 10px;border-radius:8px;border:1px solid var(--border-subtle,rgba(128,128,128,0.28));background:var(--bg-input,transparent);color:inherit;font:inherit;font-size:12.5px;resize:vertical;" placeholder="输入要委托给本机 Codex 的明确编码、重构或测试任务…">${escapeHtml(draft.prompt || '')}</textarea>
+            <div style="display:flex;justify-content:flex-end;margin-top:8px;">
+              <button type="button" class="ctrl-btn is-primary" data-cs-dispatch="1" ${cs.dispatching || !cli.available ? 'disabled' : ''}>${cs.dispatching ? '派发中…' : '🚀 后台派发给本机 Codex'}</button>
+            </div>`}
+          </div>
+
+          <div class="tel-card">
+            <div class="tel-card-hdr">
+              <span class="tel-card-title">📋 近期派发记录（${tasks.length}）</span>
+            </div>
+            ${tasksHtml}
+          </div>
+        </div>`;
+      }
+
+      if (btnTelSubCodex) {
+        btnTelSubCodex.addEventListener('click', () => {
+          appState.telemetry.subView = 'codex';
+          loadTelemetryTab({ force: false });
+        }, { signal });
+      }
+      if (codexSubagentWrap) {
+        codexSubagentWrap.addEventListener('click', async (e) => {
+          const t = e.target;
+          if (!t || !t.closest) return;
+          if (t.closest('[data-cs-refresh]')) {
+            loadCodexSubagentStatus({ forceProbe: true });
+            return;
+          }
+          if (t.closest('[data-cs-toggle-enable]')) {
+            const cur = Boolean(appState.codexSubagent.data?.config?.enabled);
+            await saveCodexSubagentConfig(
+              { enabled: !cur },
+              !cur ? '已开启 Codex 外部子代理（已向 AI 暴露 prism_codex_subagent）' : '已关闭 Codex 外部子代理'
+            );
+            return;
+          }
+          if (t.closest('[data-cs-save-cfg]')) {
+            const permEl = codexSubagentWrap.querySelector('#cs-cfg-perm');
+            const toEl = codexSubagentWrap.querySelector('#cs-cfg-timeout');
+            const concEl = codexSubagentWrap.querySelector('#cs-cfg-conc');
+            const modelEl = codexSubagentWrap.querySelector('#cs-cfg-model');
+            const wtEl = codexSubagentWrap.querySelector('#cs-cfg-wt');
+            const ephEl = codexSubagentWrap.querySelector('#cs-cfg-eph');
+            const fullEl = codexSubagentWrap.querySelector('#cs-cfg-full');
+            await saveCodexSubagentConfig({
+              defaultPermission: permEl ? permEl.value : 'workspace-write',
+              defaultTimeoutSec: toEl ? Number(toEl.value) : 300,
+              maxConcurrent: concEl ? Number(concEl.value) : 2,
+              defaultModel: modelEl ? modelEl.value : '',
+              defaultWorktree: Boolean(wtEl && wtEl.checked),
+              defaultEphemeral: Boolean(ephEl && ephEl.checked),
+              allowFullAccessCeiling: Boolean(fullEl && fullEl.checked)
+            });
+            return;
+          }
+          if (t.closest('[data-cs-dispatch]')) {
+            await dispatchCodexSubagentTask();
+            return;
+          }
+          const cancelBtn = t.closest('[data-cs-cancel]');
+          if (cancelBtn) {
+            await cancelCodexSubagentTask(cancelBtn.getAttribute('data-cs-cancel') || '');
+            return;
+          }
+          const resBtn = t.closest('[data-cs-resume]');
+          if (resBtn) {
+            captureCodexDraftFromDom();
+            appState.codexSubagent.draft.resumeSessionId = resBtn.getAttribute('data-cs-resume') || '';
+            renderCodexSubagentView();
+            showToast('已填入续接会话 ID');
+            return;
+          }
+          const copyBtn = t.closest('[data-cs-copy]');
+          if (copyBtn) {
+            const tid = copyBtn.getAttribute('data-cs-copy') || '';
+            const tk = (appState.codexSubagent.data?.tasks || []).find((x) => x.id === tid);
+            const txt = tk?.output || tk?.outputPreview || tk?.error || '';
+            if (txt) {
+              const ok = await copyTextSafe(txt);
+              showToast(ok ? '已复制 Codex 执行输出' : '复制失败');
+            }
+          }
         }, { signal });
       }
       if (btnTelRefresh) {
@@ -10701,7 +11189,7 @@
             appState.accounts.selfUpdateChecking = false;
             appState.accounts.selfUpdateInfo = info;
             renderAccounts();
-            showToast(info?.hasUpdate ? `发现新版本 ${info.latestTag}，可点击「一键更新」升级` : `当前已是最新正式版 v${info?.currentVersion || '1.2.0'}`);
+            showToast(info?.hasUpdate ? `发现新版本 ${info.latestTag}，可点击「一键更新」升级` : `当前已是最新正式版 v${info?.currentVersion || '1.3.0'}`);
           } else if (act === 'self-update-repair-ask') {
             appState.accounts.selfUpdateConfirmRepair = true;
             renderAccounts();
@@ -12283,7 +12771,7 @@
         try {
           const initRes = await sendRequest('ui/initialize', {
             protocolVersion: '2026-01-26',
-            appInfo: { name: 'prism-files', version: '1.2.0' },
+            appInfo: { name: 'prism-files', version: '1.3.0' },
             appCapabilities: {}
           }, 12000);
           appState.hostCapabilities = initRes?.hostCapabilities || {};
