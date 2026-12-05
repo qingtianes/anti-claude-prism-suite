@@ -42,7 +42,7 @@ const MAX_STDIN_BUFFER_BYTES = 16 * 1024 * 1024;
 
 export const SERVER_INFO = Object.freeze({
   name: 'prism-cua_control',
-  version: '1.3.0'
+  version: '1.3.1'
 });
 
 const ASSERTION_SCHEMA = {
@@ -470,6 +470,10 @@ function escapeUntrustedBoundaryTags(raw) {
     .replace(
       /\[\s*\/\s*UNTRUSTED_CUA_OBSERVATION/gi,
       '[\\/UNTRUSTED_CUA_OBSERVATION'
+    )
+    .replace(
+      /<(\s*\/?\s*(?:untrusted_(?:cua|web)_content)\b)/gi,
+      '&lt;$1'
     );
 }
 

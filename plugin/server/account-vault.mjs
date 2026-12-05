@@ -425,6 +425,14 @@ function extractEmailFromText(text, depth = 0) {
     const cand = normalizeEmailCandidate(m[1]);
     if (cand) return cand;
   }
+  // Fallback: extract email claim from embedded OIDC JWT inside binary-padded or partial credential blobs (in-memory only)
+  const jwtMatches = trimmed.match(/eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g);
+  if (jwtMatches) {
+    for (let i = 0; i < jwtMatches.length && i < 3; i++) {
+      const cand = tryExtractEmailFromJwt(jwtMatches[i]);
+      if (cand) return cand;
+    }
+  }
   return '';
 }
 

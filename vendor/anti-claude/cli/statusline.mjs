@@ -210,13 +210,13 @@ export function formatStatusLine(payload, options = {}) {
   return model ? paint(truncatedPlain, ANSI.bold, noColor) : truncatedPlain;
 }
 
-async function readStdinText() {
-  if (process.stdin.isTTY) return '';
-  let raw = '';
-  for await (const chunk of process.stdin) {
-    raw += chunk;
+export async function readStdinText(stream = process.stdin) {
+  if (stream === process.stdin && process.stdin.isTTY) return '';
+  const chunks = [];
+  for await (const chunk of stream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8'));
   }
-  return raw;
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 const isMain = (() => {

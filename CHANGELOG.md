@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.1 - 2026-12-05
+
+- **5h 限额低额度自动切号 4 项根因彻底修复（[daemon.mjs](vendor/anti-claude/core/daemon.mjs) / [prism-suite.js](extensions/prism-suite.js) / [prism-suite-fx.js](extensions/prism-suite-fx.js) / [custom.js](vendor/anti-claude/user/custom.js) / [app.html](plugin/ui/app.html)）**：
+  - **冷启动零盲区直读策略**：在守护进程新增零敏感字段只读 RPC `readAutoSwitchBridge`（不返回任何邮箱/凭据），主窗口启动 1.2s 及每 60s 自动同步最新 `autoSwitch` 配置，即使重启换随机端口且从未手动打开工作台也能正常触发；
+  - **修复 GPT 共享池映射与实时 5h 限流感知**：将 `detectActiveFamily()` 中的 `gpt/o3/o4/astra/sol` 统一映射至 `'claude'` 共享池（修复使用 GPT 时误读 Gemini 池 5h 余量）；配额落盘即时派发 `ag-claude-quota-updated` 事件 0ms 驱动重评，并新增 `detectVisible5hLimitBanner()` 实时识别原生 5h 限流横幅兜底触发倒计时；
+  - **保存回执校验与握手超时显式告警**：工作台开启/保存自动切号后严格校验服务端返回 `res.state.autoSwitch`，防止旧进程未落盘误报成功；工作台握手超时窗口延至 30s 且超时弹出明确告警引导手动切换，不再静默退出。
+- **内置内核升级 `Anti-Claude v3.1.19`（27 项 P0/P1/P2 审计加固）与 2026-12 官方模型定价目录（[daemon.mjs](vendor/anti-claude/core/daemon.mjs) / [install.mjs](vendor/anti-claude/install.mjs) / [runtime.js](vendor/anti-claude/core/runtime.js) / [custom.js](vendor/anti-claude/user/custom.js) / [custom.css](vendor/anti-claude/user/custom.css) / [statusline.mjs](vendor/anti-claude/cli/statusline.mjs) / [i18n.json](vendor/anti-claude/core/i18n.json) / [telemetry-engine.mjs](vendor/anti-claude/core/telemetry-engine.mjs) / [telemetry-analytics.mjs](plugin/server/telemetry-analytics.mjs)）**：
+  - **数据安全与边界加固**：项目上下文新增修订号防多窗口覆盖与冲突自动重试、先写 `AGENTS.md` 后清理旧托管副本、符号链接逃逸拦截、卸载仅清理托管文件与空目录、脏工作区跳过自更新、收紧 `vscode-file:` 宿主与守护进程 PID 识别，以及补全 3 款新像素偶（`dolls`/`spark`/`phantom`/`pixelbot`）跨重启偏好白名单；
+  - **暂停态静音、流式折叠与编码质量**：一键开关暂停态心跳彻底静音、`--verify-once` 改为严格只读、暂停时还原 Swarm 主题与放行置顶拖拽、单子节点流式超 40 行代码块自动折叠、切号配额世代锁、富文本重发失败草稿恢复、多窗口偏好增量合并、`--ag-chat-font-size` 与录音红点保护、`statusline.mjs` UTF-8 二进制缓冲拼接，并清理 `i18n.json` 全部 17 处重复键（1,830 条零重复）；
+  - **Clean-Room 同步 2026-12 官方模型定价目录**（仅依公开 Release Notes 独立编写）：补齐 `gpt-6.2-astra`/`gpt-6.2-sol`/`gpt-5.6*` Dec-1 优惠分段、无缓存折扣 Pro 系列与图像模型（`cache = input`）、`claude-mythos-5*`/`fable-5*`、`claude-sonnet-5-5` Oct-7 缓存降价分段、`gemini-2.5-pro`/`3.5-flash` 弃用重定向分段及 `nano-banana-2.1` 短名格式化。
+- **跨上游安全与稳定性微加固及 8/8 监控源基线归零（[plugin-cua/server/index.mjs](plugin-cua/server/index.mjs) / [account-vault.mjs](plugin/server/account-vault.mjs) / [install.mjs](install.mjs) / [prism-suite-fx.js](extensions/prism-suite-fx.js) / [upstream.json](upstream.json)）**：
+  - 吸收 `Windows-MCP #694` 思路增强 CUA 不可信边界转义 `<untrusted_cua_content>` / `<untrusted_web_content>` 闭合标签；吸收 `agy-powertools` `#366` 原生 `@` 提及/补全弹窗让出意图预测叠层、`#367/#368` 内存内嵌 OIDC JWT 邮箱兜底识别、`#336/#353` 安装器跨卷 `EXDEV` 安全写盘回退；
+  - 8/8 路上游监控基线全部归零，新增 **Test 55 / 56**，全套 **56/56** 单测全部通过。
+
 ## 1.3.0 - 2026-12-04
 
 - **Antigravity 2.38.0 全面适配、内置内核 `Anti-Claude v3.1.18` 与左侧栏横向挤压 Bug 根治（[custom.js](vendor/anti-claude/user/custom.js) / [custom.css](vendor/anti-claude/user/custom.css) / [i18n.json](vendor/anti-claude/core/i18n.json) / [telemetry-engine.mjs](vendor/anti-claude/core/telemetry-engine.mjs) / [telemetry-analytics.mjs](plugin/server/telemetry-analytics.mjs) / [upstream.json](upstream.json)）**：

@@ -38,14 +38,58 @@ const DEFAULT_CONTEXT_LIMIT = 512000;
  * Used strictly as an offline API-equivalent efficiency yardstick.
  * Includes scheduled Dec 1, 2026 standard rates for Gemini 4 Carbon / Argon.
  */
+const OCT_7_2026_UTC_SEC = 1791331200; // 2026-10-07T00:00:00Z
+const OCT_8_2026_UTC_SEC = 1791417600; // 2026-10-08T00:00:00Z
 const DEC_1_2026_UTC_SEC = 1796083200; // 2026-12-01T00:00:00Z
 const PUBLIC_PRICING_RULES = [
+  // Anthropic / Claude 5.x (including Mythos / Fable / 5.5 series)
+  { match: /mythos[-_.\s]*5/i, inPerM: 5.0, cachePerM: 0.5, outPerM: 25.0 },
+  { match: /fable[-_.\s]*5/i, inPerM: 4.0, cachePerM: 0.2, outPerM: 20.0 },
   { match: /opus[-_.\s]*5[-_.\s]*5/i, inPerM: 4.0, cachePerM: 0.2, outPerM: 20.0 },
   { match: /opus[-_.\s]*(?:4\.6|4[-_.\s]*6|5)/i, inPerM: 5.0, cachePerM: 0.5, outPerM: 25.0 },
   { match: /opus/i, inPerM: 15.0, cachePerM: 1.5, outPerM: 75.0 },
-  { match: /sonnet[-_.\s]*5[-_.\s]*5/i, inPerM: 2.0, cachePerM: 0.1, outPerM: 10.0 },
+  {
+    match: /sonnet[-_.\s]*5[-_.\s]*5/i,
+    inPerM: 2.0,
+    cachePerM: 0.1,
+    outPerM: 10.0,
+    promoUntilSec: OCT_7_2026_UTC_SEC,
+    promoInPerM: 2.0,
+    promoCachePerM: 0.2,
+    promoOutPerM: 10.0
+  },
   { match: /sonnet/i, inPerM: 3.0, cachePerM: 0.3, outPerM: 15.0 },
   { match: /haiku/i, inPerM: 0.8, cachePerM: 0.08, outPerM: 4.0 },
+  // Google / Gemini image models (no Context Caching discount -> cachePerM === inPerM)
+  { match: /nano[-_.\s]*banana[-_.\s]*2\.1|3\.1[-_.\s]*flash[-_.\s]*lite[-_.\s]*image/i, inPerM: 0.25, cachePerM: 0.25, outPerM: 30.0 },
+  { match: /gemini[-_.\s].*image|imagen/i, inPerM: 0.3, cachePerM: 0.3, outPerM: 30.0 },
+  // Google / Gemini deprecated redirect boundaries & 4.x / 3.x text models
+  {
+    match: /gemini[-_.\s]*3\.5[-_.\s]*flash[-_.\s]*lite/i,
+    inPerM: 0.1,
+    cachePerM: 0.025,
+    outPerM: 0.4
+  },
+  {
+    match: /gemini[-_.\s]*3\.5[-_.\s]*flash/i,
+    inPerM: 0.3,
+    cachePerM: 0.075,
+    outPerM: 2.5,
+    promoUntilSec: OCT_8_2026_UTC_SEC,
+    promoInPerM: 0.25,
+    promoCachePerM: 0.0625,
+    promoOutPerM: 2.0
+  },
+  {
+    match: /gemini[-_.\s]*2\.5[-_.\s]*pro/i,
+    inPerM: 0.3,
+    cachePerM: 0.075,
+    outPerM: 2.5,
+    promoUntilSec: DEC_1_2026_UTC_SEC,
+    promoInPerM: 1.25,
+    promoCachePerM: 0.3125,
+    promoOutPerM: 10.0
+  },
   { match: /flash[-_.\s]*lite/i, inPerM: 0.1, cachePerM: 0.025, outPerM: 0.4 },
   { match: /flash/i, inPerM: 0.3, cachePerM: 0.075, outPerM: 2.5 },
   { match: /hydrogen/i, inPerM: 1.5, cachePerM: 0.075, outPerM: 7.5 },
@@ -61,7 +105,22 @@ const PUBLIC_PRICING_RULES = [
     promoOutPerM: 10.0
   },
   { match: /gemini[-_.\s]*(?:4|3|2\.5)/i, inPerM: 1.25, cachePerM: 0.3125, outPerM: 10.0, hiCtxInPerM: 2.5, hiCtxCachePerM: 0.625, hiCtxOutPerM: 15.0 },
-  { match: /gpt[-_.\s]*(?:6|5|4\.1)|astra|sol\b|o3\b/i, inPerM: 2.0, cachePerM: 0.5, outPerM: 8.0 },
+  // OpenAI / GPT Dec 2026 public catalog
+  { match: /gpt[-_.\s]*6\.2[-_.\s]*astra|astra/i, inPerM: 8.0, cachePerM: 0.4, outPerM: 40.0 },
+  { match: /gpt[-_.\s]*6\.2[-_.\s]*sol/i, inPerM: 2.0, cachePerM: 0.1, outPerM: 10.0 },
+  { match: /gpt[-_.\s]*(?:6|5\.6|5\.5)[-_.\s]*cyber/i, inPerM: 5.0, cachePerM: 0.5, outPerM: 30.0 },
+  { match: /(?:gpt[-_.\s]*(?:5\.5|5\.4|5\.2|5)[-_.\s]*pro|o3[-_.\s]*pro)/i, inPerM: 15.0, cachePerM: 15.0, outPerM: 120.0 },
+  {
+    match: /gpt[-_.\s]*5\.6(?:[-_.\s]*sol)?/i,
+    inPerM: 5.0,
+    cachePerM: 0.5,
+    outPerM: 30.0,
+    promoUntilSec: DEC_1_2026_UTC_SEC,
+    promoInPerM: 4.0,
+    promoCachePerM: 0.4,
+    promoOutPerM: 20.0
+  },
+  { match: /gpt[-_.\s]*(?:6|5|4\.1)|sol\b|o3\b/i, inPerM: 2.0, cachePerM: 0.5, outPerM: 8.0 },
   { match: /deepseek/i, inPerM: 0.27, cachePerM: 0.07, outPerM: 1.1 },
   { match: /glm/i, inPerM: 0.5, cachePerM: 0.1, outPerM: 2.0 }
 ];
@@ -136,6 +195,7 @@ export function normalizeModelSlug(rawSlug = '', rawDisplay = '') {
 export function formatCompactModelLabel(modelSlug = '') {
   const s = String(modelSlug || '').trim().toLowerCase();
   if (!s || s === 'unknown') return 'unknown';
+  if (/nano[-_.\s]*banana[-_.\s]*2\.1/.test(s)) return 'nano-banana-2.1';
   // Version-first compact label for Gemini (e.g. gemini-4-neon-high -> 4-neon-high)
   if (s.startsWith('gemini-')) {
     return s.slice('gemini-'.length);

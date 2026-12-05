@@ -606,6 +606,8 @@
     const childCount = codeEl.childNodes ? codeEl.childNodes.length : 0;
     const firstNode = codeEl.firstChild;
     const lastNode = codeEl.lastChild;
+    const rawText = codeEl.textContent || '';
+    const textLen = rawText.length;
     const cached = codeBlockMetricCache.get(codeEl);
     if (
       cached &&
@@ -613,15 +615,14 @@
       cached.childCount === childCount &&
       cached.firstNode === firstNode &&
       cached.lastNode === lastNode &&
-      (childCount > 1 || (firstNode && firstNode.nodeValue === cached.singleText))
+      cached.textLen === textLen
     ) {
       return cached;
     }
     const lineNodes = codeEl.querySelectorAll('.code-line');
     let lines = lineNodes.length;
-    let txt = null;
+    let txt = rawText;
     if (lines === 0) {
-      txt = codeEl.textContent || '';
       lines = countLinesFast(txt);
     }
     let key = '';
@@ -632,7 +633,6 @@
         key = cached.key;
         hashTs = cached.hashTs;
       } else {
-        if (txt === null) txt = codeEl.textContent || '';
         key = `${lang}|${txt.length}|${hashTextFnv1a(txt)}`;
         hashTs = now;
       }
@@ -642,7 +642,7 @@
       childCount,
       firstNode,
       lastNode,
-      singleText: childCount <= 1 && firstNode ? firstNode.nodeValue : undefined,
+      textLen,
       lines,
       key,
       hashTs
@@ -1710,6 +1710,7 @@
   let lastQuotaUsageSig = '';
   let wasOvPaneGenerating = false;
   let quotaFetchInFlight = null;
+  let quotaAccountGen = 0;
   let quotaHoldTimer = 0;
   let quotaWarmupDone = false;
   let quotaPopoverOpen = false;
@@ -2865,6 +2866,8 @@
         const nextAccountKey = `${foundEmail}|${foundTierId}|${foundTierName}`;
         const accountEmailChanged = Boolean(prevEmail && nextEmail && prevEmail !== nextEmail);
         if (accountEmailChanged) {
+          quotaAccountGen += 1;
+          quotaFetchInFlight = null;
           cachedQuotaGroups = null;
           lastQuotaFetchTs = 0;
           selectedQuotaGroupIdx = -1;
@@ -2932,14 +2935,23 @@
     }
     if (quotaFetchInFlight) return quotaFetchInFlight;
 
-    quotaFetchInFlight = invokeQuotaSummaryRpc(svc, forceRefresh)
+    const reqGen = quotaAccountGen;
+    const reqAccountKey = cachedUserAccountKey;
+    const reqPromise = invokeQuotaSummaryRpc(svc, forceRefresh)
       .then((res) => {
-        if (disposed) return [];
+        if (
+          disposed ||
+          reqGen !== quotaAccountGen ||
+          (reqAccountKey && cachedUserAccountKey && reqAccountKey !== cachedUserAccountKey)
+        ) {
+          return cachedQuotaGroups || [];
+        }
         const rawGroups = (res && res.response && res.response.groups) || (res && res.groups) || [];
         cachedQuotaGroups = rawGroups.filter((g) => g && Array.isArray(g.buckets) && g.buckets.length > 0);
         lastQuotaFetchTs = Date.now();
         if (forceRefresh) lastForceQuotaFetchTs = lastQuotaFetchTs;
         persistQuotaSnapshot();
+        try { window.dispatchEvent(new CustomEvent('ag-claude-quota-updated')); } catch {}
         if (quotaHoldTimer) {
           cancelLater(quotaHoldTimer);
           quotaHoldTimer = 0;
@@ -2961,8 +2973,9 @@
         return cachedQuotaGroups || [];
       })
       .finally(() => {
-        quotaFetchInFlight = null;
+        if (quotaFetchInFlight === reqPromise) quotaFetchInFlight = null;
       });
+    quotaFetchInFlight = reqPromise;
     return quotaFetchInFlight;
   }
 
@@ -6121,7 +6134,20 @@
         closeInlineEdit(false);
         await new Promise((r) => setTimeout(r, 360));
         if (disposed) return;
-        await agentPropsForRich.handleSubmit(rebuiltRichItems, Array.isArray(media) ? media : [], () => {});
+        try {
+          await agentPropsForRich.handleSubmit(rebuiltRichItems, Array.isArray(media) ? media : [], () => {});
+        } catch (submitErr) {
+          inlineUndoBusy = false;
+          try {
+            setComposerText(current.context, stObj.draftText);
+            const nextRoot = getComposerLexicalRoot(current.context);
+            if (nextRoot && typeof nextRoot.focus === 'function') nextRoot.focus();
+          } catch {}
+          showProjectsFloatingNotice(
+            L('原消息已撤回，重发失败，编辑内容已恢复至输入框', 'Message reverted; resend failed — draft restored to composer'),
+            3200
+          );
+        }
         return;
       }
       /* Preserve rich Lexical mention/slash/skill nodes restored by native revert when text was not modified */
@@ -6636,7 +6662,7 @@
     dispatchingSyntheticPointerCancel = false;
   }
   const onPinnedRowPointerDown = (ev) => {
-    if (disposed || ev.button !== 0 || ev.altKey) return;
+    if (!masterEnabled || disposed || ev.button !== 0 || ev.altKey) return;
     if (
       ev.target &&
       ev.target.closest &&
@@ -6675,7 +6701,7 @@
     };
   };
   const onPinnedRowPointerMove = (ev) => {
-    if (!pinnedDragState || disposed) return;
+    if (!masterEnabled || !pinnedDragState || disposed) return;
     if (ev.altKey) {
       clearPinnedComposerDropHighlights();
       return;
@@ -6726,7 +6752,7 @@
     const st = pinnedDragState;
     pinnedDragState = null;
     clearPinnedComposerDropHighlights();
-    if (!st.active || disposed || ev.altKey) return;
+    if (!masterEnabled || !st.active || disposed || ev.altKey) return;
     const hit = findComposerUnderPoint(ev.clientX, ev.clientY);
     if (!hit) return;
     if (hit.kind === 'project') {
@@ -9318,6 +9344,7 @@
   }
 
   let prefsSyncRetryTimer = 0;
+  let pendingModPatch = {};
   function persistUiPrefsToDaemon(explicitTs = 0) {
     const updatedAt = explicitTs > 0 ? explicitTs : Date.now();
     localModOverrides._ts = updatedAt;
@@ -9333,9 +9360,11 @@
         modulesPayload[modKey] = Boolean(SAVED_FEAT[featKey]);
       }
     }
+    const patchSnapshot = Object.assign({}, pendingModPatch);
     const reqPayload = {
       updatedAt,
       modules: modulesPayload,
+      ...(Object.keys(patchSnapshot).length > 0 ? { patchModules: patchSnapshot } : {}),
       cjkFontScale: currentCjkScale,
       uiState: {
         recentCollapsed: Boolean(recentCollapsed),
@@ -9346,14 +9375,18 @@
       .__agProjectCall('saveUiPrefs', reqPayload, 5000)
       .then((res) => {
         if (disposed) return;
-        if (!res || !res.ok) {
-          cancelLater(prefsSyncRetryTimer);
-          prefsSyncRetryTimer = later(() => {
-            if (!disposed && typeof window.__agProjectCall === 'function') {
-              window.__agProjectCall('saveUiPrefs', reqPayload, 5000).catch(() => {});
-            }
-          }, 450);
+        if (res && res.ok) {
+          for (const k of Object.keys(patchSnapshot)) {
+            if (pendingModPatch[k] === patchSnapshot[k]) delete pendingModPatch[k];
+          }
+          return;
         }
+        cancelLater(prefsSyncRetryTimer);
+        prefsSyncRetryTimer = later(() => {
+          if (!disposed && typeof window.__agProjectCall === 'function') {
+            window.__agProjectCall('saveUiPrefs', reqPayload, 5000).catch(() => {});
+          }
+        }, 450);
       })
       .catch(() => {});
   }
@@ -9411,9 +9444,12 @@
     if (val === masterEnabled) return;
     masterEnabled = val;
     localModOverrides.antiClaudeEnabled = val;
+    pendingModPatch.antiClaudeEnabled = val;
     syncEffectiveFeat();
 
     if (!masterEnabled) {
+      pinnedDragState = null;
+      clearPinnedComposerDropHighlights();
       applyUiI18nState(false);
       closeClaudeModelPopover();
       closeQuotaPopover();
@@ -9493,6 +9529,7 @@
 
   const onMasterShortcutKeyDown = (e) => {
     if (disposed || !e || !e.altKey || !e.shiftKey || e.metaKey || e.ctrlKey || e.repeat) return;
+    if (typeof window !== 'undefined' && window.location && window.location.protocol === 'plugin:') return;
     const isKeyA = e.code === 'KeyA' || String(e.key || '').toLowerCase() === 'a';
     if (!isKeyA) return;
     const t = e.target;
@@ -9507,14 +9544,17 @@
   function setModuleOverride(modKey, featKey, nextBool) {
     const val = Boolean(nextBool);
     localModOverrides[modKey] = val;
+    pendingModPatch[modKey] = val;
     SAVED_FEAT[featKey] = val;
     if (featKey === 'turnEndFold' && val && SAVED_FEAT.stepUnfold) {
       localModOverrides.claudeUxStepUnfold = false;
+      pendingModPatch.claudeUxStepUnfold = false;
       SAVED_FEAT.stepUnfold = false;
       syncEffectiveFeat();
       applyImmediateFeatureEffects('stepUnfold', false);
     } else if (featKey === 'stepUnfold' && val && SAVED_FEAT.turnEndFold) {
       localModOverrides.claudeUxTurnEndFold = false;
+      pendingModPatch.claudeUxTurnEndFold = false;
       SAVED_FEAT.turnEndFold = false;
       syncEffectiveFeat();
       applyImmediateFeatureEffects('turnEndFold', false);
@@ -11216,7 +11256,11 @@
     if (!s) return '';
     if (!/^file:\/\//i.test(s)) return s;
     try {
-      let p = decodeURIComponent(new URL(s).pathname);
+      const u = new URL(s);
+      let p = decodeURIComponent(u.pathname);
+      if (u.hostname && u.hostname.toLowerCase() !== 'localhost') {
+        return `//${u.hostname}${p}`;
+      }
       if (/^\/[A-Za-z]:/.test(p)) p = p.slice(1);
       return p;
     } catch {
@@ -12410,44 +12454,57 @@
           );
           return { ok: false, error: errMsg };
         }
-        const existingFiles = (Array.isArray(cur.files) ? cur.files : []).map((f) => ({
-          action: 'keep',
-          relPath: f.relPath,
-          name: f.name,
-          absPath: f.absPath
-        }));
-        const existingFolders = (Array.isArray(cur.extraFolders) ? cur.extraFolders : []).map((f) => ({
-          name: f.name,
-          absPath: f.absPath
-        }));
-        const draft = {
-          instructions: cur.instructions || '',
-          files: existingFiles,
-          extraFolders: existingFolders
+        const submitWithCurrent = async (snapshot) => {
+          const existingFiles = (Array.isArray(snapshot.files) ? snapshot.files : []).map((f) => ({
+            action: 'keep',
+            relPath: f.relPath,
+            name: f.name,
+            absPath: f.absPath
+          }));
+          const existingFolders = (Array.isArray(snapshot.extraFolders) ? snapshot.extraFolders : []).map((f) => ({
+            name: f.name,
+            absPath: f.absPath
+          }));
+          const draft = {
+            instructions: snapshot.instructions || '',
+            files: existingFiles,
+            extraFolders: existingFolders
+          };
+          const updated =
+            typeof mutator === 'function'
+              ? mutator(draft)
+              : mutator && typeof mutator === 'object'
+                ? Object.assign({}, draft, mutator)
+                : null;
+          if (!updated) return { ok: true, skipped: true };
+          return window.__agProjectCall(
+            'saveContext',
+            {
+              dirPath: dirKey,
+              ...(snapshot.revision ? { expectedRevision: snapshot.revision } : {}),
+              instructions: updated.instructions,
+              files: updated.files.map((x) =>
+                x.action === 'keep'
+                  ? { action: 'keep', relPath: x.relPath, name: x.name }
+                  : x.action === 'add'
+                    ? { action: 'add', sourcePath: x.sourcePath, name: x.name }
+                    : { action: 'addContent', name: x.name, base64: x.base64 }
+              ),
+              extraFolders: updated.extraFolders
+            },
+            30000
+          );
         };
-        const updated =
-          typeof mutator === 'function'
-            ? mutator(draft)
-            : mutator && typeof mutator === 'object'
-              ? Object.assign({}, draft, mutator)
-              : null;
-        if (!updated) return { ok: true, skipped: true };
-        const saved = await window.__agProjectCall(
-          'saveContext',
-          {
-            dirPath: dirKey,
-            instructions: updated.instructions,
-            files: updated.files.map((x) =>
-              x.action === 'keep'
-                ? { action: 'keep', relPath: x.relPath, name: x.name }
-                : x.action === 'add'
-                  ? { action: 'add', sourcePath: x.sourcePath, name: x.name }
-                  : { action: 'addContent', name: x.name, base64: x.base64 }
-            ),
-            extraFolders: updated.extraFolders
-          },
-          30000
-        );
+        let saved = await submitWithCurrent(cur);
+        if (saved && !saved.ok && saved.error === 'revision_conflict') {
+          const fresh =
+            (saved.current && saved.current.ok ? saved.current : null) ||
+            (await window.__agProjectCall('readContext', { dirPath: dirKey }, 8000));
+          if (fresh && fresh.ok) {
+            projectsContextMap[dirKey] = fresh;
+            saved = await submitWithCurrent(fresh);
+          }
+        }
         if (!disposed && saved && saved.ok) {
           projectsContextMap[dirKey] = saved;
           if (projectsViewOpen) renderProjectsView();
@@ -13296,7 +13353,7 @@
             fromContextMenu: true,
             allowRename: false,
             onAfterMutate: () => {
-              if (projectsViewOpen) renderProjectsSurface();
+              if (projectsViewOpen) renderProjectsView();
             }
           }
         );
@@ -17207,7 +17264,7 @@
   }
 
   const OWN_SEL =
-    '.ag-collapse-ghost, .ag-orbit-dots, .ag-elapsed-timer, .ag-turn-proc-bar, #ag-claude-ctx-ring, #ag-claude-quota-popover, #ag-claude-model-popover, #ag-claude-model-subpop, #ag-claude-model-tripop, .ag-claude-inline-editor, .ag-claude-folder-badges, .ag-claude-row-pending-pill, #ag-claude-recent-section, #ag-recent-row-menu, #ag-project-action-menu, #ag-claude-ux-settings-nav, #ag-claude-ux-settings-panel, #ag-settings-stats-wrap, .ag-settings-subhdr-chev, #ag-claude-projects-nav-btn, #ag-claude-projects-drawer, #ag-claude-projects-view, #ag-claude-project-modal, .ag-code-fold-toggle, .ag-code-fold-bar, #ag-claude-ov-sections, #ag-paste-attach-pill, #ag-ps-popover, #ag-ps-tooltip, #ag-ps-outline, #ag-ps-outline-rail, #ag-ps-mascot-dock, #ag-ps-orb-dock, #ag-ps-tel-capsule, #ag-ps-tel-bento, #ag-ps-tel-popover, #ag-ps-return-bar, #ag-ps-quota-nudge, #ag-ps-img-menu, .ag-ps-inline-editor, .ag-ps-thought-zh, .ag-ps-ssh-status, #ag-ps-file-card-menu, .ag-ps-turn-files, .ag-ps-beam-ring, .ag-ps-quota-ring, .ag-ps-turn-actions, .ag-ps-actor';
+    '.ag-collapse-ghost, .ag-orbit-dots, .ag-elapsed-timer, .ag-turn-proc-bar, #ag-claude-ctx-ring, #ag-claude-quota-popover, #ag-claude-model-popover, #ag-claude-model-subpop, #ag-claude-model-tripop, .ag-claude-inline-editor, .ag-claude-folder-badges, .ag-claude-row-pending-pill, #ag-claude-recent-section, #ag-recent-row-menu, #ag-project-action-menu, #ag-claude-ux-settings-nav, #ag-claude-ux-settings-panel, #ag-settings-stats-wrap, .ag-settings-subhdr-chev, #ag-claude-projects-nav-btn, #ag-claude-projects-drawer, #ag-claude-projects-view, #ag-claude-project-modal, .ag-code-fold-toggle, .ag-code-fold-bar, #ag-claude-ov-sections, #ag-paste-attach-pill, #ag-ps-popover, #ag-ps-tooltip, #ag-ps-outline, #ag-ps-outline-rail, #ag-ps-mascot-dock, #ag-ps-orb-dock, #ag-ps-tel-capsule, #ag-ps-tel-bento, #ag-ps-tel-popover, #ag-ps-return-bar, #ag-ps-quota-nudge, #ag-ps-img-menu, .ag-ps-inline-editor, .ag-ps-thought-zh, .ag-ps-ssh-status, #ag-ps-file-card-menu, .ag-ps-turn-files, .ag-ps-beam-ring, .ag-ps-quota-ring, .ag-ps-turn-actions, .ag-ps-actor, #ag-cust-skill-actions, #ag-cust-agent-actions, #ag-master-toggle-toast';
   const CLASS_WATCH_SEL =
     '[id="antigravity.agentSidePanelInputBox"], [data-testid="tool-group-collapsible"], [data-testid="worked-for-collapsible"], [data-testid="progress-updates-collapsible"], [data-testid="ephemeral-tool-status"]';
 

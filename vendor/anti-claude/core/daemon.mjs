@@ -338,7 +338,13 @@ export function isOwnDaemonProcess(pid, { commandReader = readProcessCommandLine
   }
   const cmd = String(commandReader(num) || '');
   if (!cmd) return false;
-  return /(?:^|[\\/ "'])daemon\.mjs(?:\s|$|["'])|anti-claude[\\/]+core[\\/]+daemon\.mjs/i.test(cmd);
+  if (/anti-claude[\\/]+core[\\/]+daemon\.mjs|--user-dir\s+[^\s"']*anti-claude/i.test(cmd)) return true;
+  try {
+    const ownScript = path.resolve(__dirname, 'daemon.mjs').replace(/\\/g, '/').toLowerCase();
+    return cmd.replace(/\\/g, '/').toLowerCase().includes(ownScript);
+  } catch {
+    return false;
+  }
 }
 
 let pidCleanupBound = false;
@@ -1209,6 +1215,14 @@ function sanitizeUiPrefs(raw) {
       }
     }
   }
+  const patchModules = {};
+  if (raw.patchModules && typeof raw.patchModules === 'object' && !Array.isArray(raw.patchModules)) {
+    for (const [k, v] of Object.entries(raw.patchModules)) {
+      if (ALLOWED_UI_MODULE_KEYS.has(k) && typeof v === 'boolean') {
+        patchModules[k] = v;
+      }
+    }
+  }
   const rawScale = String(raw.cjkFontScale ?? '').trim().replace(/%$/, '');
   const cjkFontScale = VALID_CJK_SCALES.has(rawScale) ? rawScale : null;
   const uiState = {};
@@ -1221,7 +1235,7 @@ function sanitizeUiPrefs(raw) {
     }
   }
   const updatedAt = Number(raw.updatedAt) > 0 ? Math.floor(Number(raw.updatedAt)) : 0;
-  return { modules, cjkFontScale, uiState, updatedAt };
+  return { modules, patchModules, cjkFontScale, uiState, updatedAt };
 }
 
 function resolveEffectiveUserConfig(userConfigFile, rawCfg) {
@@ -1272,15 +1286,30 @@ export function saveUiPrefs(payload) {
   };
   const incoming = sanitizeUiPrefs(payload) || {
     modules: {},
+    patchModules: {},
     cjkFontScale: null,
     uiState: {},
     updatedAt: 0
   };
+  const hasPatch = Object.keys(incoming.patchModules || {}).length > 0;
+  if (!hasPatch && cur.updatedAt > 0 && incoming.updatedAt > 0 && incoming.updatedAt < cur.updatedAt) {
+    return {
+      ok: true,
+      staleIgnored: true,
+      updatedAt: cur.updatedAt,
+      modules: cur.modules,
+      cjkFontScale: cur.cjkFontScale || null,
+      uiState: cur.uiState
+    };
+  }
   const updatedAt = Math.max(Date.now(), cur.updatedAt + 1, incoming.updatedAt);
+  const nextModules = hasPatch
+    ? Object.assign({}, cur.modules, incoming.patchModules)
+    : Object.assign({}, cur.modules, incoming.modules);
   const next = {
     schema: 1,
     updatedAt,
-    modules: Object.assign({}, cur.modules, incoming.modules),
+    modules: nextModules,
     ...(incoming.cjkFontScale || cur.cjkFontScale
       ? { cjkFontScale: incoming.cjkFontScale || cur.cjkFontScale }
       : {}),
@@ -1651,9 +1680,11 @@ function getDescendantIds(cascadeId, conversationsDir) {
       candidates.sort((a, b) => b.info.mtimeMs - a.info.mtimeMs);
     }
     let opens = 0;
+    const tryNow = Date.now();
     for (const item of candidates) {
       if (opens >= maxBatchOpens) break;
       opens += 1;
+      const prevRetry = dirState.nodes.get(item.uuid)?.retryCount || 0;
       try {
         const metaRes = withReadOnlyDb(item.dbPath, 20, (db) => {
           const row = db.prepare('SELECT data FROM trajectory_metadata_blob LIMIT 1').get();
@@ -1665,15 +1696,46 @@ function getDescendantIds(cascadeId, conversationsDir) {
             rootId: readUtf8(meta.get(6)).trim()
           };
         });
-        dirState.nodes.set(item.uuid, { ...metaRes, sig: item.info.sig });
+        dirState.nodes.set(item.uuid, { ...metaRes, sig: item.info.sig, retryCount: metaRes.hasMeta ? 0 : prevRetry + 1, lastTryMs: tryNow });
       } catch {
-        dirState.nodes.set(item.uuid, { hasMeta: false, parentId: '', rootId: '', sig: item.info.sig });
+        dirState.nodes.set(item.uuid, { hasMeta: false, parentId: '', rootId: '', sig: item.info.sig, retryCount: prevRetry + 1, lastTryMs: tryNow });
       }
     }
     for (const id of Array.from(dirState.nodes.keys())) {
       if (!seen.has(id)) dirState.nodes.delete(id);
     }
     if (opens < maxBatchOpens) dirState.dirMtimeMs = st.mtimeMs;
+    dirState.lastPendingCheckMs = tryNow;
+  } else {
+    const nowMs = Date.now();
+    if (nowMs - (dirState.lastPendingCheckMs || 0) >= 1500) {
+      dirState.lastPendingCheckMs = nowMs;
+      let retryOpens = 0;
+      for (const [uuid, node] of dirState.nodes.entries()) {
+        if (retryOpens >= 6) break;
+        if (node.hasMeta || (node.retryCount || 0) >= 8) continue;
+        const dbPath = path.join(conversationsDir, `${uuid}.db`);
+        const info = getDbStatByPath(dbPath);
+        if (!info) continue;
+        if (info.sig === node.sig && nowMs - (node.lastTryMs || 0) < 1500) continue;
+        retryOpens += 1;
+        try {
+          const metaRes = withReadOnlyDb(dbPath, 20, (db) => {
+            const row = db.prepare('SELECT data FROM trajectory_metadata_blob LIMIT 1').get();
+            if (!row?.data) return { hasMeta: false, parentId: '', rootId: '' };
+            const meta = parseProto(row.data);
+            return {
+              hasMeta: true,
+              parentId: readUtf8(meta.get(5)).trim(),
+              rootId: readUtf8(meta.get(6)).trim()
+            };
+          });
+          dirState.nodes.set(uuid, { ...metaRes, sig: info.sig, retryCount: metaRes.hasMeta ? 0 : (node.retryCount || 0) + 1, lastTryMs: nowMs });
+        } catch {
+          dirState.nodes.set(uuid, { ...node, sig: info.sig, retryCount: (node.retryCount || 0) + 1, lastTryMs: nowMs });
+        }
+      }
+    }
   }
   }
 
@@ -2132,8 +2194,16 @@ function resolveLocalProjectDir(rawDir) {
   if (!p) return null;
   if (/^file:\/\//i.test(p)) {
     try {
-      p = decodeURIComponent(new URL(p).pathname);
-      if (process.platform === 'win32' && /^\/[A-Za-z]:/.test(p)) p = p.slice(1);
+      const u = new URL(p);
+      const decodedPath = decodeURIComponent(u.pathname);
+      if (u.hostname && u.hostname.toLowerCase() !== 'localhost') {
+        p = process.platform === 'win32'
+          ? `\\\\${u.hostname}${decodedPath.replace(/\//g, '\\')}`
+          : `//${u.hostname}${decodedPath}`;
+      } else {
+        p = decodedPath;
+        if (process.platform === 'win32' && /^\/[A-Za-z]:/.test(p)) p = p.slice(1);
+      }
     } catch {
       return null;
     }
@@ -2158,6 +2228,46 @@ function resolveLocalProjectDir(rawDir) {
 function isPathInsideDir(parentDir, targetPath) {
   const rel = path.relative(normalizePathForCompare(parentDir), normalizePathForCompare(targetPath));
   return Boolean(rel && !rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+export function isSafeProjectWriteTarget(projectDir, targetFilePath) {
+  if (!projectDir || !targetFilePath) return false;
+  const realProj = resolveRealPathBestEffort(projectDir);
+  if (!realProj) return false;
+  const resolvedTarget = resolveAtomicWriteTarget(targetFilePath);
+  const realParent = resolveRealPathBestEffort(path.dirname(resolvedTarget));
+  const finalReal = path.join(realParent, path.basename(resolvedTarget));
+  if (!isPathInsideDir(realProj, finalReal) && normalizePathForCompare(realParent) !== normalizePathForCompare(realProj)) {
+    return false;
+  }
+  if (isSensitiveSourcePath(finalReal)) return false;
+  let cur = path.dirname(path.resolve(targetFilePath));
+  const absProj = path.resolve(projectDir);
+  while (cur && normalizePathForCompare(cur) !== normalizePathForCompare(absProj) && cur !== path.dirname(cur)) {
+    try {
+      const lst = fs.lstatSync(cur);
+      if (lst.isSymbolicLink()) {
+        const realCur = resolveRealPathBestEffort(cur);
+        if (!isPathInsideDir(realProj, realCur)) return false;
+      }
+    } catch {}
+    cur = path.dirname(cur);
+  }
+  return true;
+}
+
+function computeProjectRevision(existingAgentsText, rawMeta) {
+  const normFiles = Array.isArray(rawMeta?.files)
+    ? rawMeta.files.map((f) => ({ name: f?.name || '', relPath: f?.relPath || '', managedCopy: Boolean(f?.managedCopy) }))
+    : [];
+  const normFolders = Array.isArray(rawMeta?.extraFolders) ? rawMeta.extraFolders : [];
+  return crypto
+    .createHash('sha1')
+    .update(String(existingAgentsText || ''))
+    .update('\0')
+    .update(JSON.stringify({ files: normFiles, extraFolders: normFolders }))
+    .digest('hex')
+    .slice(0, 16);
 }
 
 function formatHumanBytes(bytes) {
@@ -2319,10 +2429,12 @@ function readProjectContext(rawDir) {
   }
 
   const scheduledTasks = readProjectScheduledTasks(dirPath, rawMeta, extraFolders);
+  const revision = computeProjectRevision(agentsText, rawMeta);
 
   return {
     ok: true,
     dirPath,
+    revision,
     instructions,
     files,
     extraFolders,
@@ -2405,8 +2517,20 @@ export function saveProjectContext(payload, { registryFile = PROJECTS_REGISTRY_F
   if (!dirPath) return { ok: false, error: 'invalid_directory' };
 
   const agentsPath = path.join(dirPath, 'AGENTS.md');
+  const metaPath = path.join(dirPath, PROJECT_META_REL);
+  if (!isSafeProjectWriteTarget(dirPath, agentsPath) || !isSafeProjectWriteTarget(dirPath, metaPath)) {
+    return { ok: false, error: 'unsafe_symlink_target' };
+  }
   const existingAgents = readTextOrEmpty(agentsPath);
-  const prevMeta = readJsonOrFallback(path.join(dirPath, PROJECT_META_REL), null);
+  const prevMeta = readJsonOrFallback(metaPath, null);
+  const currentRevision = computeProjectRevision(existingAgents, prevMeta);
+  if (
+    typeof payload?.expectedRevision === 'string' &&
+    payload.expectedRevision &&
+    payload.expectedRevision !== currentRevision
+  ) {
+    return { ok: false, error: 'revision_conflict', currentRevision, current: readProjectContext(dirPath) };
+  }
   const prevFiles = Array.isArray(prevMeta?.files) ? prevMeta.files : [];
   const filesDir = path.join(dirPath, PROJECT_FILES_REL);
 
@@ -2479,21 +2603,6 @@ export function saveProjectContext(payload, { registryFile = PROJECTS_REGISTRY_F
     }
   }
 
-  /* Clean up removed managed copies inside .anti-claude/files/ only when `payload.files` was explicitly updated */
-  if (hasExplicitFiles) {
-    for (const old of prevFiles) {
-      if (!old?.managedCopy || typeof old.relPath !== 'string') continue;
-      const relNorm = old.relPath.replace(/\\/g, '/');
-      if (keptManagedRelPaths.has(relNorm)) continue;
-      const oldAbs = path.resolve(dirPath, relNorm);
-      if (isPathInsideDir(filesDir, oldAbs)) {
-        try {
-          fs.rmSync(oldAbs, { force: true });
-        } catch {}
-      }
-    }
-  }
-
   /* Normalize attached extra folders */
   const rawExtraFolders = Array.isArray(payload?.extraFolders)
     ? payload.extraFolders
@@ -2532,7 +2641,6 @@ export function saveProjectContext(payload, { registryFile = PROJECTS_REGISTRY_F
   }
 
   const preservedTasks = Array.isArray(prevMeta?.scheduledTasks) ? prevMeta.scheduledTasks : [];
-  const metaPath = path.join(dirPath, PROJECT_META_REL);
   const hasManagedData = Boolean(
     nextFiles.length > 0 || nextExtraFolders.length > 0 || preservedTasks.length > 0
   );
@@ -2555,11 +2663,30 @@ export function saveProjectContext(payload, { registryFile = PROJECTS_REGISTRY_F
   } else {
     try {
       fs.rmSync(metaPath, { force: true });
+    } catch {}
+    recordManagedProjectDir(dirPath, false, registryFile);
+  }
+
+  /* Clean up removed managed copies inside .anti-claude/files/ ONLY AFTER AGENTS.md & metadata succeed */
+  if (hasExplicitFiles) {
+    for (const old of prevFiles) {
+      if (!old?.managedCopy || typeof old.relPath !== 'string') continue;
+      const relNorm = old.relPath.replace(/\\/g, '/');
+      if (keptManagedRelPaths.has(relNorm)) continue;
+      const oldAbs = path.resolve(dirPath, relNorm);
+      if (isPathInsideDir(filesDir, oldAbs)) {
+        try {
+          fs.rmSync(oldAbs, { force: true });
+        } catch {}
+      }
+    }
+  }
+  if (!hasManagedData) {
+    try {
       if (fs.existsSync(filesDir) && fs.readdirSync(filesDir).length === 0) fs.rmdirSync(filesDir);
       const acDir = path.join(dirPath, '.anti-claude');
       if (fs.existsSync(acDir) && fs.readdirSync(acDir).length === 0) fs.rmdirSync(acDir);
     } catch {}
-    recordManagedProjectDir(dirPath, false, registryFile);
   }
 
   return readProjectContext(dirPath);
@@ -2828,7 +2955,12 @@ export function saveProjectScheduledTask(
         }
         try {
           fs.rmSync(scDir, { recursive: true, force: true });
-        } catch {}
+        } catch (err) {
+          return { ok: false, error: 'sidecar_remove_failed', detail: String(err?.message || err) };
+        }
+        if (fs.existsSync(scDir)) {
+          return { ok: false, error: 'sidecar_remove_failed' };
+        }
       }
     }
     sidecarId = '';
@@ -2939,6 +3071,7 @@ export function deleteProjectScheduledTask(
   if (!taskId && !reqSidecarId) return { ok: false, error: 'missing_task_id' };
 
   const metaPath = path.join(dirPath, PROJECT_META_REL);
+  if (!isSafeProjectWriteTarget(dirPath, metaPath)) return { ok: false, error: 'unsafe_symlink_target' };
   const prevMeta = readJsonOrFallback(metaPath, null);
   const prevTasks = Array.isArray(prevMeta?.scheduledTasks) ? prevMeta.scheduledTasks : [];
   const projectDirs = buildProjectDirSet(dirPath, prevMeta);
@@ -2957,7 +3090,12 @@ export function deleteProjectScheduledTask(
       }
       try {
         fs.rmSync(scDir, { recursive: true, force: true });
-      } catch {}
+      } catch (err) {
+        return { ok: false, error: 'sidecar_remove_failed', detail: String(err?.message || err) };
+      }
+      if (fs.existsSync(scDir)) {
+        return { ok: false, error: 'sidecar_remove_failed' };
+      }
     } else if (!target) {
       return { ok: false, error: 'sidecar_not_found' };
     }
@@ -5790,6 +5928,67 @@ async function handleProjectRpcRequest(rawPayload, callerEntry = null) {
       }
       return { reqId, result: res };
     }
+    if (action === 'readAutoSwitchBridge') {
+      try {
+        const candidates = [path.join(os.homedir(), '.gemini', 'antigravity', 'prism-suite', 'accounts.json')];
+        if (process.platform === 'win32') {
+          try {
+            const wslRoots = ['\\\\wsl.localhost\\Ubuntu\\home', '\\\\wsl$\\Ubuntu\\home'];
+            for (const wr of wslRoots) {
+              if (!fs.existsSync(wr)) continue;
+              for (const ent of fs.readdirSync(wr)) {
+                const cand = path.join(wr, ent, '.gemini', 'antigravity', 'prism-suite', 'accounts.json');
+                if (fs.existsSync(cand)) candidates.push(cand);
+              }
+            }
+          } catch {}
+        }
+        let bestParsed = null;
+        let bestMtime = 0;
+        for (const p of candidates) {
+          try {
+            const st = fs.statSync(p, { throwIfNoEntry: false });
+            if (!st || !st.isFile() || st.mtimeMs < bestMtime) continue;
+            const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+            if (parsed && typeof parsed === 'object') {
+              bestParsed = parsed;
+              bestMtime = st.mtimeMs;
+            }
+          } catch {}
+        }
+        if (!bestParsed) {
+          return { reqId, result: { ok: true, found: false, enabled: false, autoSwitch: null } };
+        }
+        const rawAs = bestParsed.autoSwitch && typeof bestParsed.autoSwitch === 'object' ? bestParsed.autoSwitch : null;
+        const cleanAs = rawAs
+          ? {
+              enabled: Boolean(rawAs.enabled),
+              enable5h: rawAs.enable5h !== false,
+              threshold5hPct: Math.max(0, Math.min(50, Math.round(Number(rawAs.threshold5hPct ?? 5)))),
+              enable7d: rawAs.enable7d !== false,
+              threshold7dPct: Math.max(0, Math.min(50, Math.round(Number(rawAs.threshold7dPct ?? 5)))),
+              countdownSeconds: Math.max(5, Math.min(60, Math.round(Number(rawAs.countdownSeconds ?? 15)))),
+              waitForIdle: rawAs.waitForIdle !== false,
+              autoResumeAfterRelaunch: rawAs.autoResumeAfterRelaunch !== false,
+              resumePrompt: String(rawAs.resumePrompt || '继续').trim().slice(0, 120) || '继续',
+              cooldownMinutes: Math.max(3, Math.min(60, Math.round(Number(rawAs.cooldownMinutes ?? 10)))),
+              lastAutoSwitchAt: String(rawAs.lastAutoSwitchAt || '').slice(0, 40)
+            }
+          : null;
+        return {
+          reqId,
+          result: {
+            ok: true,
+            found: true,
+            enabled: Boolean(bestParsed.enabled),
+            accountCount: Array.isArray(bestParsed.accounts) ? bestParsed.accounts.length : 0,
+            autoSwitch: cleanAs
+          }
+        };
+      } catch (err) {
+        return { reqId, result: { ok: false, error: String(err?.message || err) } };
+      }
+    }
     if (action === 'savePrismUiPrefs') {
       const rawPrefs = payload && typeof payload.prefs === 'object' && !Array.isArray(payload.prefs) ? payload.prefs : null;
       if (!rawPrefs) return { reqId, result: { ok: false, error: 'invalid_prefs' } };
@@ -5798,7 +5997,7 @@ async function handleProjectRpcRequest(rawPayload, callerEntry = null) {
           lightPalette: ['default', 'crystal', 'alabaster', 'sage'],
           darkPalette: ['default', 'obsidian', 'basalt', 'marine'],
           mascotCountMode: ['fixed', 'agents'],
-          mascotStyle: ['trio', 'zoo', 'cyber', 'crab', 'cat', 'penguin', 'fox', 'shiba', 'robot', 'owlet', 'axolotl', 'bunny', 'frog', 'chick', 'slime'],
+          mascotStyle: ['trio', 'zoo', 'cyber', 'dolls', 'crab', 'cat', 'penguin', 'fox', 'shiba', 'robot', 'owlet', 'axolotl', 'bunny', 'frog', 'chick', 'slime', 'spark', 'phantom', 'pixelbot'],
           mascotVibe: ['calm', 'lively'],
           thoughtMode: ['off', 'bilingual', 'immersive'],
           composerBorderFx: ['off', 'smart', 'beam', 'static'],
@@ -6177,7 +6376,13 @@ async function isAntigravityFallbackPort(port) {
     const info = await res.json();
     const ua = String(info?.['User-Agent'] || '');
     const browser = String(info?.Browser || '');
-    return /\bAntigravity\b|\bElectron\//i.test(`${ua} ${browser}`);
+    if (/\bAntigravity\b/i.test(`${ua} ${browser}`)) return true;
+    if (!/\bElectron\//i.test(`${ua} ${browser}`)) return false;
+    const listRes = await fetchTargets(port);
+    if (!listRes.ok) return false;
+    return listRes.targets.some((t) =>
+      /\bAntigravity\b|jetski|^plugin:\/\/swarm--/i.test(`${t?.title || ''} ${t?.url || ''}`)
+    );
   } catch {
     return false;
   }
@@ -6185,11 +6390,15 @@ async function isAntigravityFallbackPort(port) {
 
 export const HOST_IDENTITY_PROBE_EXPR = `(function () {
   var loc = (typeof window !== 'undefined' && window.location) || {};
+  var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
   if (loc.protocol === 'plugin:' && /^swarm--/i.test(loc.hostname || '')) return 'swarm';
   if (/^plugin:\\/\\/swarm--/i.test(loc.href || '')) return 'swarm';
-  if (loc.protocol === 'vscode-file:') return 'host';
+  if (loc.protocol === 'vscode-file:') {
+    var docTitle = (typeof document !== 'undefined' && document.title) || '';
+    if (/Antigravity/i.test(ua + ' ' + (loc.href || '') + ' ' + docTitle)) return 'host';
+    return 'non_host';
+  }
   if (loc.protocol === 'file:' && /\\/Antigravity\\.app\\/|\\/antigravity\\/resources\\//i.test(loc.href || '')) return 'host';
-  var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
   var isElectronHost = /\\bElectron\\//i.test(ua);
   if (!isElectronHost) return 'non_host';
   /* Require the genuine non-configurable, frozen contextBridge preload object rather than page-forgeable DOM or globals */
@@ -6442,7 +6651,7 @@ export async function attachTarget(page, endpoint, opts = {}) {
         ? ` && window.__ag_rpc_session_id === ${JSON.stringify(entry.rpcSessionId)}`
         : '';
     const probe = await evalInHostContext(
-      `Boolean(document.getElementById("ag-custom-fonts"))${sessionCheck} && (!document.body || !${needCustomJs} || Boolean(window.__ag_custom_js_mounted))`,
+      `(Boolean(window.__ag_master_paused) || Boolean(document.getElementById("ag-custom-fonts")))${sessionCheck} && (!document.body || !${needCustomJs} || Boolean(window.__ag_custom_js_mounted))`,
       true
     ).catch(() => null);
     if (probe?.result?.result?.value === false) {
@@ -6876,18 +7085,13 @@ async function runVerifyOnce() {
 
   let { themeStyle, customStyle, hostPages } = await inspectLiveStyles();
   const masterPaused = activeConfig.modules.antiClaudeEnabled === false;
-  const stylesReady = () => masterPaused || (themeStyle.present && (!activeConfig.modules.customCss || customStyle.present));
-  if (hostPages > 0 && activeConfig.enabled && !masterPaused && !stylesReady()) {
+  const stylesReady = () =>
+    !activeConfig.enabled || masterPaused
+      ? !themeStyle.present && !customStyle.present
+      : themeStyle.present && (!activeConfig.modules.customCss || customStyle.present);
+  if (hostPages > 0 && !stylesReady()) {
     for (let i = 0; i < 4 && !stylesReady(); i++) {
       await new Promise((r) => setTimeout(r, 350));
-      ({ themeStyle, customStyle, hostPages } = await inspectLiveStyles());
-    }
-    if (!stylesReady()) {
-      for (const [, entry] of attachedTargets.entries()) {
-        if (entry.hostConfirmed && entry.type === 'page') {
-          await entry.injectNow(false);
-        }
-      }
       ({ themeStyle, customStyle, hostPages } = await inspectLiveStyles());
     }
   }
@@ -6899,11 +7103,7 @@ async function runVerifyOnce() {
   }
 
   const reachable = hostPages > 0;
-  const ok =
-    reachable &&
-    (!activeConfig.enabled ||
-      masterPaused ||
-      (themeStyle.present && (!activeConfig.modules.customCss || customStyle.present)));
+  const ok = reachable && stylesReady();
 
   console.log(
     JSON.stringify(

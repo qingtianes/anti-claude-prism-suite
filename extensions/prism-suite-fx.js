@@ -1,5 +1,5 @@
 /* ============================================================================
- * Anti-Claude Prism Suite v1.3.0 — Visual FX & Layout Polish (Clean-Room, MIT)
+ * Anti-Claude Prism Suite v1.3.1 — Visual FX & Layout Polish (Clean-Room, MIT)
  * Architecture:
  *   - Joins window.__agPrismBus (Frozen v4) safely regardless of script order
  *   - Single shared requestAnimationFrame scheduler (true 0fps idle/hidden/reduced)
@@ -3788,12 +3788,31 @@
       resetAutoSwitchRuntime();
     });
 
+    function detectVisible5hLimitBanner() {
+      try {
+        const nodes = document.querySelectorAll('[role="alert"], [data-testid*="quota"], [data-testid*="limit"], [data-testid*="error"], .bg-destructive, .text-destructive');
+        const re = /(?:reached|exceeded|hit).{0,24}(?:5[\s-]*h(?:our)?|five[\s-]*hour)\s*(?:limit|quota)|5\s*小时(?:限额|额度).{0,16}(?:已用完|耗尽|达到上限|超限)/i;
+        for (let i = 0; i < nodes.length && i < 30; i++) {
+          const el = nodes[i];
+          if (!el || el.closest('#ag-ps-quota-nudge, #ag-ps-popover, #ag-claude-quota-popover')) continue;
+          const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+          if (!r || r.width <= 0 || r.height <= 0) continue;
+          const txt = String(el.textContent || '').trim();
+          if (txt && txt.length <= 420 && re.test(txt)) return true;
+        }
+      } catch {}
+      return false;
+    }
+
     function evaluateAutoSwitchTriggerClient(q) {
       const summary = typeof bus.getAccountSummary === 'function' ? bus.getAccountSummary() : null;
       const as = summary && summary.enabled && summary.autoSwitch && summary.autoSwitch.enabled ? summary.autoSwitch : null;
       if (!as) return null;
       const pct7d = typeof q.pct7d === 'number' && Number.isFinite(q.pct7d) ? q.pct7d : null;
-      const pct5h = typeof q.pct5h === 'number' && Number.isFinite(q.pct5h) ? q.pct5h : null;
+      let pct5h = typeof q.pct5h === 'number' && Number.isFinite(q.pct5h) ? q.pct5h : null;
+      if (as.enable5h !== false && (pct5h === null || pct5h > 0) && detectVisible5hLimitBanner()) {
+        pct5h = 0;
+      }
       const acctEmail = typeof q.accountEmail === 'string' ? q.accountEmail : '';
 
       // Respect backend cooldown
@@ -4704,6 +4723,10 @@
     }
 
     function renderIntentGhost(boxEl, text, isLoading) {
+      if (hasVisibleComposerPopup()) {
+        hideIntentGhost();
+        return;
+      }
       const ed = getComposerEditable(boxEl);
       const parent = ed && ed.parentElement;
       if (!boxEl || !ed || !parent || !text) {
@@ -5295,11 +5318,27 @@
       if (quotaNudgeEl) positionQuotaNudge();
     }, { signal });
 
+    const onHostQuotaUpdated = () => {
+      if (disposed) return;
+      syncQuotaHandoffNudge();
+    };
+    window.addEventListener('ag-claude-quota-updated', onHostQuotaUpdated, { signal });
+
     // Subscribe to Frozen v4 Bus events
     const unsub = bus.subscribe((ev) => {
       if (disposed) return;
       const type = typeof ev === 'string' ? ev : (ev && ev.type) || 'tick';
       if (type === 'orb-stage') return;
+      if (type === 'auto-switch-timeout') {
+        resetAutoSwitchRuntime();
+        safeToast('⚠ 自动切号未能连上 Prism 工作台，请点击顶栏「工作台 → 账号接力」手动切号', true);
+        syncQuotaHandoffNudge();
+        return;
+      }
+      if (type === 'account-summary' || type === 'auto-switch-status') {
+        syncQuotaHandoffNudge();
+        return;
+      }
       if (type === 'theme') {
         beamPaletteCacheKey = '';
         applyBubbleTintAndCompact();

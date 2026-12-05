@@ -1,5 +1,5 @@
 /* ============================================================================
- * Anti-Claude Prism Suite v1.3.0 — Workflow & i18n Module (Clean-Room, MIT)
+ * Anti-Claude Prism Suite v1.3.1 — Workflow & i18n Module (Clean-Room, MIT)
  * Zero external dependencies. Joins Frozen Bus v4 safely regardless of load order.
  *
  * Features:

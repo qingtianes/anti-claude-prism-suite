@@ -361,6 +361,20 @@
     } catch {}
   }
 
+  function restoreSwarmFrameTheme() {
+    if (!IS_SWARM_PLUGIN_FRAME || !document.documentElement) return;
+    const orig = window.__ag_orig_swarm_theme;
+    if (orig && typeof orig === 'object') {
+      if (orig.hadAttr && orig.attr !== null) document.documentElement.setAttribute('data-theme', orig.attr);
+      else document.documentElement.removeAttribute('data-theme');
+      if (orig.colorScheme) document.documentElement.style.setProperty('color-scheme', orig.colorScheme);
+      else document.documentElement.style.removeProperty('color-scheme');
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+      document.documentElement.style.removeProperty('color-scheme');
+    }
+  }
+
   /* Lossless teardown when user/config.json sets enabled: false */
   if (!ENABLED) {
     runtimeDisposed = true;
@@ -374,6 +388,7 @@
     for (const attr of ['data-ag-theme-mode', 'data-ag-native-theme', 'data-ag-page-type', 'data-ag-os', 'data-ag-ux-lang', 'data-ag-custom-font-size', 'data-ag-cjk-scale']) {
       document.documentElement.removeAttribute(attr);
     }
+    restoreSwarmFrameTheme();
     if (document.body) restoreAllTranslations(document.body);
     window.__ag_resolved_theme_mode = null;
     return null;
@@ -397,6 +412,7 @@
       for (const attr of ['data-ag-theme-mode', 'data-ag-native-theme', 'data-ag-page-type', 'data-ag-os', 'data-ag-ux-lang', 'data-ag-custom-font-size', 'data-ag-cjk-scale']) {
         document.documentElement.removeAttribute(attr);
       }
+      restoreSwarmFrameTheme();
       if (document.body) restoreAllTranslations(document.body);
       window.__ag_resolved_theme_mode = null;
       return;
@@ -496,6 +512,13 @@
       document.documentElement.setAttribute('data-ag-theme-mode', mode);
     }
     if (IS_SWARM_PLUGIN_FRAME) {
+      if (!window.__ag_orig_swarm_theme) {
+        window.__ag_orig_swarm_theme = {
+          hadAttr: document.documentElement.hasAttribute('data-theme'),
+          attr: document.documentElement.getAttribute('data-theme'),
+          colorScheme: document.documentElement.style.getPropertyValue('color-scheme') || ''
+        };
+      }
       if (document.documentElement.getAttribute('data-theme') !== mode) {
         document.documentElement.setAttribute('data-theme', mode);
       }

@@ -1,5 +1,5 @@
 /* ============================================================================
- * Anti-Claude Prism Suite v1.3.0 (Clean-Room Original, MIT)
+ * Anti-Claude Prism Suite v1.3.1 (Clean-Room Original, MIT)
  * Performance-first architecture:
  *   - Zero document.body MutationObserver (0.0ms typing latency in composer)
  *   - Stream ink observer attaches ONLY to [data-testid="autoscroll-viewport"]
@@ -12,7 +12,7 @@
     try { window.__agPrismSuiteDispose(); } catch {}
   }
 
-  const SUITE_VERSION = '1.3.0';
+  const SUITE_VERSION = '1.3.1';
   const REPO_RELEASES_API = 'https://api.github.com/repos/wushuai0802/anti-claude-prism-suite/releases/latest';
   const REPO_RELEASES_URL = 'https://github.com/wushuai0802/anti-claude-prism-suite/releases/latest';
   const STORAGE_KEY = 'ag_prism_suite_prefs_v1';
@@ -4376,8 +4376,7 @@
           const trig = (activeBox && activeBox.querySelector('button[data-testid="model-selector-trigger"]'))
             || document.querySelector('button[data-testid="model-selector-trigger"]');
           const txt = String(trig?.textContent || '').toLowerCase();
-          if (/claude|sonnet|opus/i.test(txt)) return 'claude';
-          if (/gpt/i.test(txt)) return 'gpt';
+          if (/claude|sonnet|opus|haiku|mythos|fable|gpt|o3\b|o4\b|astra|\bsol\b/i.test(txt)) return 'claude';
           if (/gemini/i.test(txt)) return 'gemini';
         } catch {}
         return '';
@@ -4772,10 +4771,10 @@
 
     const sendOnce = () => {
       if (disposed || !pendingAutoSwitchExec || pendingAutoSwitchExec.nonce !== nonce) return;
-      if (Date.now() - req.createdAt > 18000) {
+      if (Date.now() - req.createdAt > 30000) {
         pendingAutoSwitchExec = null;
         clearAutoSwitchExecTimers();
-        emitBus('auto-switch-status');
+        emitBus('auto-switch-timeout');
         return;
       }
       const wins = collectCandidateFrameWindows();
@@ -4785,7 +4784,7 @@
         postBridgeMessage(w, req, orig || '*');
       }
     };
-    const delays = [120, 450, 1000, 1800, 3000, 4800, 7500, 11000, 15000];
+    const delays = [120, 450, 1000, 1800, 3000, 5000, 8000, 12000, 17000, 23000, 29000];
     for (let i = 0; i < delays.length; i++) {
       autoSwitchExecTimers.push(setTimeout(sendOnce, delays[i]));
     }
@@ -5431,16 +5430,66 @@
       }
     }
   }
+  let autoSwitchBridgeSyncTimer = 0;
+  function hydrateAutoSwitchPolicyFromDaemon() {
+    if (disposed || typeof window.__agProjectCall !== 'function') return;
+    window.__agProjectCall('readAutoSwitchBridge', {}, 4000)
+      .then((res) => {
+        if (disposed || !res || !res.ok || !res.found) return;
+        const nextAs = res.autoSwitch && typeof res.autoSwitch === 'object' ? res.autoSwitch : null;
+        const prev = cachedAccountSummary && typeof cachedAccountSummary === 'object' ? cachedAccountSummary : {};
+        const prevSig = JSON.stringify([Boolean(prev.enabled), prev.autoSwitch || null]);
+        const nextSig = JSON.stringify([Boolean(res.enabled), nextAs]);
+        cachedAccountSummary = Object.assign({}, prev, {
+          enabled: Boolean(res.enabled),
+          accountCount: typeof res.accountCount === 'number' ? res.accountCount : (prev.accountCount || 0),
+          autoSwitch: nextAs,
+          updatedAt: Date.now()
+        });
+        try { localStorage.setItem(ACCOUNT_SUMMARY_STORAGE_KEY, JSON.stringify(cachedAccountSummary)); } catch {}
+        if (nextAs) {
+          writeHostCookie(
+            AUTO_SWITCH_CFG_COOKIE_KEY,
+            JSON.stringify({
+              relayEnabled: Boolean(res.enabled),
+              autoSwitch: nextAs,
+              recTarget: cachedAccountSummary.recommendedTarget
+                ? {
+                    id: cachedAccountSummary.recommendedTarget.id,
+                    alias: cachedAccountSummary.recommendedTarget.alias,
+                    isStarter: Boolean(cachedAccountSummary.recommendedTarget.isStarter)
+                  }
+                : null
+            }),
+            86400 * 30
+          );
+        }
+        if (prevSig !== nextSig) {
+          syncWorkbenchTooltip();
+          emitBus('account-summary');
+        }
+      })
+      .catch(() => {});
+  }
+
   window.addEventListener('message', onWorkbenchBridgeMessage);
   onCleanup(() => {
     window.removeEventListener('message', onWorkbenchBridgeMessage);
     clearBridgeRetryTimers();
     clearAutoSwitchExecTimers();
+    if (autoSwitchBridgeSyncTimer) {
+      clearInterval(autoSwitchBridgeSyncTimer);
+      autoSwitchBridgeSyncTimer = 0;
+    }
     pendingAutoSwitchExec = null;
     bridgeFrameTargets.clear();
     bridgeTargetWin = null;
   });
   setTimeout(() => { if (!disposed) broadcastBridgePing(); }, 450);
+  setTimeout(() => { if (!disposed) hydrateAutoSwitchPolicyFromDaemon(); }, 1200);
+  autoSwitchBridgeSyncTimer = setInterval(() => {
+    if (!disposed) hydrateAutoSwitchPolicyFromDaemon();
+  }, 60000);
 
   function emitBus(type) {
     if (disposed) return;

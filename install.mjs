@@ -191,7 +191,15 @@ function copyFileInPlace(srcPath, destPath, anchorDir = '') {
       fs.renameSync(tmpPath, destPath);
       createdTmp = false;
     } catch (renameErr) {
-      if (
+      if (renameErr?.code === 'EXDEV') {
+        const curDest = fs.lstatSync(destPath, { throwIfNoEntry: false });
+        if (curDest && (curDest.isSymbolicLink() || curDest.isDirectory())) {
+          throw new Error(`Refusing to overwrite symlink or directory with file: ${destPath}`);
+        }
+        fs.copyFileSync(tmpPath, destPath);
+        try { fs.rmSync(tmpPath, { force: true }); } catch {}
+        createdTmp = false;
+      } else if (
         process.platform === 'win32' &&
         (renameErr?.code === 'EPERM' || renameErr?.code === 'EBUSY' || renameErr?.code === 'EACCES')
       ) {
@@ -284,8 +292,22 @@ function writeTextInPlace(destPath, content, anchorDir = '') {
   try {
     fs.writeFileSync(tmpPath, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
     createdTmp = true;
-    fs.renameSync(tmpPath, destPath);
-    createdTmp = false;
+    try {
+      fs.renameSync(tmpPath, destPath);
+      createdTmp = false;
+    } catch (renameErr) {
+      if (renameErr?.code === 'EXDEV') {
+        const curDest = fs.lstatSync(destPath, { throwIfNoEntry: false });
+        if (curDest && (curDest.isSymbolicLink() || curDest.isDirectory())) {
+          throw new Error(`Refusing to overwrite symlink or directory with file: ${destPath}`);
+        }
+        fs.copyFileSync(tmpPath, destPath);
+        try { fs.rmSync(tmpPath, { force: true }); } catch {}
+        createdTmp = false;
+      } else {
+        throw renameErr;
+      }
+    }
   } catch (err) {
     if (createdTmp) {
       try { fs.rmSync(tmpPath, { force: true }); } catch {}

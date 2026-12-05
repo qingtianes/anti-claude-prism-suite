@@ -173,7 +173,7 @@ function readProcessCommandLineSync(pid) {
   }
 }
 
-export function isMatchingDaemonPid(pid, pattern = /(?:^|[\\/ "'])daemon\.mjs(?:\s|$|["'])|anti-claude[\\/]+core[\\/]+daemon\.mjs/i, { commandReader = readProcessCommandLineSync, killProbe = process.kill } = {}) {
+export function isMatchingDaemonPid(pid, pattern = /anti-claude[\\/]+core[\\/]+daemon\.mjs|--user-dir\s+[^\s"']*anti-claude/i, { commandReader = readProcessCommandLineSync, killProbe = process.kill } = {}) {
   const num = Number(pid);
   if (!Number.isInteger(num) || num <= 0 || num === process.pid) return false;
   try {
@@ -182,7 +182,14 @@ export function isMatchingDaemonPid(pid, pattern = /(?:^|[\\/ "'])daemon\.mjs(?:
     return false;
   }
   const cmd = String(commandReader(num) || '');
-  return Boolean(cmd && pattern.test(cmd));
+  if (!cmd) return false;
+  if (pattern.test(cmd)) return true;
+  try {
+    const ownScript = path.resolve(CORE_DAEMON_SCRIPT).replace(/\\/g, '/').toLowerCase();
+    return cmd.replace(/\\/g, '/').toLowerCase().includes(ownScript);
+  } catch {
+    return false;
+  }
 }
 
 function resolveAtomicWriteTarget(p) {
@@ -373,6 +380,28 @@ function getAntigravityAppFingerprint() {
       asarSig = `${st.size}:${Math.floor(st.mtimeMs)}`;
     } catch {}
     return { version, asarSig, changedAtMs, sig: `${version}|${asarSig}` };
+  }
+  const candidateRoots =
+    process.platform === 'win32'
+      ? [
+          process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'Antigravity', 'resources'),
+          process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'Antigravity', 'resources')
+        ].filter(Boolean)
+      : ['/opt/Antigravity/resources', '/usr/share/antigravity/resources', '/opt/google/antigravity/resources'];
+  for (const resDir of candidateRoots) {
+    const asar = path.join(resDir, 'app.asar');
+    const pkgFile = path.join(resDir, 'app', 'package.json');
+    try {
+      let version = 'unknown';
+      const pkg = readJsonSafe(pkgFile, null);
+      if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) version = pkg.version.trim();
+      const st = fs.statSync(asar, { throwIfNoEntry: false }) || fs.statSync(pkgFile, { throwIfNoEntry: false });
+      if (st) {
+        const changedAtMs = Math.max(st.mtimeMs, st.ctimeMs);
+        const asarSig = `${st.size}:${Math.floor(st.mtimeMs)}`;
+        return { version, asarSig, changedAtMs, sig: `${process.platform}|${version}|${asarSig}` };
+      }
+    } catch {}
   }
   return { version: 'unknown', asarSig: 'unknown', changedAtMs: 0, sig: process.platform };
 }
@@ -789,19 +818,37 @@ export function validateSourceRoot(root = __dirname) {
       problems.push(`${rel}: invalid or missing JSON object`);
     }
   }
+  const i18nRaw = readTextSafe(path.join(root, 'core', 'i18n.json'));
+  if (i18nRaw) {
+    const seenKeys = new Set();
+    const dupKeys = [];
+    for (const line of i18nRaw.split('\n')) {
+      const m = line.match(/^\s*"((?:\\.|[^"\\])*)"\s*:/);
+      if (!m) continue;
+      if (seenKeys.has(m[1])) dupKeys.push(m[1]);
+      else seenKeys.add(m[1]);
+    }
+    if (dupKeys.length) problems.push(`core/i18n.json: duplicate keys (${dupKeys.slice(0, 5).join(', ')})`);
+  }
   if (!fs.existsSync(path.join(root, 'core', 'base.css'))) problems.push('core/base.css missing');
   if (!fs.existsSync(path.join(root, 'rules', 'claude-execution-sync.md'))) problems.push('rules/claude-execution-sync.md missing');
   return { ok: problems.length === 0, problems };
 }
 
-function pullSelfRepoIfGit() {
-  if (!fs.existsSync(path.join(__dirname, '.git'))) return { pulled: false, reason: 'not_git_checkout' };
+export function pullSelfRepoIfGit(repoDir = __dirname) {
+  if (!fs.existsSync(path.join(repoDir, '.git'))) return { pulled: false, reason: 'not_git_checkout' };
   try {
-    const headShort = () => execFileSync('git', ['-C', __dirname, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8', windowsHide: true }).trim();
-    const headFull = () => execFileSync('git', ['-C', __dirname, 'rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).trim();
+    const dirty = execFileSync('git', ['-C', repoDir, 'status', '--porcelain', '--untracked-files=no'], {
+      encoding: 'utf8',
+      timeout: 5000,
+      windowsHide: true
+    }).trim();
+    if (dirty) return { pulled: false, reason: 'dirty_worktree' };
+    const headShort = () => execFileSync('git', ['-C', repoDir, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8', windowsHide: true }).trim();
+    const headFull = () => execFileSync('git', ['-C', repoDir, 'rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).trim();
     const beforeHead = headShort();
     const beforeFullHead = headFull();
-    execFileSync('git', ['-C', __dirname, 'pull', '--ff-only', '--quiet'], { stdio: 'pipe', timeout: 20000, windowsHide: true });
+    execFileSync('git', ['-C', repoDir, 'pull', '--ff-only', '--quiet'], { stdio: 'pipe', timeout: 20000, windowsHide: true });
     const afterHead = headShort();
     return { pulled: true, updated: beforeHead !== afterHead, beforeHead, beforeFullHead, afterHead };
   } catch (err) {
@@ -809,10 +856,16 @@ function pullSelfRepoIfGit() {
   }
 }
 
-function rollbackSelfRepo(targetSha) {
+function rollbackSelfRepo(targetSha, repoDir = __dirname) {
   if (!targetSha || !/^[0-9a-f]{7,40}$/i.test(targetSha)) return false;
   try {
-    execFileSync('git', ['-C', __dirname, 'reset', '--hard', targetSha], { stdio: 'pipe', timeout: 10000, windowsHide: true });
+    const dirty = execFileSync('git', ['-C', repoDir, 'status', '--porcelain', '--untracked-files=no'], {
+      encoding: 'utf8',
+      timeout: 5000,
+      windowsHide: true
+    }).trim();
+    if (dirty) return false;
+    execFileSync('git', ['-C', repoDir, 'reset', '--hard', targetSha], { stdio: 'pipe', timeout: 10000, windowsHide: true });
     return true;
   } catch {
     return false;
@@ -985,9 +1038,30 @@ export async function cdpPrefs(setMap) {
 /* Step-stream settings (recorded for rollback)                               */
 /* -------------------------------------------------------------------------- */
 
-async function applyStepUnlock(state) {
+export async function applyStepUnlock(state, opts = {}) {
   const settings = (state.settings = state.settings || {});
-  const live = await cdpPrefs({ project4kMode: 1, verboseConversationSteps: true });
+  const probe = typeof opts.cdpPrefsFn === 'function' ? opts.cdpPrefsFn : cdpPrefs;
+  const delays = Array.isArray(opts.retryDelaysMs)
+    ? opts.retryDelaysMs
+    : NO_CDP
+      ? []
+      : [600, 1000, 1400, 2000];
+  const isTransientColdBoot = (r) =>
+    Boolean(
+      r &&
+      !r.ok &&
+      (r.reason === 'pref_store_not_found' ||
+        r.reason === 'main_page_not_found' ||
+        r.reason === 'ws_closed' ||
+        r.reason === 'ws_open_timeout' ||
+        /ECONNREFUSED|fetch failed/i.test(String(r.reason || '')))
+    );
+
+  let live = await probe({ project4kMode: 1, verboseConversationSteps: true });
+  for (let i = 0; i < delays.length && isTransientColdBoot(live); i++) {
+    await new Promise((r) => setTimeout(r, delays[i]));
+    live = await probe({ project4kMode: 1, verboseConversationSteps: true });
+  }
   if (live.before && !settings.live) settings.live = { captured: true, before: live.before };
 
   const actions = [];
@@ -1300,8 +1374,34 @@ function cleanupUninstallExtras(state) {
       const acDir = path.join(rawDir, '.anti-claude');
       if (fs.existsSync(acDir)) {
         try {
-          fs.rmSync(acDir, { recursive: true, force: true });
-          touched = true;
+          const metaPath = path.join(acDir, 'project-context.json');
+          const filesDir = path.join(acDir, 'files');
+          const meta = readJsonSafe(metaPath, null);
+          if (Array.isArray(meta?.files)) {
+            for (const f of meta.files) {
+              if (!f?.managedCopy || typeof f.relPath !== 'string') continue;
+              const abs = path.resolve(rawDir, f.relPath);
+              const relToFiles = path.relative(filesDir, abs);
+              if (relToFiles && !relToFiles.startsWith('..') && !path.isAbsolute(relToFiles) && fs.existsSync(abs)) {
+                try {
+                  fs.rmSync(abs, { force: true });
+                  touched = true;
+                } catch {}
+              }
+            }
+          }
+          if (fs.existsSync(metaPath)) {
+            fs.rmSync(metaPath, { force: true });
+            touched = true;
+          }
+          if (fs.existsSync(filesDir) && fs.readdirSync(filesDir).length === 0) {
+            fs.rmdirSync(filesDir);
+            touched = true;
+          }
+          if (fs.existsSync(acDir) && fs.readdirSync(acDir).length === 0) {
+            fs.rmdirSync(acDir);
+            touched = true;
+          }
         } catch {}
       }
       if (touched) projectsCleaned.push(rawDir);
@@ -2508,8 +2608,10 @@ async function cmdSyncUpgrade(flags) {
     warnings.push(`core daemon fell back to detached process (no launchd KeepAlive): ${coreDaemon.launchctlNote || 'launchctl failed'}`);
   }
 
+  const needStepUnlock = Boolean((appChanged || force || state.sync?.stepUnlockPending) && state.options.stepUnlock);
   let stepUnlock = { skipped: appChanged ? 'disabled_by_option' : 'app_unchanged' };
-  if (appChanged && state.options.stepUnlock) stepUnlock = await applyStepUnlock(state);
+  if (needStepUnlock) stepUnlock = await applyStepUnlock(state);
+  const stepUnlockPending = Boolean(state.options.stepUnlock && needStepUnlock && stepUnlock?.live && !stepUnlock.live.ok);
   if (state.options.autoUpdate && process.platform === 'darwin' && !NO_LAUNCHD && fs.existsSync(LEGACY_AUTOSYNC_PLIST)) {
     enableMacAutoUpdateAgent();
   }
@@ -2521,7 +2623,7 @@ async function cmdSyncUpgrade(flags) {
     if (!verify.ok) warnings.push(`live verify: ${verify.reason}`);
   }
 
-  state.sync = Object.assign({}, state.sync, { appVersion: fp.version, appSig: fp.sig, lastAppliedAt: now });
+  state.sync = Object.assign({}, state.sync, { appVersion: fp.version, appSig: fp.sig, stepUnlockPending, lastAppliedAt: now });
   saveState(state);
   const summary = `sync-upgrade | agy=${fp.version} | appChanged=${appChanged} | remoteChecked=${!selfPull.skipped} | updated=${layer.updated.length + layer.merged.length} | conflicts=${layer.conflicts.length}`;
   appendSyncLog(summary);

@@ -7418,7 +7418,7 @@
           accountsWrap.innerHTML = isStaleServer
             ? `<article class="relay-card is-warn">` +
                 `<div class="relay-card-head"><span class="relay-title">🔄 后台插件进程仍为旧版本</span><button type="button" class="mini-btn is-primary" data-acc-action="reload-tab">重新检测</button></div>` +
-                `<p class="relay-sub">界面已更新到 v1.3.0，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程。</p>` +
+                `<p class="relay-sub">界面已更新到 v1.3.1，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程。</p>` +
                 `<p class="relay-sub"><strong>生效方法：</strong>在 <strong>Plugins Manager</strong> 中把 <code>prism-files</code> 关闭再重新开启，或直接重启一次 Antigravity 即可恢复。</p>` +
                 `<p class="relay-sub" style="opacity:0.78;">原始信息：<code>${escapeHtml(st.error)}</code></p>` +
               `</article>`
@@ -8325,7 +8325,7 @@
               ? `<span class="pill pill-warn">新版本 ${escapeHtml(suInfo.latestTag)}</span>`
               : st.radarLoading
                 ? '<span class="pill">检查中</span>'
-                : (rad?.summary?.high ? `<span class="pill pill-danger">上游重要 ${rad.summary.high}</span>` : '<span class="pill">v1.3.0</span>');
+                : (rad?.summary?.high ? `<span class="pill pill-danger">上游重要 ${rad.summary.high}</span>` : '<span class="pill">v1.3.1</span>');
         const expSnap = st.exposure || null;
         const expMcp = expSnap?.mcpExposure || appState.prefs?.mcpExposure || { fileTools: true, memoryTools: true, modelHubTools: true };
         const activeMcpCnt = (expMcp.fileTools !== false ? 2 : 0) + (expMcp.memoryTools !== false ? 4 : 0) + (expMcp.modelHubTools !== false ? 2 : 0);
@@ -8521,7 +8521,7 @@
           cuaWrap.innerHTML = isStaleServer
             ? `<article class="relay-card is-warn">` +
                 `<div class="relay-card-head"><span class="relay-title">🔄 后台插件进程仍为旧版本</span><button type="button" class="mini-btn is-primary" data-cua-action="refresh">重新检测</button></div>` +
-                `<p class="relay-sub">界面已更新到 v1.3.0，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程；请在 Plugins Manager 重载插件或重启一次 Antigravity。</p>` +
+                `<p class="relay-sub">界面已更新到 v1.3.1，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程；请在 Plugins Manager 重载插件或重启一次 Antigravity。</p>` +
               `</article>`
             : `<article class="relay-card is-warn">` +
                 `<div class="relay-card-head"><span class="relay-title">读取电脑操控状态失败</span><button type="button" class="mini-btn is-primary" data-cua-action="refresh">重试</button></div>` +
@@ -10868,8 +10868,13 @@
             resumePrompt: String(document.getElementById('acc-auto-sw-prompt')?.value || '继续').trim() || '继续'
           };
           callServerTool('accounts_toggle_enabled', { autoSwitch: payload })
-            .then(() => {
-              showToast(nextEnabled ? '已开启低额度倒计时自动切号（无人值守）' : '已关闭低额度自动切号');
+            .then((res) => {
+              const savedAs = res?.state?.autoSwitch;
+              if (!savedAs || Boolean(savedAs.enabled) !== nextEnabled) {
+                showToast('⚠ 服务端插件尚未更新到支持自动切号的版本，请重启 Antigravity 客户端后重试', true);
+              } else {
+                showToast(nextEnabled ? '已开启低额度倒计时自动切号（无人值守）' : '已关闭低额度自动切号');
+              }
               return loadAccountsTab({ forceRefresh: false });
             })
             .catch((err) => showToast(err?.message || '保存自动切号开关失败', true));
@@ -10960,8 +10965,15 @@
               autoResumeAfterRelaunch: Boolean(document.getElementById('acc-auto-sw-resume')?.checked ?? true),
               resumePrompt: String(document.getElementById('acc-auto-sw-prompt')?.value || '继续').trim() || '继续'
             };
-            await callServerTool('accounts_toggle_enabled', { autoSwitch: payload });
-            showToast('已保存低额度自动切号规则');
+            const saveRes = await callServerTool('accounts_toggle_enabled', { autoSwitch: payload });
+            const savedAs = saveRes?.state?.autoSwitch;
+            if (!savedAs) {
+              showToast('⚠ 服务端插件版本过旧未能保存规则，请重启 Antigravity 后重试', true);
+            } else if (!savedAs.enabled) {
+              showToast('已保存阈值规则（注意：上方「开启」复选框尚未勾选，暂不会自动切号）');
+            } else {
+              showToast('已保存并启用低额度自动切号规则');
+            }
             await loadAccountsTab({ forceRefresh: false });
           } else if (act === 'snapshot') {
             const res = await callServerTool('accounts_save_snapshot', {
@@ -11189,7 +11201,7 @@
             appState.accounts.selfUpdateChecking = false;
             appState.accounts.selfUpdateInfo = info;
             renderAccounts();
-            showToast(info?.hasUpdate ? `发现新版本 ${info.latestTag}，可点击「一键更新」升级` : `当前已是最新正式版 v${info?.currentVersion || '1.3.0'}`);
+            showToast(info?.hasUpdate ? `发现新版本 ${info.latestTag}，可点击「一键更新」升级` : `当前已是最新正式版 v${info?.currentVersion || '1.3.1'}`);
           } else if (act === 'self-update-repair-ask') {
             appState.accounts.selfUpdateConfirmRepair = true;
             renderAccounts();
@@ -12771,7 +12783,7 @@
         try {
           const initRes = await sendRequest('ui/initialize', {
             protocolVersion: '2026-01-26',
-            appInfo: { name: 'prism-files', version: '1.3.0' },
+            appInfo: { name: 'prism-files', version: '1.3.1' },
             appCapabilities: {}
           }, 12000);
           appState.hostCapabilities = initRes?.hostCapabilities || {};

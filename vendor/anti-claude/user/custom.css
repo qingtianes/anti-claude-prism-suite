@@ -165,7 +165,7 @@ html:not([data-ag-native-theme="1"]) body[data-agy-font] :where(.font-sans),
 }
 
 :is([data-testid="planner-response-text"], [data-markdown-root], .prose, .markdown) :is(p, li, blockquote) {
-  font-size: 14px !important;
+  font-size: var(--ag-chat-font-size, 14px) !important;
   line-height: 1.65 !important;
   color: var(--foreground) !important;
   text-wrap: pretty !important;
@@ -201,7 +201,7 @@ html:not([data-ag-native-theme="1"]) body[data-agy-font] :where(.font-sans),
 :is([data-testid="user-input-step"], [data-testid="user-message-content"], .agy-user-bubble),
 :is([data-testid="user-input-step"], [data-testid="user-message-content"], .agy-user-bubble) :is(p, span, div, li, .select-text):not(code):not(pre):not(.font-mono):not([data-testid="skill-scope-item-pill"]):not([data-testid="skill-scope-item-pill"] *):not(bdi.context-scope-mention *) {
   font-family: var(--font-sans) !important;
-  font-size: 14px !important;
+  font-size: var(--ag-chat-font-size, 14px) !important;
   font-weight: 400 !important;
   line-height: 1.6 !important;
   letter-spacing: 0 !important;
@@ -969,52 +969,52 @@ html:not([data-ag-theme-mode="dark"]) body:not(.dark) #ag-live-metrics-tooltip#a
 }
 
 /* 3.3 Subtle idle voice pill & high-contrast Send button (Light & Dark symmetric) */
-html:not([data-ag-theme-mode="dark"]) body:not(.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"],
-html:not([data-ag-theme-mode="dark"]) body:not(.dark) [data-testid="voice-live-pill"] {
+html:not([data-ag-theme-mode="dark"]) body:not(.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"]:not(.bg-red-600):not([class*="bg-red-"]):not([aria-pressed="true"]),
+html:not([data-ag-theme-mode="dark"]) body:not(.dark) [data-testid="voice-live-pill"]:not(.bg-red-600):not([class*="bg-red-"]):not([aria-pressed="true"]) {
   background-color: #F4F4F2 !important;
   border: 1px solid rgba(0, 0, 0, 0.09) !important;
   box-shadow: none !important;
   color: #52524E !important;
 }
 
-html:not([data-ag-theme-mode="dark"]) body:not(.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"]:hover {
+html:not([data-ag-theme-mode="dark"]) body:not(.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"]:not(.bg-red-600):not([class*="bg-red-"]):not([aria-pressed="true"]):hover {
   background-color: #EAEAE7 !important;
 }
 
-html:not([data-ag-theme-mode="dark"]) body:not(.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"] * {
+html:not([data-ag-theme-mode="dark"]) body:not(.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"]:not(.bg-red-600):not([class*="bg-red-"]):not([aria-pressed="true"]) * {
   color: #52524E !important;
 }
 
-html:not([data-ag-theme-mode="dark"]) body:not(.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"] svg {
+html:not([data-ag-theme-mode="dark"]) body:not(.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"]:not(.bg-red-600):not([class*="bg-red-"]):not([aria-pressed="true"]) svg {
   fill: none !important;
 }
 
-html:not([data-ag-theme-mode="dark"]) body:not(.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"] :is(path, rect, circle, polygon):not([fill="none"]) {
+html:not([data-ag-theme-mode="dark"]) body:not(.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"]:not(.bg-red-600):not([class*="bg-red-"]):not([aria-pressed="true"]) :is(path, rect, circle, polygon):not([fill="none"]) {
   fill: #52524E !important;
 }
 
 /* 夜间待机语音钮：低调深炭灰圆钮 (#383835) + 清晰浅灰波形 (#D8D7D2)，告别刺眼白球 */
-:is(html[data-ag-theme-mode="dark"] body, body.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"],
-:is(html[data-ag-theme-mode="dark"] body, body.dark) [data-testid="voice-live-pill"] {
+:is(html[data-ag-theme-mode="dark"] body, body.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"]:not(.bg-red-600):not([class*="bg-red-"]):not([aria-pressed="true"]),
+:is(html[data-ag-theme-mode="dark"] body, body.dark) [data-testid="voice-live-pill"]:not(.bg-red-600):not([class*="bg-red-"]):not([aria-pressed="true"]) {
   background-color: #383835 !important;
   border: 1px solid rgba(255, 255, 255, 0.08) !important;
   box-shadow: none !important;
   color: #D8D7D2 !important;
 }
 
-:is(html[data-ag-theme-mode="dark"] body, body.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"]:hover {
+:is(html[data-ag-theme-mode="dark"] body, body.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"]:not(.bg-red-600):not([class*="bg-red-"]):not([aria-pressed="true"]):hover {
   background-color: #444440 !important;
 }
 
-:is(html[data-ag-theme-mode="dark"] body, body.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"] * {
+:is(html[data-ag-theme-mode="dark"] body, body.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"]:not(.bg-red-600):not([class*="bg-red-"]):not([aria-pressed="true"]) * {
   color: #D8D7D2 !important;
 }
 
-:is(html[data-ag-theme-mode="dark"] body, body.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"] svg {
+:is(html[data-ag-theme-mode="dark"] body, body.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"]:not(.bg-red-600):not([class*="bg-red-"]):not([aria-pressed="true"]) svg {
   fill: none !important;
 }
 
-:is(html[data-ag-theme-mode="dark"] body, body.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"] :is(path, rect, circle, polygon):not([fill="none"]) {
+:is(html[data-ag-theme-mode="dark"] body, body.dark) #antigravity\.agentSidePanelInputBox [data-testid="voice-live-pill"]:not(.bg-red-600):not([class*="bg-red-"]):not([aria-pressed="true"]) :is(path, rect, circle, polygon):not([fill="none"]) {
   fill: #D8D7D2 !important;
 }
 
