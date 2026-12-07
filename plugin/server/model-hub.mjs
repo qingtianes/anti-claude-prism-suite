@@ -676,7 +676,7 @@ function normalizeCandidateResultUrl(rawHref) {
     return '';
   }
 
-  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
   if (!host) return '';
 
   // Skip internal DuckDuckGo navigation/ad tracker links
@@ -753,7 +753,7 @@ export function extractSearchResultsFromHtml(rawHtml, { maxResults = 6 } = {}) {
 }
 
 async function resolveAndVerifyPublicHost(hostname, lookupFn) {
-  const bareHost = String(hostname || '').replace(/^\[|\]$/g, '').trim();
+  const bareHost = String(hostname || '').replace(/^\[|\]$/g, '').replace(/\.+$/, '').trim();
   if (!bareHost) {
     throw Object.assign(new Error('公网代搜 URL 缺少有效主机名'), {
       code: 'INVALID_SEARCH_URL'
@@ -1389,7 +1389,7 @@ export function createModelHub({
     if (auth.hasApiKey) {
       const parsedBase = new URL(provider.baseUrl);
       if (parsedBase.protocol === 'http:') {
-        const bareH = parsedBase.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+        const bareH = parsedBase.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
         const ipFam = net.isIP(bareH);
         const isLocalOrLanHost =
           bareH === 'localhost' ||

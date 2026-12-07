@@ -12028,7 +12028,7 @@
     }
     if (
       t.closest(
-        'a[href="/"], [data-testid="new-conversation-button"], [data-testid="automations-button"], a[href="/customizations"], [data-testid="settings-button"], [data-testid="conversation-row-sidebar"], #ag-claude-recent-section [data-ag-recent-new]'
+        'a[href="/"], [data-testid="new-conversation-button"], [data-testid="automations-button"], a[href="/customizations"], [data-testid="plugins-button"], [data-testid="plugin-sidebar-mcp-app-item"], [data-testid="settings-button"], [data-testid="conversation-row-sidebar"], #ag-claude-recent-section [data-ag-recent-new]'
       ) ||
       (t.closest('#ag-claude-recent-section .ag-recent-row') &&
         !t.closest('[data-ag-recent-pin], [data-ag-recent-menu], [data-ag-recent-rename-input]'))
@@ -15874,7 +15874,7 @@
         }
       });
     }
-    if (drawer.previousElementSibling !== navBtn) {
+    if (drawer.parentElement !== navBtn.parentElement || drawer.previousElementSibling !== navBtn) {
       navBtn.insertAdjacentElement('afterend', drawer);
     }
     if (!projectsQuickDrawerOpen) {
@@ -16001,10 +16001,10 @@
         }
       });
     }
-    /* Keep positioned directly below Skills & Customizations (`/customizations`), falling back to Automations.
-       Lift any nested anchor (e.g. a[href="/customizations"] wrapped inside a horizontal flex-row) up to a direct
-       child of the vertical nav list so navBtn and #ag-claude-projects-drawer never get squeezed horizontally. */
-    let navParent = autoBtn.parentElement;
+    /* Keep positioned as a direct child of the vertical sidebar nav list (`sidebar-navigation-items`),
+       directly below Automations and above Plugins / Skills & Customizations (and its pinned plugin items),
+       always outside any horizontal flex-row wrapper (e.g. v2.38 `group/plugin-row`). */
+    let navParent = autoBtn.closest('[data-testid="sidebar-navigation-items"]') || autoBtn.parentElement;
     try {
       let guard = 0;
       while (navParent && navParent.parentElement && guard < 3) {
@@ -16017,24 +16017,16 @@
         }
       }
     } catch {}
-    const directAutoChild = (() => {
-      let cur = autoBtn;
-      while (cur && cur.parentElement && cur.parentElement !== navParent) cur = cur.parentElement;
-      return cur && cur.parentElement === navParent ? cur : autoBtn;
-    })();
-    const rawSkills = navParent.querySelector('a[href="/customizations"], [data-testid="customizations-button"]');
-    let skillsAnchor = directAutoChild;
-    if (rawSkills) {
-      let lifted = rawSkills;
-      while (lifted && lifted.parentElement && lifted.parentElement !== navParent) {
+    const directChildOf = (el, parent) => {
+      let lifted = el;
+      while (lifted && lifted.parentElement && lifted.parentElement !== parent) {
         lifted = lifted.parentElement;
       }
-      if (lifted && lifted.parentElement === navParent) {
-        skillsAnchor = lifted;
-      }
-    }
-    if (navBtn.parentElement !== navParent || navBtn.previousElementSibling !== skillsAnchor) {
-      skillsAnchor.insertAdjacentElement('afterend', navBtn);
+      return lifted && lifted.parentElement === parent ? lifted : null;
+    };
+    const anchor = directChildOf(autoBtn, navParent) || autoBtn;
+    if (navBtn.parentElement !== navParent || navBtn.previousElementSibling !== anchor) {
+      anchor.insertAdjacentElement('afterend', navBtn);
     }
     updateProjectsNavActiveVisual();
     syncProjectsQuickDrawer();

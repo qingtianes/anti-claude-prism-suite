@@ -1865,6 +1865,195 @@
       font-weight: 600;
     }
 
+    .pill-agm {
+      background: rgba(99, 102, 241, 0.13);
+      color: #4f46e5;
+      border-color: rgba(99, 102, 241, 0.28);
+      font-weight: 600;
+    }
+
+    :root[data-theme="dark"] .pill-agm {
+      background: rgba(129, 140, 248, 0.18);
+      color: #a5b4fc;
+      border-color: rgba(129, 140, 248, 0.34);
+    }
+
+    .acc-pool-summary {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--p-border);
+      background: var(--p-surface-subtle, rgba(127, 127, 127, 0.04));
+      margin-bottom: 6px;
+    }
+
+    .acc-pool-kpi {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .acc-pool-kpi-label {
+      font-size: 10.5px;
+      color: var(--p-text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .acc-pool-kpi-val {
+      font-size: 13.5px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--p-text);
+      line-height: 1.2;
+    }
+
+    .acc-pool-kpi-val.is-ok { color: #10b981; }
+    .acc-pool-kpi-val.is-warn { color: #d97706; }
+    .acc-pool-kpi-val.is-danger { color: #ef4444; }
+
+    .acc-meter-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+      margin-top: 4px;
+    }
+
+    .acc-meter-grid.is-single {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .acc-meter-card {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      border: 1px solid var(--p-border);
+      background: var(--p-surface-subtle, rgba(127, 127, 127, 0.035));
+      min-width: 0;
+      overflow: hidden;
+      box-sizing: border-box;
+    }
+
+    .acc-meter-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      font-size: 11px;
+      line-height: 1.25;
+      min-width: 0;
+    }
+
+    .acc-meter-name {
+      font-weight: 600;
+      color: var(--p-text);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1 1 auto;
+    }
+
+    .acc-meter-pcts {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 4px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .acc-meter-5h {
+      font-weight: 700;
+      color: var(--p-text);
+    }
+
+    .acc-meter-7d {
+      font-size: 10px;
+      color: var(--p-text-muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .acc-meter-track {
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(127, 127, 127, 0.16);
+      overflow: hidden;
+    }
+
+    .acc-meter-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.25s ease;
+    }
+
+    .acc-meter-fill.is-ok { background: linear-gradient(90deg, #10b981, #34d399); }
+    .acc-meter-fill.is-warn { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+    .acc-meter-fill.is-danger { background: linear-gradient(90deg, #ef4444, #f87171); }
+
+    .acc-meter-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 10px;
+      color: var(--p-text-muted);
+      font-variant-numeric: tabular-nums;
+      min-width: 0;
+    }
+
+    .acc-meter-eta {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .tab-ctx-menu {
+      position: fixed;
+      z-index: 9999;
+      min-width: 132px;
+      padding: 4px;
+      border-radius: 9px;
+      border: 1px solid var(--p-border);
+      background: var(--p-surface, #ffffff);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .tab-ctx-menu button {
+      border: none;
+      background: transparent;
+      color: var(--p-text);
+      font-size: 11.5px;
+      text-align: left;
+      padding: 5px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .tab-ctx-menu button:hover:not(:disabled) {
+      background: var(--p-hover, rgba(127, 127, 127, 0.12));
+    }
+
+    .tab-ctx-menu button:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+
     .quota-fam-row {
       display: flex;
       align-items: center;
@@ -3304,6 +3493,7 @@
         initialized: false,
         hasToolInput: false,
         hasToolResult: false,
+        hasServerState: false,
         hostCapabilities: {},
         hostContext: {},
         nativeTabUnsupported: false,
@@ -3311,8 +3501,11 @@
         prefs: {
           pinnedPaths: [],
           lastPath: '',
-          lastTab: 'browse',
+          lastTab: typeof window.__PRISM_INITIAL_LAST_TAB__ === 'string' ? window.__PRISM_INITIAL_LAST_TAB__ : 'browse',
           tabOrder: (() => {
+            if (Array.isArray(window.__PRISM_INITIAL_TAB_ORDER__) && window.__PRISM_INITIAL_TAB_ORDER__.length) {
+              return window.__PRISM_INITIAL_TAB_ORDER__.filter((x) => typeof x === 'string');
+            }
             try {
               const raw = JSON.parse(localStorage.getItem('ag_prism_wb_tab_order_v1') || '[]');
               return Array.isArray(raw) ? raw.filter((x) => typeof x === 'string') : [];
@@ -3814,7 +4007,7 @@
           const btn = tabBtns[i];
           const tKey = btn.dataset.tab || '';
           const lbl = btn.dataset.tabLabel || TAB_BASE_LABELS[tKey] || btn.textContent.trim();
-          btn.title = `${lbl} (Alt+${i + 1} · 长按拖动排序)`;
+          btn.title = `${lbl} (Alt+${i + 1} · 长按拖动或右键调整顺序)`;
         }
         updateTabGroupOverflow();
         return nextOrder;
@@ -5424,6 +5617,7 @@
       function applyStateResult(res) {
         if (!res || typeof res !== 'object') return;
         if (res.state) {
+          appState.hasServerState = true;
           const nextTabOrder = (Array.isArray(res.state.tabOrder) && tabOrderSaveInFlight === 0)
             ? applyTabOrder(res.state.tabOrder, { syncLocal: true })
             : normalizeTabOrder(appState.prefs.tabOrder);
@@ -7418,7 +7612,7 @@
           accountsWrap.innerHTML = isStaleServer
             ? `<article class="relay-card is-warn">` +
                 `<div class="relay-card-head"><span class="relay-title">🔄 后台插件进程仍为旧版本</span><button type="button" class="mini-btn is-primary" data-acc-action="reload-tab">重新检测</button></div>` +
-                `<p class="relay-sub">界面已更新到 v1.3.1，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程。</p>` +
+                `<p class="relay-sub">界面已更新到 v1.3.2，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程。</p>` +
                 `<p class="relay-sub"><strong>生效方法：</strong>在 <strong>Plugins Manager</strong> 中把 <code>prism-files</code> 关闭再重新开启，或直接重启一次 Antigravity 即可恢复。</p>` +
                 `<p class="relay-sub" style="opacity:0.78;">原始信息：<code>${escapeHtml(st.error)}</code></p>` +
               `</article>`
@@ -7479,31 +7673,54 @@
             return Number.isFinite(num) ? { pct: Math.max(0, Math.min(100, num)), passed: false } : { pct: null, passed: false };
           };
 
+          const isRemoteBlockedClient = (acc) => {
+            const fl = acc?.remoteFlags;
+            return Boolean(fl && (fl.banned || fl.isForbidden || fl.validationBlocked));
+          };
+
           const evalAccountPoolHealthClient = (acc) => {
             const eff = acc?.effectiveQuota;
-            if (!eff || typeof eff !== 'object') return { hasAny: false, minPoolPct: null, anyExhausted: false };
+            const isBlocked = isRemoteBlockedClient(acc);
+            if (!eff || typeof eff !== 'object') {
+              return { hasAny: false, minPoolPct: null, min5hPct: null, min7dPct: null, weightedPct: null, anyExhausted: false, isBlocked };
+            }
             const samples = [];
-            const pushWin = (p, rst, pass) => {
+            const samples5h = [];
+            const samples7d = [];
+            const pushWin = (p, rst, pass, bucket) => {
               const w = evalWindowPctClient(p, rst, pass);
-              if (w.pct !== null) samples.push(w.pct);
+              if (w.pct !== null) {
+                samples.push(w.pct);
+                bucket.push(w.pct);
+              }
             };
             const fams = eff.families;
             if (fams && (fams.gemini || fams.claude)) {
               if (fams.gemini) {
-                pushWin(fams.gemini.pct5h, fams.gemini.reset5hAt || eff.reset5hAt, fams.gemini.reset5hPassed);
-                pushWin(fams.gemini.pct7d, fams.gemini.reset7dAt || eff.reset7dAt, fams.gemini.reset7dPassed);
+                pushWin(fams.gemini.pct5h, fams.gemini.reset5hAt || eff.reset5hAt, fams.gemini.reset5hPassed, samples5h);
+                pushWin(fams.gemini.pct7d, fams.gemini.reset7dAt || eff.reset7dAt, fams.gemini.reset7dPassed, samples7d);
               }
               if (fams.claude) {
-                pushWin(fams.claude.pct5h, fams.claude.reset5hAt || eff.reset5hAt, fams.claude.reset5hPassed);
-                pushWin(fams.claude.pct7d, fams.claude.reset7dAt || eff.reset7dAt, fams.claude.reset7dPassed);
+                pushWin(fams.claude.pct5h, fams.claude.reset5hAt || eff.reset5hAt, fams.claude.reset5hPassed, samples5h);
+                pushWin(fams.claude.pct7d, fams.claude.reset7dAt || eff.reset7dAt, fams.claude.reset7dPassed, samples7d);
               }
             } else {
-              pushWin(eff.effective5hPct, eff.reset5hAt, eff.reset5hPassed);
-              pushWin(eff.effective7dPct, eff.reset7dAt, eff.reset7dPassed);
+              pushWin(eff.effective5hPct, eff.reset5hAt, eff.reset5hPassed, samples5h);
+              pushWin(eff.effective7dPct, eff.reset7dAt, eff.reset7dPassed, samples7d);
             }
-            if (!samples.length) return { hasAny: false, minPoolPct: null, anyExhausted: false };
+            if (!samples.length) {
+              return { hasAny: false, minPoolPct: null, min5hPct: null, min7dPct: null, weightedPct: null, anyExhausted: false, isBlocked };
+            }
             const minPoolPct = Math.min(...samples);
-            return { hasAny: true, minPoolPct, anyExhausted: minPoolPct < 20 };
+            const min5hPct = samples5h.length ? Math.min(...samples5h) : null;
+            const avg5hPct = samples5h.length ? samples5h.reduce((s, x) => s + x, 0) / samples5h.length : null;
+            const min7dPct = samples7d.length ? Math.min(...samples7d) : null;
+            const avg7dPct = samples7d.length ? samples7d.reduce((s, x) => s + x, 0) / samples7d.length : null;
+            // Pro/Ultra 5h-priority weighted score (70% 5h + 30% 7d) matching server pickRecommendedTarget
+            const weightedPct = (min5hPct !== null && min7dPct !== null)
+              ? ((min5hPct * 0.78 + avg5hPct * 0.22) * 0.70 + (min7dPct * 0.70 + avg7dPct * 0.30) * 0.30)
+              : minPoolPct;
+            return { hasAny: true, minPoolPct, min5hPct, min7dPct, weightedPct, anyExhausted: minPoolPct < 20, isBlocked };
           };
 
           if (d.activeCredential?.unregistered && d.activeCredential?.email) {
@@ -7619,7 +7836,7 @@
               if (/\b(plus|advanced)\b/i.test(raw)) return 10;
               return 0;
             };
-            const standbyCandidates = accs.filter((x) => !x.isCurrentActive && x.vaultHasBackup !== false);
+            const standbyCandidates = accs.filter((x) => !x.isCurrentActive && x.vaultHasBackup !== false && !isRemoteBlockedClient(x));
             const healthyStandby = standbyCandidates.filter((x) => !evalAccountPoolHealthClient(x).anyExhausted);
             const nonStarterHealthy = healthyStandby.filter((x) => !isStarterTierAccountClient(x));
             // Starter/Free accounts stay out of Tier-1 recommendation unless ALL non-Starter accounts are exhausted
@@ -7631,15 +7848,69 @@
                 const ha = evalAccountPoolHealthClient(a);
                 const hb = evalAccountPoolHealthClient(b);
                 const scoreOf = (item, h) => {
-                  const minQ = h.minPoolPct ?? 75;
-                  const priBonus = item.role === 'primary' ? (minQ >= 50 ? 200 : 90) : 0;
+                  const wQ = h.weightedPct ?? h.minPoolPct ?? 75;
+                  const pri5hOk = h.min5hPct === null || h.min5hPct >= 50;
+                  const priBonus = item.role === 'primary' ? (pri5hOk ? 40 : 12) : 0;
                   const paidBonus = getClientPaidTierBonus(item);
-                  const srvTie = srvRecId && item.id === srvRecId ? 5 : 0;
-                  return priBonus + paidBonus + minQ + srvTie - ((Number(item.priority) || 50) * 0.1);
+                  const srvTie = srvRecId && item.id === srvRecId ? 6 : 0;
+                  return priBonus + paidBonus + (wQ * 1.5) + srvTie - ((Number(item.priority) || 50) * 0.1);
                 };
                 return scoreOf(b, hb) - scoreOf(a, ha);
               });
               effectiveRecId = rankedHealthy[0].id;
+            }
+
+            // Global pool summary bar (inspired by high-density quota dashboards, clean-room Prism styling)
+            {
+              let healthyTotal = 0;
+              const gem5Vals = [];
+              const claude5Vals = [];
+              for (const item of accs) {
+                const h = evalAccountPoolHealthClient(item);
+                if (!h.isBlocked && !h.anyExhausted) healthyTotal += 1;
+                const eff = item.effectiveQuota;
+                const fams = eff?.families;
+                if (fams?.gemini) {
+                  const g5 = evalWindowPctClient(fams.gemini.pct5h, fams.gemini.reset5hAt || eff.reset5hAt, fams.gemini.reset5hPassed);
+                  if (g5.pct !== null) gem5Vals.push(g5.pct);
+                }
+                if (fams?.claude) {
+                  const c5 = evalWindowPctClient(fams.claude.pct5h, fams.claude.reset5hAt || eff.reset5hAt, fams.claude.reset5hPassed);
+                  if (c5.pct !== null) claude5Vals.push(c5.pct);
+                }
+              }
+              const avgTone = (arr) => {
+                if (!arr.length) return { text: '—', cls: '' };
+                const avg = Math.round(arr.reduce((s, x) => s + x, 0) / arr.length);
+                return { text: `${avg}%`, cls: avg >= 50 ? 'is-ok' : avg >= 20 ? 'is-warn' : 'is-danger' };
+              };
+              const gemStat = avgTone(gem5Vals);
+              const claudeStat = avgTone(claude5Vals);
+              const extQ = d.externalQuotaSource || null;
+              const extBadgeText = extQ?.enabled && extQ?.baseUrl
+                ? (extQ.lastSyncAt ? `AGM ${extQ.lastMatchedCount || 0}/${accs.length}` : 'AGM 待同步')
+                : '本机观测';
+              mainParts.push(
+                `<div class="acc-pool-summary">` +
+                  `<div class="acc-pool-kpi">` +
+                    `<span class="acc-pool-kpi-label">可用槽位</span>` +
+                    `<span class="acc-pool-kpi-val ${healthyTotal > 0 ? 'is-ok' : 'is-danger'}">${healthyTotal} / ${accs.length}</span>` +
+                  `</div>` +
+                  `<div class="acc-pool-kpi">` +
+                    `<span class="acc-pool-kpi-label">Gemini 5h 均余</span>` +
+                    `<span class="acc-pool-kpi-val ${gemStat.cls}">${gemStat.text}</span>` +
+                  `</div>` +
+                  `<div class="acc-pool-kpi">` +
+                    `<span class="acc-pool-kpi-label">Claude/GPT 5h 均余</span>` +
+                    `<span class="acc-pool-kpi-val ${claudeStat.cls}">${claudeStat.text}</span>` +
+                  `</div>` +
+                  `<div class="acc-pool-kpi" style="align-items:flex-end;justify-content:center;">` +
+                    (extQ?.enabled && extQ?.baseUrl
+                      ? `<button type="button" class="mini-btn is-primary" data-acc-action="sync-ext-quota" title="从已配置的外部 AGM 只读额度源立刻刷新全部账号精确额度">🔄 ${escapeHtml(extBadgeText)}</button>`
+                      : `<span class="pill pill-muted" title="可在下方配置可选 AGM 只读额度源以全量刷新全部备号额度">${escapeHtml(extBadgeText)}</span>`) +
+                  `</div>` +
+                `</div>`
+              );
             }
 
             const fmtQuotaEta = (iso) => {
@@ -7713,60 +7984,74 @@
               const has5 = n5 !== null;
               const has7 = n7 !== null;
               if (!has5 && !has7) return '';
-              const nums = [n5, n7].filter((v) => v !== null);
-              const minN = nums.length ? Math.min(...nums) : 100;
+              const primaryBarPct = has5 ? n5 : n7;
+              const minN = Math.min(...[n5, n7].filter((v) => v !== null));
               const tone = minN >= 50 ? 'is-ok' : minN >= 20 ? 'is-warn' : 'is-danger';
 
-              let summaryText = '';
-              if (has5 && has7 && n5 >= 99.95 && n7 >= 99.95 && !w5.passed && !w7.passed) {
-                summaryText = '100%';
-              } else {
-                const bits = [];
-                if (has5) bits.push(`5h ${n5}%`);
-                if (has7) bits.push(`7d ${n7}%`);
-                summaryText = bits.join(' · ');
-              }
-
+              const eta5 = has5 ? (w5.passed ? '已回血' : fmtQuotaEta(rst5)) : '';
+              const eta7 = has7 ? (w7.passed ? '已回血' : fmtQuotaEta(rst7)) : '';
               const tipParts = [];
-              if (has5) {
-                const eta5 = fmtQuotaEta(rst5);
-                tipParts.push(`5h: ${n5}%${w5.passed ? '（过点预计已满血）' : (eta5 ? `（${eta5}）` : '')}`);
-              }
-              if (has7) {
-                const eta7 = fmtQuotaEta(rst7);
-                tipParts.push(`7d: ${n7}%${w7.passed ? '（过点预计已满血）' : (eta7 ? `（${eta7}）` : '')}`);
-              }
+              if (has5) tipParts.push(`5h: ${n5}%${w5.passed ? '（过点预计已满血）' : (eta5 ? `（${eta5}）` : '')}`);
+              if (has7) tipParts.push(`7d: ${n7}%${w7.passed ? '（过点预计已满血）' : (eta7 ? `（${eta7}）` : '')}`);
+
+              const topMetricHtml = has5
+                ? `<span class="acc-meter-5h">5h ${n5}%</span>`
+                : `<span class="acc-meter-5h">7d ${n7}%</span>`;
+              const sub7dHtml = has5 && has7
+                ? `<span class="acc-meter-7d">7d ${n7}%</span>`
+                : '';
+              const subEta = eta5 || eta7 || (has5 && has7 && n5 >= 99.95 && n7 >= 99.95 ? '满血可用' : '');
+
               return (
-                `<span class="quota-fam-chip ${tone}" title="${escapeHtml(`${poolName} · ${tipParts.join(' ｜ ')}`)}">` +
-                  `<span class="quota-dot ${tone}" aria-hidden="true"></span>` +
-                  `<strong>${escapeHtml(poolName)}</strong> ${escapeHtml(summaryText)}` +
-                `</span>`
+                `<div class="acc-meter-card" title="${escapeHtml(`${poolName} · ${tipParts.join(' ｜ ')}`)}">` +
+                  `<div class="acc-meter-top">` +
+                    `<span class="acc-meter-name"><span class="quota-dot ${tone}" aria-hidden="true"></span><span>${escapeHtml(poolName)}</span></span>` +
+                    `<span class="acc-meter-pcts">${topMetricHtml}</span>` +
+                  `</div>` +
+                  `<div class="acc-meter-track"><div class="acc-meter-fill ${tone}" style="width:${primaryBarPct}%"></div></div>` +
+                  ((subEta || sub7dHtml)
+                    ? `<div class="acc-meter-meta"><span class="acc-meter-eta">${escapeHtml(subEta)}</span>${sub7dHtml}</div>`
+                    : '') +
+                `</div>`
               );
             };
 
             const computeStandbyScore = (a) => {
               const isRec = Boolean(effectiveRecId && effectiveRecId === a.id);
               const h = evalAccountPoolHealthClient(a);
-              const minQ = h.minPoolPct ?? 75;
+              if (h.isBlocked) return -1000 - ((Number(a.priority) || 50) * 0.05);
+              const wQ = h.weightedPct ?? h.minPoolPct ?? 75;
               if (h.anyExhausted) {
-                return minQ - ((Number(a.priority) || 50) * 0.05);
+                return (h.minPoolPct ?? 0) - ((Number(a.priority) || 50) * 0.05);
               }
               const isStarter = isStarterTierAccountClient(a);
               const tierBand = isStarter ? 200 : 1000;
               const paidBonus = getClientPaidTierBonus(a);
-              const healthyPrimary = a.role === 'primary' && minQ >= 50 ? 220 : (a.role === 'primary' ? 90 : 0);
-              return tierBand + (isRec ? 500 : 0) + healthyPrimary + paidBonus + minQ - ((Number(a.priority) || 50) * 0.05);
+              const pri5hOk = h.min5hPct === null || h.min5hPct >= 50;
+              const healthyPrimary = a.role === 'primary' ? (pri5hOk ? 40 : 12) : 0;
+              return tierBand + (isRec ? 500 : 0) + healthyPrimary + paidBonus + (wQ * 1.5) - ((Number(a.priority) || 50) * 0.05);
             };
 
             const renderAccountCard = (a) => {
               const ident = resolveIdentity(a);
               const isOnline = Boolean(a.isCurrentActive);
               const poolHealth = evalAccountPoolHealthClient(a);
-              const isRec = !isOnline && !poolHealth.anyExhausted && Boolean(effectiveRecId && effectiveRecId === a.id);
+              const isRec = !isOnline && !poolHealth.anyExhausted && !poolHealth.isBlocked && Boolean(effectiveRecId && effectiveRecId === a.id);
               const eff = a.effectiveQuota;
               const rawTier = String(eff?.tierName || '').trim();
               const tierBadge = renderWbTierBadge(rawTier, !isOnline);
               const backupBadge = a.vaultHasBackup ? '' : '<span class="pill pill-danger">缺备份</span>';
+              const rf = a.remoteFlags || null;
+              const remoteFlagBadge = rf?.banned
+                ? '<span class="pill pill-danger" title="AGM 标记该账号已封禁，自动切号已跳过">封禁</span>'
+                : rf?.isForbidden
+                  ? '<span class="pill pill-danger" title="AGM 标记该账号 403 受限，自动切号已跳过">403受限</span>'
+                  : rf?.validationBlocked
+                    ? '<span class="pill pill-warn" title="AGM 标记该账号需人工验证，自动切号已跳过">需验证</span>'
+                    : '';
+              const agmSourceBadge = eff?.source === 'agm-readonly'
+                ? '<span class="pill pill-agm" title="来自外部 AGM 只读额度源的精确配额">AGM</span>'
+                : '';
               const toggleRole = a.role === 'primary' ? 'backup' : 'primary';
               const toggleRoleText = a.role === 'primary' ? '改备用' : '设为主号';
               const moreOpen = Boolean(st.expandedMoreIds?.[a.id] || st.editingQuotaId === a.id || st.editingAliasId === a.id);
@@ -7833,7 +8118,7 @@
                   ? '<span class="pill pill-gold">★ 主号</span>'
                   : '<span class="pill pill-muted">备用</span>';
                 const syncBadge = obsTime
-                  ? `<span class="quota-fam-sync">${eff?.source === 'anti-claude-cache' ? '实时' : '同步'} ${escapeHtml(obsTime)}</span>`
+                  ? `<span class="quota-fam-sync">${eff?.source === 'agm-readonly' ? 'AGM' : (eff?.source === 'anti-claude-cache' ? '实时' : '同步')} ${escapeHtml(obsTime)}</span>`
                   : '';
 
                 let heroQuotaHtml = '';
@@ -7883,7 +8168,7 @@
                     `<div class="relay-card-head">` +
                       `<div class="search-card-meta">` +
                         `<span class="pill pill-ok"><span class="online-pulse-dot" style="margin-right:4px;"></span>正在使用</span>` +
-                        roleBadge + tierBadge + backupBadge +
+                        roleBadge + tierBadge + remoteFlagBadge + backupBadge +
                         `<span class="relay-title" title="${escapeHtml(a.email)}">${escapeHtml(ident.title)}</span>` +
                         (ident.handleSub ? `<span class="relay-handle-sub">${escapeHtml(ident.handleSub)}</span>` : '') +
                       `</div>` +
@@ -7922,8 +8207,9 @@
               }
 
               const compactQuotaRow = compactChips.length
-                ? `<div class="quota-fam-row">${compactChips.join('')}${obsTime ? `<span class="quota-fam-sync" title="上次额度同步时间">${escapeHtml(obsTime)}</span>` : ''}</div>`
-                : `<p class="relay-sub" style="font-size:11px;">切过去登录一次即自动记录额度（点 ⋯ 可手动补充）</p>`;
+                ? `<div class="acc-meter-grid${compactChips.length === 1 ? ' is-single' : ''}">${compactChips.join('')}</div>` +
+                  (obsTime ? `<div class="acc-meter-meta" style="margin-top:3px;justify-content:flex-end;"><span>${eff?.source === 'agm-readonly' ? 'AGM 同步' : '本地记录'} ${escapeHtml(obsTime)}</span></div>` : '')
+                : `<p class="relay-sub" style="font-size:11px;">切过去登录一次或启用 AGM 只读额度源即自动同步额度（点 ⋯ 可手动补充）</p>`;
 
               return (
                 `<article class="relay-card is-account-slot is-standby-compact${moreOpen ? ' is-expanded' : ''}" data-standby-id="${escapeHtml(a.id)}" data-standby-name="${escapeHtml(ident.title)}" title="双击卡片空白处可快速启动 5 秒切号倒计时">` +
@@ -7932,7 +8218,7 @@
                       standbyRoleBadge +
                       `<span class="relay-title" title="${escapeHtml(a.email)}">${escapeHtml(ident.title)}</span>` +
                       (ident.handleSub ? `<span class="relay-handle-sub">${escapeHtml(ident.handleSub)}</span>` : '') +
-                      tierBadge + recBadge + backupBadge +
+                      tierBadge + recBadge + agmSourceBadge + remoteFlagBadge + backupBadge +
                     `</div>` +
                     `<div class="search-card-actions">` +
                       `<button type="button" class="mini-btn is-primary" data-acc-action="countdown" data-id="${escapeHtml(a.id)}" data-display-name="${escapeHtml(ident.title)}" title="${escapeHtml(switchCtaTip)}">${switchCtaText}</button>` +
@@ -8048,6 +8334,83 @@
                     `<span style="font-size:11.5px;opacity:0.8;">续跑指令</span>` +
                     `<input type="text" id="acc-auto-sw-prompt" class="text-input" maxlength="120" value="${escapeHtml(asCfg.resumePrompt || '继续')}" placeholder="默认：继续" style="flex:1;min-width:120px;">` +
                     `<button type="button" class="mini-btn is-primary" data-acc-action="save-auto-switch">保存规则</button>` +
+                  `</div>` +
+                `</div>` +
+              `</details>` +
+            `</article>`
+          );
+
+          const extCfg = d.externalQuotaSource || {
+            enabled: false,
+            baseUrl: '',
+            tokenEnv: '',
+            hasVaultToken: false,
+            hasToken: false,
+            autoSyncMinutes: 5,
+            lastSyncAt: '',
+            lastError: '',
+            lastMatchedCount: 0,
+            lastRemoteCount: 0
+          };
+          const extStatusPill = !extCfg.enabled
+            ? '<span class="pill pill-muted">未启用</span>'
+            : extCfg.lastError
+              ? `<span class="pill pill-danger" title="${escapeHtml(extCfg.lastError)}">同步异常</span>`
+              : extCfg.lastSyncAt
+                ? `<span class="pill pill-ok">已匹配 ${extCfg.lastMatchedCount || 0}/${extCfg.lastRemoteCount || 0}</span>`
+                : '<span class="pill pill-warn">待同步</span>';
+          const extOpen = Boolean(st.openSections?.extQuota || (extCfg.enabled && (!extCfg.lastSyncAt || extCfg.lastError)));
+          const extSyncTimeStr = extCfg.lastSyncAt
+            ? (() => {
+                const dt = new Date(extCfg.lastSyncAt);
+                return Number.isFinite(dt.getTime())
+                  ? `${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`
+                  : '';
+              })()
+            : '';
+          mainParts.push(
+            `<article class="relay-card">` +
+              `<div class="relay-card-head">` +
+                `<span class="relay-title">🌐 外部只读额度源（AGM 兼容 · 可选）</span>` +
+                `<div class="relay-form-row" style="gap:6px;">` +
+                  extStatusPill +
+                  `<label style="font-size:11.5px;display:inline-flex;align-items:center;gap:4px;cursor:pointer;">` +
+                    `<input type="checkbox" id="acc-ext-quota-enabled" ${extCfg.enabled ? 'checked' : ''}>启用` +
+                  `</label>` +
+                `</div>` +
+              `</div>` +
+              `<p class="relay-sub">仅发起只读 <code>GET /api/accounts</code> 按邮箱同步全账号精确 5h/7d 额度与 403 状态；Admin Token 存 OS 原生凭据库，绝不明文落盘，不触发远端切号。</p>` +
+              `<details class="relay-accordion" data-sec="extQuota" ${extOpen ? 'open' : ''} style="margin-top:6px;">` +
+                `<summary>` +
+                  `<span>🔗 端点地址、Admin Token 与同步间隔</span>` +
+                  `<span class="relay-acc-summary-right">${extSyncTimeStr ? `<span class="pill pill-muted">上次 ${escapeHtml(extSyncTimeStr)}</span>` : ''}<span class="relay-acc-chevron" aria-hidden="true">▸</span></span>` +
+                `</summary>` +
+                `<div class="relay-acc-body" style="display:flex;flex-direction:column;gap:8px;">` +
+                  `<div class="relay-form-row" style="gap:6px;align-items:center;">` +
+                    `<span style="font-size:11.5px;opacity:0.8;min-width:62px;">端点 URL</span>` +
+                    `<input type="url" id="acc-ext-quota-url" class="text-input" value="${escapeHtml(extCfg.baseUrl || '')}" placeholder="https://your-agm-host:8046" style="flex:1;min-width:160px;">` +
+                  `</div>` +
+                  `<div class="relay-form-row" style="gap:6px;align-items:center;">` +
+                    `<span style="font-size:11.5px;opacity:0.8;min-width:62px;">管理密码</span>` +
+                    `<input type="password" id="acc-ext-quota-token" class="text-input" autocomplete="off" placeholder="${extCfg.hasVaultToken ? '已存 OS 凭据库（留空保持不变）' : '输入 AGM Web 管理密码 / Admin Token'}" style="flex:1;min-width:150px;">` +
+                    (extCfg.hasVaultToken ? `<button type="button" class="mini-btn is-danger-subtle" data-acc-action="clear-ext-quota-token" title="清除 OS 凭据库中保存的 Admin Token">清除</button>` : '') +
+                  `</div>` +
+                  `<div class="relay-form-row" style="flex-wrap:wrap;gap:8px;align-items:center;">` +
+                    `<label style="font-size:11.5px;display:inline-flex;align-items:center;gap:4px;flex:1;min-width:160px;">` +
+                      `环境变量(可选)` +
+                      `<input type="text" id="acc-ext-quota-env" class="text-input" value="${escapeHtml(extCfg.tokenEnv || '')}" placeholder="如 AGM_ADMIN_TOKEN" style="flex:1;min-width:100px;padding:2px 6px;">` +
+                    `</label>` +
+                    `<label style="font-size:11.5px;display:inline-flex;align-items:center;gap:4px;">` +
+                      `刷新间隔` +
+                      `<input type="number" id="acc-ext-quota-interval" class="text-input" min="1" max="60" step="1" value="${escapeHtml(String(extCfg.autoSyncMinutes || 5))}" style="width:52px;padding:2px 6px;">分` +
+                    `</label>` +
+                  `</div>` +
+                  `<div class="relay-form-row" style="justify-content:space-between;gap:6px;flex-wrap:wrap;">` +
+                    `<span class="relay-sub" style="margin:0;font-size:11px;">${extCfg.lastError ? `⚠ ${escapeHtml(extCfg.lastError)}` : (extCfg.hasToken ? '🛡️ 凭据已就绪（支持自动与手动拉取）' : 'ℹ 填写 AGM Web 管理密码（非反代 API Key）')}</span>` +
+                    `<div class="relay-form-row" style="gap:6px;">` +
+                      `<button type="button" class="mini-btn" data-acc-action="sync-ext-quota">🔄 立即拉取</button>` +
+                      `<button type="button" class="mini-btn is-primary" data-acc-action="save-ext-quota">保存并同步</button>` +
+                    `</div>` +
                   `</div>` +
                 `</div>` +
               `</details>` +
@@ -8325,7 +8688,7 @@
               ? `<span class="pill pill-warn">新版本 ${escapeHtml(suInfo.latestTag)}</span>`
               : st.radarLoading
                 ? '<span class="pill">检查中</span>'
-                : (rad?.summary?.high ? `<span class="pill pill-danger">上游重要 ${rad.summary.high}</span>` : '<span class="pill">v1.3.1</span>');
+                : (rad?.summary?.high ? `<span class="pill pill-danger">上游重要 ${rad.summary.high}</span>` : '<span class="pill">v1.3.2</span>');
         const expSnap = st.exposure || null;
         const expMcp = expSnap?.mcpExposure || appState.prefs?.mcpExposure || { fileTools: true, memoryTools: true, modelHubTools: true };
         const activeMcpCnt = (expMcp.fileTools !== false ? 2 : 0) + (expMcp.memoryTools !== false ? 4 : 0) + (expMcp.modelHubTools !== false ? 2 : 0);
@@ -8521,7 +8884,7 @@
           cuaWrap.innerHTML = isStaleServer
             ? `<article class="relay-card is-warn">` +
                 `<div class="relay-card-head"><span class="relay-title">🔄 后台插件进程仍为旧版本</span><button type="button" class="mini-btn is-primary" data-cua-action="refresh">重新检测</button></div>` +
-                `<p class="relay-sub">界面已更新到 v1.3.1，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程；请在 Plugins Manager 重载插件或重启一次 Antigravity。</p>` +
+                `<p class="relay-sub">界面已更新到 v1.3.2，但当前驻留的 <code>prism-files</code> 插件后台还是热部署前启动的旧进程；请在 Plugins Manager 重载插件或重启一次 Antigravity。</p>` +
               `</article>`
             : `<article class="relay-card is-warn">` +
                 `<div class="relay-card-head"><span class="relay-title">读取电脑操控状态失败</span><button type="button" class="mini-btn is-primary" data-cua-action="refresh">重试</button></div>` +
@@ -8815,6 +9178,7 @@
         if (sc.brainDir) appState.brainDir = sc.brainDir;
         if (sc.platformLabel) appState.platformLabel = sc.platformLabel;
         if (sc.state) {
+          appState.hasServerState = true;
           const nextTabOrder = (Array.isArray(sc.state.tabOrder) && tabOrderSaveInFlight === 0)
             ? applyTabOrder(sc.state.tabOrder, { syncLocal: true })
             : normalizeTabOrder(appState.prefs.tabOrder);
@@ -8992,9 +9356,11 @@
             switchTab(args.tab);
           }
         } else if (msg.method === 'ui/notifications/tool-result') {
-          appState.hasToolResult = true;
           const sc = msg.params?.structuredContent || msg.params?.result?.structuredContent;
-          applyOpenToolResult(sc);
+          if (sc && typeof sc === 'object' && (sc.state || sc.listing)) {
+            appState.hasToolResult = true;
+            applyOpenToolResult(sc);
+          }
         }
       }, { signal });
 
@@ -9004,6 +9370,7 @@
       let suppressNextTabClickUntil = 0;
       const tabDragState = {
         timer: 0,
+        edgeRaf: 0,
         dragging: false,
         pointerId: -1,
         btn: null,
@@ -9014,6 +9381,13 @@
         initialOrder: []
       };
 
+      function stopTabEdgeScroll() {
+        if (tabDragState.edgeRaf) {
+          cancelAnimationFrame(tabDragState.edgeRaf);
+          tabDragState.edgeRaf = 0;
+        }
+      }
+
       function clearTabLongPressTimer() {
         if (tabDragState.timer) {
           clearTimeout(tabDragState.timer);
@@ -9021,8 +9395,35 @@
         }
       }
 
+      let activeTabCtxMenu = null;
+      function closeTabCtxMenu() {
+        if (activeTabCtxMenu) {
+          try { activeTabCtxMenu.remove(); } catch {}
+          activeTabCtxMenu = null;
+        }
+      }
+
+      function commitTabOrderPersist(nextOrder, prevOrder, toastMsg = '已保存顶栏页签顺序') {
+        const applied = applyTabOrder(nextOrder, { syncLocal: true });
+        if (applied.join(',') === prevOrder.join(',')) return applied;
+        tabOrderSaveInFlight++;
+        persistPrefs({ tabOrder: applied })
+          .then((ok) => {
+            if (ok) {
+              showToast(toastMsg);
+            } else {
+              showToast('⚠ 顶栏顺序写入服务端失败，请稍后重试', true);
+            }
+          })
+          .finally(() => {
+            tabOrderSaveInFlight = Math.max(0, tabOrderSaveInFlight - 1);
+          });
+        return applied;
+      }
+
       function finishTabReorder({ cancel = false } = {}) {
         clearTabLongPressTimer();
+        stopTabEdgeScroll();
         const wasDragging = tabDragState.dragging;
         const dragBtn = tabDragState.btn;
         const pid = tabDragState.pointerId;
@@ -9051,18 +9452,8 @@
           return true;
         }
 
-        const nextOrder = applyTabOrder(
-          Array.from(tabGroupEl ? tabGroupEl.querySelectorAll('.tab-btn') : []).map((b) => b.dataset.tab),
-          { syncLocal: true }
-        );
-        if (nextOrder.join(',') !== prevOrder.join(',')) {
-          tabOrderSaveInFlight++;
-          persistPrefs({ tabOrder: nextOrder })
-            .finally(() => {
-              tabOrderSaveInFlight = Math.max(0, tabOrderSaveInFlight - 1);
-            });
-          showToast('已保存顶栏页签顺序');
-        }
+        const domOrder = Array.from(tabGroupEl ? tabGroupEl.querySelectorAll('.tab-btn') : []).map((b) => b.dataset.tab);
+        commitTabOrderPersist(domOrder, prevOrder, '已保存顶栏页签顺序');
         return true;
       }
 
@@ -9093,14 +9484,97 @@
         }, { signal });
 
         tabGroupEl.addEventListener('contextmenu', (event) => {
-          if (tabDragState.dragging) event.preventDefault();
+          const btn = event.target && event.target.closest ? event.target.closest('.tab-btn') : null;
+          if (tabDragState.dragging || !btn || !tabGroupEl.contains(btn)) {
+            if (tabDragState.dragging) event.preventDefault();
+            return;
+          }
+          event.preventDefault();
+          closeTabCtxMenu();
+          const tKey = btn.dataset.tab || '';
+          const curOrder = tabBtns.map((b) => b.dataset.tab);
+          const idx = curOrder.indexOf(tKey);
+          if (idx === -1) return;
+
+          const menu = document.createElement('div');
+          menu.className = 'tab-ctx-menu';
+          const items = [
+            {
+              label: '⬆ 移到最前',
+              disabled: idx === 0,
+              run: () => {
+                const next = [tKey, ...curOrder.filter((x) => x !== tKey)];
+                commitTabOrderPersist(next, curOrder, `已将「${TAB_BASE_LABELS[tKey] || tKey}」置顶并保存`);
+              }
+            },
+            {
+              label: '⬅ 左移一位',
+              disabled: idx === 0,
+              run: () => {
+                const next = curOrder.slice();
+                [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                commitTabOrderPersist(next, curOrder);
+              }
+            },
+            {
+              label: '➡ 右移一位',
+              disabled: idx >= curOrder.length - 1,
+              run: () => {
+                const next = curOrder.slice();
+                [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+                commitTabOrderPersist(next, curOrder);
+              }
+            },
+            {
+              label: '⬇ 移到末尾',
+              disabled: idx >= curOrder.length - 1,
+              run: () => {
+                const next = [...curOrder.filter((x) => x !== tKey), tKey];
+                commitTabOrderPersist(next, curOrder, `已将「${TAB_BASE_LABELS[tKey] || tKey}」移至末尾并保存`);
+              }
+            },
+            {
+              label: '↺ 恢复默认顺序',
+              disabled: curOrder.join(',') === VALID_TABS.join(','),
+              run: () => {
+                commitTabOrderPersist(VALID_TABS.slice(), curOrder, '已恢复默认顶栏页签顺序');
+              }
+            }
+          ];
+          for (const it of items) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = it.label;
+            b.disabled = Boolean(it.disabled);
+            b.addEventListener('click', () => {
+              closeTabCtxMenu();
+              it.run();
+            });
+            menu.appendChild(b);
+          }
+          document.body.appendChild(menu);
+          const mw = menu.offsetWidth || 140;
+          const mh = menu.offsetHeight || 140;
+          const left = Math.max(6, Math.min(window.innerWidth - mw - 6, event.clientX));
+          const top = Math.max(6, Math.min(window.innerHeight - mh - 6, event.clientY));
+          menu.style.left = `${left}px`;
+          menu.style.top = `${top}px`;
+          activeTabCtxMenu = menu;
+        }, { signal });
+
+        window.addEventListener('pointerdown', (event) => {
+          if (activeTabCtxMenu && !activeTabCtxMenu.contains(event.target)) {
+            closeTabCtxMenu();
+          }
         }, { signal });
 
         tabGroupEl.addEventListener('pointerdown', (event) => {
           if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
           const btn = event.target && event.target.closest ? event.target.closest('.tab-btn') : null;
           if (!btn || !tabGroupEl.contains(btn)) return;
+          closeTabCtxMenu();
           clearTabLongPressTimer();
+          stopTabEdgeScroll();
           tabDragState.dragging = false;
           tabDragState.pointerId = event.pointerId;
           tabDragState.btn = btn;
@@ -9120,10 +9594,38 @@
             if (typeof tabGroupEl.setPointerCapture === 'function') {
               try { tabGroupEl.setPointerCapture(tabDragState.pointerId); } catch {}
             }
+            const tickEdgeScroll = () => {
+              if (!tabDragState.dragging || !tabGroupEl) {
+                tabDragState.edgeRaf = 0;
+                return;
+              }
+              const stripRect = tabGroupEl.getBoundingClientRect();
+              const maxScroll = tabGroupEl.scrollWidth - tabGroupEl.clientWidth;
+              if (maxScroll > 2) {
+                const edgeZone = 32;
+                let step = 0;
+                if (tabDragState.lastClientX < stripRect.left + edgeZone && tabGroupEl.scrollLeft > 0) {
+                  step = -Math.min(10, Math.max(2, Math.ceil((stripRect.left + edgeZone - tabDragState.lastClientX) * 0.35)));
+                } else if (tabDragState.lastClientX > stripRect.right - edgeZone && tabGroupEl.scrollLeft < maxScroll) {
+                  step = Math.min(10, Math.max(2, Math.ceil((tabDragState.lastClientX - (stripRect.right - edgeZone)) * 0.35)));
+                }
+                if (step !== 0) {
+                  const before = tabGroupEl.scrollLeft;
+                  tabGroupEl.scrollLeft += step;
+                  const actual = tabGroupEl.scrollLeft - before;
+                  if (actual !== 0) {
+                    tabDragState.anchorCenterX -= actual;
+                    updateTabGroupOverflow();
+                  }
+                }
+              }
+              tabDragState.edgeRaf = requestAnimationFrame(tickEdgeScroll);
+            };
+            tabDragState.edgeRaf = requestAnimationFrame(tickEdgeScroll);
           }, TAB_LONG_PRESS_MS);
         }, { signal });
 
-        tabGroupEl.addEventListener('pointermove', (event) => {
+        window.addEventListener('pointermove', (event) => {
           if (event.pointerId !== tabDragState.pointerId) return;
           tabDragState.lastClientX = event.clientX;
           if (!tabDragState.dragging) {
@@ -9145,23 +9647,7 @@
             return;
           }
 
-          // Edge auto-scroll when tab strip overflows in narrow split pane
           const stripRect = tabGroupEl.getBoundingClientRect();
-          const maxScroll = tabGroupEl.scrollWidth - tabGroupEl.clientWidth;
-          if (maxScroll > 2) {
-            const edgeZone = 28;
-            if (event.clientX < stripRect.left + edgeZone && tabGroupEl.scrollLeft > 0) {
-              const step = Math.min(10, Math.ceil((stripRect.left + edgeZone - event.clientX) * 0.4));
-              tabGroupEl.scrollLeft -= step;
-              tabDragState.anchorCenterX += step;
-              updateTabGroupOverflow();
-            } else if (event.clientX > stripRect.right - edgeZone && tabGroupEl.scrollLeft < maxScroll) {
-              const step = Math.min(10, Math.ceil((event.clientX - (stripRect.right - edgeZone)) * 0.4));
-              tabGroupEl.scrollLeft += step;
-              tabDragState.anchorCenterX -= step;
-              updateTabGroupOverflow();
-            }
-          }
 
           // Live midpoint swap with FLIP animation on displaced siblings
           const allBtns = Array.from(tabGroupEl.querySelectorAll('.tab-btn'));
@@ -9223,8 +9709,12 @@
           if (event.pointerId !== tabDragState.pointerId) return;
           finishTabReorder({ cancel: event.type === 'pointercancel' });
         };
-        tabGroupEl.addEventListener('pointerup', endPointerHandler, { signal });
-        tabGroupEl.addEventListener('pointercancel', endPointerHandler, { signal });
+        window.addEventListener('pointerup', endPointerHandler, { signal });
+        window.addEventListener('pointercancel', endPointerHandler, { signal });
+        window.addEventListener('blur', () => {
+          closeTabCtxMenu();
+          if (tabDragState.dragging) finishTabReorder({ cancel: false });
+        }, { signal });
 
         tabGroupEl.addEventListener('scroll', () => {
           if (!tabDragState.dragging) clearTabLongPressTimer();
@@ -10878,6 +11368,40 @@
               return loadAccountsTab({ forceRefresh: false });
             })
             .catch((err) => showToast(err?.message || '保存自动切号开关失败', true));
+        } else if (event.target && event.target.id === 'acc-ext-quota-enabled') {
+          const nextEnabled = Boolean(event.target.checked);
+          const urlVal = String(document.getElementById('acc-ext-quota-url')?.value || '').trim();
+          if (nextEnabled && !urlVal) {
+            event.target.checked = false;
+            if (!appState.accounts.openSections) appState.accounts.openSections = {};
+            appState.accounts.openSections.extQuota = true;
+            showToast('请先展开下方输入 AGM 端点 URL 后点「保存并同步」', true);
+            renderAccounts();
+            return;
+          }
+          callServerTool('accounts_configure_external_quota', {
+            enabled: nextEnabled,
+            baseUrl: urlVal,
+            tokenEnv: String(document.getElementById('acc-ext-quota-env')?.value || '').trim(),
+            autoSyncMinutes: Number(document.getElementById('acc-ext-quota-interval')?.value ?? 5),
+            syncNow: nextEnabled
+          })
+            .then((res) => {
+              if (!res?.ok) {
+                showToast(res?.error || '更新外部额度源开关失败', true);
+              } else if (nextEnabled && res.sync && !res.sync.ok) {
+                showToast(`已启用外部额度源，但同步失败：${res.sync.error}`, true);
+              } else {
+                showToast(nextEnabled ? `已启用并同步 ${res.sync?.matchedCount ?? 0} 个账号额度` : '已关闭外部只读额度源');
+              }
+              if (res?.status) {
+                appState.accounts.data = res.status;
+                renderAccounts();
+              } else {
+                return loadAccountsTab({ forceRefresh: false });
+              }
+            })
+            .catch((err) => showToast(err?.message || '更新外部额度源失败', true));
         } else if (event.target && event.target.id === 'acc-cd-relaunch' && appState.accounts.countdown) {
           const autoR = Boolean(event.target.checked);
           appState.accounts.countdown.autoRelaunch = autoR;
@@ -10975,6 +11499,67 @@
               showToast('已保存并启用低额度自动切号规则');
             }
             await loadAccountsTab({ forceRefresh: false });
+          } else if (act === 'save-ext-quota') {
+            const urlVal = String(document.getElementById('acc-ext-quota-url')?.value || '').trim();
+            const tokEl = document.getElementById('acc-ext-quota-token');
+            const tokVal = String(tokEl?.value || '').trim();
+            const envVal = String(document.getElementById('acc-ext-quota-env')?.value || '').trim();
+            const intervalVal = Number(document.getElementById('acc-ext-quota-interval')?.value ?? 5);
+            const enVal = Boolean(document.getElementById('acc-ext-quota-enabled')?.checked || urlVal);
+            btn.disabled = true;
+            const res = await callServerTool('accounts_configure_external_quota', {
+              enabled: enVal,
+              baseUrl: urlVal,
+              tokenEnv: envVal,
+              ...(tokVal ? { token: tokVal } : {}),
+              autoSyncMinutes: intervalVal,
+              syncNow: enVal && Boolean(urlVal)
+            });
+            btn.disabled = false;
+            if (tokEl) tokEl.value = '';
+            if (!res?.ok) {
+              showToast(res?.error || '保存外部额度源配置失败', true);
+            } else if (res.sync && !res.sync.ok) {
+              showToast(`配置已保存，但拉取失败：${res.sync.error}`, true);
+            } else if (res.sync?.ok) {
+              showToast(`已保存并同步匹配 ${res.sync.matchedCount || 0}/${res.sync.remoteCount || 0} 个账号实时额度`);
+            } else {
+              showToast('已保存外部只读额度源配置');
+            }
+            if (res?.status) {
+              appState.accounts.data = res.status;
+              renderAccounts();
+            } else {
+              await loadAccountsTab({ forceRefresh: false });
+            }
+          } else if (act === 'sync-ext-quota') {
+            btn.disabled = true;
+            const res = await callServerTool('accounts_sync_external_quota', { force: true });
+            btn.disabled = false;
+            if (res?.ok && !res.skipped) {
+              showToast(`已从 AGM 同步 ${res.matchedCount || 0}/${res.remoteCount || 0} 个账号实时额度`);
+            } else {
+              showToast(res?.error || '外部额度源未启用或拉取失败', true);
+            }
+            if (res?.status) {
+              appState.accounts.data = res.status;
+              renderAccounts();
+            } else {
+              await loadAccountsTab({ forceRefresh: false });
+            }
+          } else if (act === 'clear-ext-quota-token') {
+            const res = await callServerTool('accounts_configure_external_quota', { clearToken: true });
+            if (res?.ok) {
+              showToast('已清除 OS 凭据库中的 AGM Admin Token');
+              if (res.status) {
+                appState.accounts.data = res.status;
+                renderAccounts();
+              } else {
+                await loadAccountsTab({ forceRefresh: false });
+              }
+            } else {
+              showToast(res?.error || '清除凭据失败', true);
+            }
           } else if (act === 'snapshot') {
             const res = await callServerTool('accounts_save_snapshot', {
               cwd: appState.browse.dir || appState.homeDir || '',
@@ -11201,7 +11786,7 @@
             appState.accounts.selfUpdateChecking = false;
             appState.accounts.selfUpdateInfo = info;
             renderAccounts();
-            showToast(info?.hasUpdate ? `发现新版本 ${info.latestTag}，可点击「一键更新」升级` : `当前已是最新正式版 v${info?.currentVersion || '1.3.1'}`);
+            showToast(info?.hasUpdate ? `发现新版本 ${info.latestTag}，可点击「一键更新」升级` : `当前已是最新正式版 v${info?.currentVersion || '1.3.2'}`);
           } else if (act === 'self-update-repair-ask') {
             appState.accounts.selfUpdateConfirmRepair = true;
             renderAccounts();
@@ -12783,7 +13368,7 @@
         try {
           const initRes = await sendRequest('ui/initialize', {
             protocolVersion: '2026-01-26',
-            appInfo: { name: 'prism-files', version: '1.3.1' },
+            appInfo: { name: 'prism-files', version: '1.3.2' },
             appCapabilities: {}
           }, 12000);
           appState.hostCapabilities = initRes?.hostCapabilities || {};
@@ -12809,6 +13394,18 @@
                 .catch(() => {});
             }
           }, 900);
+
+          // Always reconcile persisted server state (tabOrder / dismissedGuides / pins) on boot even when host reuses cached HTML
+          setTimeout(() => {
+            if (!appState.hasServerState) {
+              if (tabOrderSaveInFlight !== 0) return;
+              callServerTool('get_state', {})
+                .then((stRes) => {
+                  if (stRes && stRes.state) applyStateResult(stRes);
+                })
+                .catch(() => {});
+            }
+          }, 180);
 
           // Fallback when mounted directly as sidebar/aux pane without immediate tool-result
           setTimeout(() => {

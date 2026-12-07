@@ -467,10 +467,114 @@ export function extractCredentialRefreshHash(rawInput, depth = 0) {
   return '';
 }
 
+function collectEmailsFromParsedObject(obj, outSet, depth = 0) {
+  if (!obj || typeof obj !== 'object' || depth > 4) return;
+  if (typeof obj.data === 'string' && obj.data.length > 16) {
+    let innerBuf = null;
+    try {
+      innerBuf = Buffer.from(obj.data, 'base64');
+      collectEmailsFromInput(innerBuf, outSet, depth + 1);
+    } catch {
+      // ignore non-base64 payload
+    } finally {
+      if (innerBuf) innerBuf.fill(0);
+    }
+  }
+  for (const key of ['id_token_email', 'email', 'account_email', 'user_email', 'login_hint']) {
+    const found = normalizeEmailCandidate(obj[key]);
+    if (found) outSet.add(found);
+  }
+  if (obj.user && typeof obj.user === 'object') {
+    for (const uKey of ['email', 'id_token_email']) {
+      const u = normalizeEmailCandidate(obj.user[uKey]);
+      if (u) outSet.add(u);
+    }
+  }
+  if (typeof obj.id_token === 'string') {
+    const jwtEmail = tryExtractEmailFromJwt(obj.id_token);
+    if (jwtEmail) outSet.add(jwtEmail);
+  }
+  if (typeof obj.token === 'string' && obj.token.trim()) {
+    collectEmailsFromText(obj.token, outSet, depth + 1);
+    let decoded = null;
+    try {
+      decoded = Buffer.from(obj.token.trim(), 'base64');
+      collectEmailsFromInput(decoded, outSet, depth + 1);
+    } catch {
+      // ignore non-base64 token
+    } finally {
+      if (decoded) decoded.fill(0);
+    }
+  } else if (obj.token && typeof obj.token === 'object') {
+    collectEmailsFromParsedObject(obj.token, outSet, depth + 1);
+  }
+}
+
+function collectEmailsFromText(text, outSet, depth = 0) {
+  if (typeof text !== 'string' || depth > 4) return;
+  const trimmed = text.trim();
+  if (!trimmed) return;
+  const goBuf = tryUnwrapGoKeyringBase64(trimmed);
+  if (goBuf) {
+    try {
+      collectEmailsFromInput(goBuf, outSet, depth + 1);
+    } finally {
+      goBuf.fill(0);
+    }
+    return;
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === 'object') {
+      collectEmailsFromParsedObject(parsed, outSet, depth + 1);
+    }
+  } catch {
+    // not JSON, continue scanning raw JWT / fields
+  }
+  const directJwt = tryExtractEmailFromJwt(trimmed);
+  if (directJwt) outSet.add(directJwt);
+
+  const fieldRe = /"(?:id_token_email|email|account_email|user_email|login_hint)"\s*:\s*"([^"\r\n\\]+)"/gi;
+  let fm;
+  while ((fm = fieldRe.exec(trimmed)) !== null && outSet.size < 8) {
+    const cand = normalizeEmailCandidate(fm[1]);
+    if (cand) outSet.add(cand);
+  }
+
+  const jwtMatches = trimmed.match(/eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g);
+  if (jwtMatches) {
+    for (let i = 0; i < jwtMatches.length && i < 4 && outSet.size < 8; i++) {
+      const cand = tryExtractEmailFromJwt(jwtMatches[i]);
+      if (cand) outSet.add(cand);
+    }
+  }
+}
+
+function collectEmailsFromInput(rawInput, outSet, depth = 0) {
+  if (!rawInput || depth > 4) return;
+  if (Buffer.isBuffer(rawInput)) {
+    collectEmailsFromText(rawInput.toString('utf8'), outSet, depth);
+  } else if (typeof rawInput === 'string') {
+    collectEmailsFromText(rawInput, outSet, depth);
+  } else if (typeof rawInput === 'object') {
+    collectEmailsFromParsedObject(rawInput, outSet, depth);
+  }
+}
+
+export function extractCredentialIdentities(rawInput) {
+  const outSet = new Set();
+  collectEmailsFromInput(rawInput, outSet, 0);
+  return Array.from(outSet);
+}
+
 export function extractCredentialMeta(rawInput) {
+  const identities = extractCredentialIdentities(rawInput);
+  const email = extractCredentialEmail(rawInput, 0) || identities[0] || '';
   return {
-    email: extractCredentialEmail(rawInput, 0),
-    refreshHash: extractCredentialRefreshHash(rawInput, 0)
+    email,
+    refreshHash: extractCredentialRefreshHash(rawInput, 0),
+    chimeraConflict: identities.length >= 2,
+    chimeraEmails: identities.length >= 2 ? identities : []
   };
 }
 
@@ -1182,6 +1286,8 @@ export function createAccountVault(options = {}) {
         email: meta.email,
         hashPrefix: fingerprintBuffer(raw.buf),
         refreshHash: meta.refreshHash,
+        chimeraConflict: Boolean(meta.chimeraConflict),
+        chimeraEmails: Array.isArray(meta.chimeraEmails) ? meta.chimeraEmails : [],
         byteLength: raw.buf.length,
         hasUserScope: raw.hasUserScope,
         backend: backendInfo.backend
@@ -1357,6 +1463,12 @@ export function createAccountVault(options = {}) {
     let verifyBuf = null;
     try {
       const activeMeta = extractCredentialMeta(raw.buf);
+      if (activeMeta.chimeraConflict) {
+        throw Object.assign(
+          new Error(`安全拦截：当前活跃凭据存在嵌合体多身份冲突 (${activeMeta.chimeraEmails.join(' vs ')})，拒绝写入备份槽位防止串号污染；请先重启 Antigravity 并确认官方登录身份一致`),
+          { code: 'CHIMERA_CREDENTIAL_CONFLICT', chimeraEmails: activeMeta.chimeraEmails }
+        );
+      }
       const email = activeMeta.email;
       const refreshHash = activeMeta.refreshHash;
       const wantEmail = normalizeEmailCandidate(expectedEmail);
@@ -1433,6 +1545,13 @@ export function createAccountVault(options = {}) {
           if (!prevRaw.exists || !prevRaw.buf) {
             throw Object.assign(new Error('当前无活跃凭据可备份'), { code: 'NO_ACTIVE_CREDENTIAL' });
           }
+          const prevMeta = extractCredentialMeta(prevRaw.buf);
+          if (prevMeta.chimeraConflict) {
+            throw Object.assign(
+              new Error(`安全拦截：当前活跃凭据存在嵌合体多身份冲突 (${prevMeta.chimeraEmails.join(' vs ')})，已中止切换前自动备份防止污染健康槽位`),
+              { code: 'CHIMERA_CREDENTIAL_CONFLICT', chimeraEmails: prevMeta.chimeraEmails }
+            );
+          }
           prevHash = fingerprintBuffer(prevRaw.buf);
           const backupTarget = savedTargetName(cleanBackupId);
           ops.push({ op: 'write', target: backupTarget, blobB64: prevRaw.buf.toString('base64') });
@@ -1457,6 +1576,13 @@ export function createAccountVault(options = {}) {
           if (!prevRaw.exists || !prevRaw.buf) {
             throw Object.assign(new Error('当前无活跃凭据可备份'), { code: 'NO_ACTIVE_CREDENTIAL' });
           }
+          const prevMeta = extractCredentialMeta(prevRaw.buf);
+          if (prevMeta.chimeraConflict) {
+            throw Object.assign(
+              new Error(`安全拦截：当前活跃凭据存在嵌合体多身份冲突 (${prevMeta.chimeraEmails.join(' vs ')})，已中止切换前自动备份防止污染健康槽位`),
+              { code: 'CHIMERA_CREDENTIAL_CONFLICT', chimeraEmails: prevMeta.chimeraEmails }
+            );
+          }
           const prevHash = fingerprintBuffer(prevRaw.buf);
           writeSavedRaw(cleanBackupId, prevRaw.buf);
           verifyBackupBuf = readSavedRaw(cleanBackupId);
@@ -1473,6 +1599,12 @@ export function createAccountVault(options = {}) {
       }
 
       const targetMeta = extractCredentialMeta(targetBuf);
+      if (targetMeta.chimeraConflict) {
+        throw Object.assign(
+          new Error(`已隔离串号槽位 ${cleanTargetId}：该备份包含多个冲突邮箱身份 (${targetMeta.chimeraEmails.join(' vs ')})，请删除该槽位后通过官方登录重新捕获`),
+          { code: 'CHIMERA_SLOT_QUARANTINED', chimeraEmails: targetMeta.chimeraEmails }
+        );
+      }
       const targetEmail = targetMeta.email;
       const targetRefreshHash = targetMeta.refreshHash;
       const wantEmail = normalizeEmailCandidate(expectedTargetEmail);

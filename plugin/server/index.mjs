@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Prism Files MCP App Server (Clean-Room Original, MIT, Zero External Dependencies)
- * Part of Anti-Claude Prism Suite v1.3.1
+ * Part of Anti-Claude Prism Suite v1.3.2
  *
  * Implements MCP stdio JSON-RPC 2.0 + SEP-1865 MCP Apps UI resources:
  *   - Model-visible tools (strictly 8):
@@ -57,7 +57,7 @@ export const APP_URI = 'ui://prism-files/app.html';
 export const INLINE_URI = 'ui://prism-files/inline.html';
 export const APP_MIME_TYPE = 'text/html;profile=mcp-app';
 export const CUA_EXTENSION_ID = 'lbmibnghmlnidfiihkegicaejaacmkca';
-const SERVER_INFO = { name: 'prism-files', version: '1.3.1' };
+const SERVER_INFO = { name: 'prism-files', version: '1.3.2' };
 const MAX_TEXT_PREVIEW_BYTES = 256 * 1024;
 const MAX_IMAGE_PREVIEW_BYTES = 4 * 1024 * 1024;
 const MAX_SAVE_BYTES = 512 * 1024;
@@ -192,10 +192,12 @@ export function expandUserPath(rawPath, fallbackDir) {
 }
 
 export function formatBytes(bytes) {
-  const n = Number(bytes) || 0;
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1).replace(/\.0$/, '')} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`;
+  const n = Math.max(0, Number(bytes) || 0);
+  if (n < 1024) return `${Math.round(n)} B`;
+  const kb = n / 1024;
+  if (kb < 1023.95) return `${kb.toFixed(1).replace(/\.0$/, '')} KB`;
+  const mb = n / (1024 * 1024);
+  if (mb < 1023.95) return `${mb.toFixed(1).replace(/\.0$/, '')} MB`;
   return `${(n / (1024 * 1024 * 1024)).toFixed(2).replace(/\.?0+$/, '')} GB`;
 }
 
@@ -2327,6 +2329,27 @@ export function createPrismFilesServer({
     };
   }
 
+  const GUI_STRIP_ENV_KEYS = new Set([
+    'electron_run_as_node',
+    'node_options',
+    'antigravity_csrf_token',
+    'vscode_ipc_hook',
+    'vscode_ipc_hook_exthost',
+    'vscode_nls_config'
+  ]);
+
+  function buildCleanGuiEnv(baseEnv = process.env) {
+    const out = {};
+    if (baseEnv && typeof baseEnv === 'object') {
+      for (const [k, v] of Object.entries(baseEnv)) {
+        if (v === undefined) continue;
+        if (GUI_STRIP_ENV_KEYS.has(String(k).toLowerCase())) continue;
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+
   async function revealInExplorer(rawPath) {
     const uncCheck = await guardUncAccessIfNeeded(rawPath);
     if (!uncCheck.ok) {
@@ -2344,7 +2367,7 @@ export function createPrismFilesServer({
             timeout: 8000,
             windowsHide: true,
             cwd: resolveSafeExecCwd({ isWsl: true, homeDir: home }),
-            env: resolveWslInteropEnv(process.env, true)
+            env: buildCleanGuiEnv(resolveWslInteropEnv(process.env, true))
           });
         } catch (err) {
           if (err && typeof err.code === 'number' && err.code !== 1) throw err;
@@ -2375,7 +2398,8 @@ export function createPrismFilesServer({
           await execFileAsync('explorer.exe', explorerArgs, {
             windowsVerbatimArguments: useVerbatim,
             windowsHide: true,
-            timeout: 8000
+            timeout: 8000,
+            env: buildCleanGuiEnv(process.env)
           });
         } catch (err) {
           // explorer.exe routinely exits with code 1 even when the window opens cleanly
@@ -2395,7 +2419,7 @@ export function createPrismFilesServer({
             timeout: 8000,
             windowsHide: true,
             cwd: resolveSafeExecCwd({ isWsl: true, homeDir: home }),
-            env: resolveWslInteropEnv(process.env, true)
+            env: buildCleanGuiEnv(resolveWslInteropEnv(process.env, true))
           });
         } catch (err) {
           if (err && typeof err.code === 'number' && err.code !== 1) throw err;
@@ -2520,7 +2544,7 @@ export function createPrismFilesServer({
             ['/d', '/c', winBatchBin, ...spec.args],
             {
               cwd: spec.cwd || resolveSafeExecCwd({ isWsl: true, homeDir: home }),
-              env: resolveWslInteropEnv(process.env, true)
+              env: buildCleanGuiEnv(resolveWslInteropEnv(process.env, true))
             }
           );
         } else {
@@ -2532,18 +2556,21 @@ export function createPrismFilesServer({
           await spawnDetachedSafe(
             cmdBin,
             ['/d', '/s', '/c', cmdLine],
-            { ...(spec.cwd ? { cwd: spec.cwd } : {}), ...(process.platform === 'win32' ? { windowsVerbatimArguments: true } : {}) }
+            {
+              ...(spec.cwd ? { cwd: spec.cwd } : {}),
+              ...(process.platform === 'win32' ? { windowsVerbatimArguments: true } : {}),
+              env: buildCleanGuiEnv(process.env)
+            }
           );
         }
       } else {
-        const spawnOpts = {};
+        const spawnOpts = {
+          env: buildCleanGuiEnv(isWsl && target.isWindowsExe ? resolveWslInteropEnv(process.env, true) : process.env)
+        };
         if (spec.cwd) {
           spawnOpts.cwd = spec.cwd;
         } else if (isWsl && target.isWindowsExe) {
           spawnOpts.cwd = resolveSafeExecCwd({ isWsl: true, homeDir: home });
-        }
-        if (isWsl && target.isWindowsExe) {
-          spawnOpts.env = resolveWslInteropEnv(process.env, true);
         }
         await spawnDetachedSafe(spec.bin, spec.args, spawnOpts);
       }
@@ -2955,7 +2982,16 @@ export function createPrismFilesServer({
     const envPath = uri === INLINE_URI ? process.env.PRISM_FILES_INLINE_HTML : process.env.PRISM_FILES_APP_HTML;
     const fp = envPath ? path.resolve(envPath) : path.join(PLUGIN_ROOT, 'ui', uri === INLINE_URI ? 'inline.html' : 'app.html');
     const rawHtml = fs.readFileSync(fp, 'utf8');
-    const tokenScript = `<script>window.__PRISM_APP_TOKEN__=${JSON.stringify(appCapabilityToken)};</script>`;
+    let bootExtra = '';
+    if (uri !== INLINE_URI) {
+      try {
+        const st = loadState();
+        const safeOrder = normalizeTabOrder(st?.tabOrder);
+        const safeLastTab = RESTORABLE_TABS.has(st?.lastTab) ? st.lastTab : 'browse';
+        bootExtra = `window.__PRISM_INITIAL_TAB_ORDER__=${JSON.stringify(safeOrder)};window.__PRISM_INITIAL_LAST_TAB__=${JSON.stringify(safeLastTab)};`;
+      } catch {}
+    }
+    const tokenScript = `<script>window.__PRISM_APP_TOKEN__=${JSON.stringify(appCapabilityToken)};${bootExtra}</script>`;
     const headCloseIdx = rawHtml.search(/<\/head>/i);
     if (headCloseIdx !== -1) {
       return `${rawHtml.slice(0, headCloseIdx)}${tokenScript}${rawHtml.slice(headCloseIdx)}`;
@@ -3251,6 +3287,34 @@ export function createPrismFilesServer({
           primaryHysteresisPct: { type: 'number' },
           autoRelaunchAfterSwitch: { type: 'boolean' },
           autoSwitch: { type: 'object' }
+        }
+      },
+      _meta: { ui: { visibility: ['app'] } }
+    },
+    {
+      name: 'accounts_configure_external_quota',
+      description: 'App-only: configure optional read-only external quota source (Antigravity Manager /api/accounts compatible); Admin Token is stored in OS native vault, never plaintext on disk',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          enabled: { type: 'boolean' },
+          baseUrl: { type: 'string' },
+          tokenEnv: { type: 'string' },
+          token: { type: 'string' },
+          clearToken: { type: 'boolean' },
+          autoSyncMinutes: { type: 'number' },
+          syncNow: { type: 'boolean' }
+        }
+      },
+      _meta: { ui: { visibility: ['app'] } }
+    },
+    {
+      name: 'accounts_sync_external_quota',
+      description: 'App-only: pull accurate read-only multi-account quotas from the configured external quota source (GET /api/accounts) and match local accounts by email',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          force: { type: 'boolean' }
         }
       },
       _meta: { ui: { visibility: ['app'] } }
@@ -4331,6 +4395,48 @@ export function createPrismFilesServer({
       return { content: [{ type: 'text', text: `Account relay enabled=${state.enabled}` }], structuredContent: res };
     }
 
+    if (name === 'accounts_configure_external_quota') {
+      try {
+        const cfgRes = accountManager.configureExternalQuotaSource({
+          enabled: args.enabled,
+          baseUrl: args.baseUrl,
+          tokenEnv: args.tokenEnv,
+          token: args.token,
+          clearToken: args.clearToken,
+          autoSyncMinutes: args.autoSyncMinutes
+        });
+        let syncRes = null;
+        if (args.syncNow && cfgRes.externalQuotaSource?.enabled && cfgRes.externalQuotaSource?.baseUrl) {
+          syncRes = await accountManager.syncExternalQuotaSource({ force: true });
+        }
+        const status = typeof accountManager.getStatusAsync === 'function'
+          ? await accountManager.getStatusAsync({ forceRefresh: false })
+          : accountManager.getStatus({ forceRefresh: false });
+        const out = { ok: true, ...cfgRes, sync: syncRes, status };
+        const msg = syncRes
+          ? (syncRes.ok ? `已保存外部额度源并同步匹配 ${syncRes.matchedCount || 0}/${syncRes.remoteCount || 0} 个账号` : `已保存外部额度源，但同步失败：${syncRes.error}`)
+          : '已保存外部只读额度源配置';
+        return { content: [{ type: 'text', text: msg }], structuredContent: out };
+      } catch (err) {
+        const errRes = { ok: false, code: err?.code || 'EXT_QUOTA_CONFIG_FAILED', error: String(err?.message || err) };
+        return { content: [{ type: 'text', text: errRes.error }], structuredContent: errRes };
+      }
+    }
+
+    if (name === 'accounts_sync_external_quota') {
+      const syncRes = await accountManager.syncExternalQuotaSource({
+        force: args.force === undefined ? true : Boolean(args.force)
+      });
+      const status = typeof accountManager.getStatusAsync === 'function'
+        ? await accountManager.getStatusAsync({ forceRefresh: false })
+        : accountManager.getStatus({ forceRefresh: false });
+      const out = { ...syncRes, status };
+      const msg = syncRes.ok
+        ? (syncRes.skipped ? '外部额度源仍在节流期内，沿用最新缓存' : `已从外部额度源同步 ${syncRes.matchedCount || 0}/${syncRes.remoteCount || 0} 个账号额度`)
+        : (syncRes.error || '外部额度源暂未配置或同步失败');
+      return { content: [{ type: 'text', text: msg }], structuredContent: out };
+    }
+
     if (name === 'accounts_capture') {
       try {
         const res = accountManager.captureCurrentAccount({
@@ -5215,6 +5321,7 @@ export function createPrismFilesServer({
     saveFileContent,
     listRecentArtifacts,
     revealInExplorer,
+    buildCleanGuiEnv,
     listOpenTargets,
     openWithTarget,
     searchTranscripts: (opts = {}) => searchTranscripts({ ...opts, brainDir }),

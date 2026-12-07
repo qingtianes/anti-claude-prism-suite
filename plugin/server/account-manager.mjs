@@ -15,9 +15,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAccountVault, deriveAccountIdFromEmail, sanitizeAccountId } from './account-vault.mjs';
 import { redactMemoryText } from './handoff-memory.mjs';
+import { validateEnvVarName, validateHttpEndpointUrl } from './prism-profile.mjs';
 
 const STALE_LOCK_MS = 120000;
 const PENDING_SWITCH_TTL_MS = 5 * 60 * 1000;
+const EXTERNAL_QUOTA_VAULT_KEY = 'external-quota-source';
+const MAX_EXTERNAL_QUOTA_BYTES = 2 * 1024 * 1024;
+const DEFAULT_EXTERNAL_QUOTA_TIMEOUT_MS = 8000;
 
 function clampInt(val, min, max, fallback) {
   const n = Math.round(Number(val));
@@ -71,6 +75,245 @@ function normalizeAutoSwitchPolicy(raw, prev = null) {
   };
 }
 
+function defaultExternalQuotaSource() {
+  return {
+    enabled: false,
+    provider: 'agm',
+    baseUrl: '',
+    tokenEnv: '',
+    hasVaultToken: false,
+    autoSyncMinutes: 5,
+    lastSyncAt: '',
+    lastError: '',
+    lastMatchedCount: 0,
+    lastRemoteCount: 0
+  };
+}
+
+function normalizeExternalQuotaSource(raw, prev = null) {
+  const base = prev && typeof prev === 'object'
+    ? { ...defaultExternalQuotaSource(), ...prev }
+    : defaultExternalQuotaSource();
+  if (!raw || typeof raw !== 'object') return base;
+  const cleanIso = (v, fb) => {
+    if (v === undefined) return fb;
+    const s = String(v || '').trim();
+    return s && Number.isFinite(Date.parse(s)) ? new Date(Date.parse(s)).toISOString() : '';
+  };
+  let baseUrl = base.baseUrl || '';
+  if (raw.baseUrl !== undefined) {
+    const trimmed = String(raw.baseUrl || '').trim();
+    baseUrl = trimmed ? validateHttpEndpointUrl(trimmed).replace(/\/+$/, '') : '';
+  }
+  let tokenEnv = base.tokenEnv || '';
+  if (raw.tokenEnv !== undefined) {
+    const trimmed = String(raw.tokenEnv || '').trim();
+    tokenEnv = trimmed ? validateEnvVarName(trimmed) : '';
+  }
+  return {
+    enabled: raw.enabled === undefined ? Boolean(base.enabled) : Boolean(raw.enabled),
+    provider: 'agm',
+    baseUrl,
+    tokenEnv,
+    hasVaultToken: raw.hasVaultToken === undefined ? Boolean(base.hasVaultToken) : Boolean(raw.hasVaultToken),
+    autoSyncMinutes: raw.autoSyncMinutes === undefined
+      ? clampInt(base.autoSyncMinutes, 1, 60, 5)
+      : clampInt(raw.autoSyncMinutes, 1, 60, 5),
+    lastSyncAt: cleanIso(raw.lastSyncAt, base.lastSyncAt || ''),
+    lastError: raw.lastError === undefined
+      ? String(base.lastError || '').slice(0, 240)
+      : redactMemoryText(String(raw.lastError || '').replace(/[\r\n]+/g, ' ').trim()).slice(0, 240),
+    lastMatchedCount: raw.lastMatchedCount === undefined
+      ? clampInt(base.lastMatchedCount, 0, 1000, 0)
+      : clampInt(raw.lastMatchedCount, 0, 1000, 0),
+    lastRemoteCount: raw.lastRemoteCount === undefined
+      ? clampInt(base.lastRemoteCount, 0, 1000, 0)
+      : clampInt(raw.lastRemoteCount, 0, 1000, 0)
+  };
+}
+
+export function normalizeAgmAccountsEndpoint(rawBaseUrl) {
+  const validated = validateHttpEndpointUrl(String(rawBaseUrl || '').trim());
+  const parsed = new URL(validated);
+  let pathname = parsed.pathname.replace(/\/+$/, '');
+  if (/\/api\/accounts$/i.test(pathname)) {
+    // Already points directly to /api/accounts
+  } else if (/\/api$/i.test(pathname)) {
+    pathname = `${pathname}/accounts`;
+  } else if (/\/v1$/i.test(pathname)) {
+    pathname = `${pathname.slice(0, -3)}/api/accounts`;
+  } else {
+    pathname = `${pathname}/api/accounts`;
+  }
+  parsed.pathname = pathname.replace(/\/{2,}/g, '/');
+  parsed.search = '';
+  parsed.hash = '';
+  return parsed.toString();
+}
+
+function normalizeAgmTierName(rawTier) {
+  const s = String(rawTier || '').trim();
+  if (!s) return '';
+  const low = s.toLowerCase();
+  if (low === 'pro' || low === 'g1-pro-tier' || low === 'google_ai_pro') return 'Google AI Pro';
+  if (low === 'ultra' || low === 'g1-ultra-tier' || low === 'google_ai_ultra') return 'Google AI Ultra';
+  if (low === 'free' || low === 'starter' || low === 'standard-tier' || low === 'legacy-tier') {
+    return 'Antigravity Starter Quota';
+  }
+  return s.slice(0, 48);
+}
+
+function classifyAgmModelFamily(name) {
+  const low = String(name || '').trim().toLowerCase();
+  if (!low) return '';
+  if (/(gemini|gemma|imagen|veo|nano-banana|banana)/.test(low)) return 'gemini';
+  if (/(claude|anthropic|sonnet|opus|haiku|mythos|fable|gpt|openai|codex|astra|sol|\bo3\b|\bo4\b)/.test(low)) {
+    return 'claude';
+  }
+  return '';
+}
+
+function normalizeRemoteFlags(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const banned = Boolean(raw.banned);
+  const disabled = Boolean(raw.disabled);
+  const validationBlocked = Boolean(raw.validationBlocked ?? raw.validation_blocked);
+  const isForbidden = Boolean(raw.isForbidden ?? raw.is_forbidden);
+  if (!banned && !disabled && !validationBlocked && !isForbidden) return null;
+  return { banned, disabled, validationBlocked, isForbidden };
+}
+
+function isRemoteAccountBlocked(account) {
+  const flags = account && typeof account.remoteFlags === 'object' ? account.remoteFlags : null;
+  if (!flags) return false;
+  return Boolean(flags.banned || flags.isForbidden || flags.validationBlocked);
+}
+
+export function mapAgmAccountToQuota(remoteAcc, nowMs = Date.now()) {
+  if (!remoteAcc || typeof remoteAcc !== 'object') return null;
+  const email = String(remoteAcc.email || '').trim().toLowerCase();
+  if (!email) return null;
+
+  const q = remoteAcc.quota && typeof remoteAcc.quota === 'object' ? remoteAcc.quota : null;
+  const remoteFlags = normalizeRemoteFlags({
+    banned: remoteAcc.banned,
+    disabled: remoteAcc.disabled,
+    validationBlocked: remoteAcc.validation_blocked,
+    isForbidden: q?.is_forbidden
+  });
+
+  if (!q) {
+    return { email, quota: null, remoteFlags };
+  }
+
+  const families = {};
+  const recordPool = (famKey, pctRaw, resetRaw, windowHint = '') => {
+    if (!famKey) return;
+    const pctNum = Number(pctRaw);
+    if (!Number.isFinite(pctNum)) return;
+    const pct = Math.max(0, Math.min(100, Math.round(pctNum * 10) / 10));
+    const resetMs = typeof resetRaw === 'string' && resetRaw.trim() ? Date.parse(resetRaw.trim()) : NaN;
+    const resetIso = Number.isFinite(resetMs) ? new Date(resetMs).toISOString() : '';
+    const winLow = String(windowHint || '').trim().toLowerCase();
+    let is7d = false;
+    if (/(7d|week|weekly|168h)/.test(winLow)) {
+      is7d = true;
+    } else if (/(5h|short|session|hour)/.test(winLow)) {
+      is7d = false;
+    } else if (Number.isFinite(resetMs)) {
+      is7d = (resetMs - nowMs) > 6 * 3600000;
+    }
+
+    const rec = families[famKey] || {};
+    if (is7d) {
+      if (rec.pct7d === undefined || pct < rec.pct7d) {
+        rec.pct7d = pct;
+        if (resetIso) rec.reset7dAt = resetIso;
+      } else if (!rec.reset7dAt && resetIso) {
+        rec.reset7dAt = resetIso;
+      }
+    } else {
+      if (rec.pct5h === undefined || pct < rec.pct5h) {
+        rec.pct5h = pct;
+        if (resetIso) rec.reset5hAt = resetIso;
+      } else if (!rec.reset5hAt && resetIso) {
+        rec.reset5hAt = resetIso;
+      }
+    }
+    families[famKey] = rec;
+  };
+
+  if (Array.isArray(q.quota_groups)) {
+    for (const grp of q.quota_groups) {
+      if (!grp || typeof grp !== 'object') continue;
+      const famKey = classifyAgmModelFamily(grp.display_name || grp.name || '');
+      if (!famKey || !Array.isArray(grp.buckets)) continue;
+      for (const b of grp.buckets) {
+        if (!b || typeof b !== 'object') continue;
+        const frac = Number(b.remaining_fraction);
+        if (!Number.isFinite(frac)) continue;
+        const pct = frac <= 1 ? frac * 100 : frac;
+        recordPool(famKey, pct, b.reset_time || '', b.window || b.bucket_id || '');
+      }
+    }
+  }
+
+  if (Array.isArray(q.models)) {
+    for (const m of q.models) {
+      if (!m || typeof m !== 'object') continue;
+      const famKey = classifyAgmModelFamily(m.name || m.model || '');
+      if (!famKey) continue;
+      const rawPct = m.percentage !== undefined ? m.percentage : (m.remaining_fraction !== undefined ? Number(m.remaining_fraction) * 100 : NaN);
+      recordPool(famKey, rawPct, m.reset_time || '', m.window || '');
+    }
+  }
+
+  let window5hPct = null;
+  let reset5hAt = '';
+  let window7dPct = null;
+  let reset7dAt = '';
+  for (const fam of Object.values(families)) {
+    if (fam.pct5h !== undefined && (window5hPct === null || fam.pct5h < window5hPct)) {
+      window5hPct = fam.pct5h;
+      reset5hAt = fam.reset5hAt || reset5hAt;
+    }
+    if (fam.pct7d !== undefined && (window7dPct === null || fam.pct7d < window7dPct)) {
+      window7dPct = fam.pct7d;
+      reset7dAt = fam.reset7dAt || reset7dAt;
+    }
+  }
+
+  let observedAt = new Date(nowMs).toISOString();
+  const rawLastUpdated = Number(q.last_updated);
+  if (Number.isFinite(rawLastUpdated) && rawLastUpdated > 0) {
+    const tsMs = rawLastUpdated < 1e12 ? rawLastUpdated * 1000 : rawLastUpdated;
+    if (Number.isFinite(tsMs) && tsMs > 946684800000) {
+      observedAt = new Date(tsMs).toISOString();
+    }
+  }
+
+  const tierName = normalizeAgmTierName(q.subscription_tier);
+  const hasAnyQuota = window5hPct !== null || window7dPct !== null || Object.keys(families).length > 0 || Boolean(tierName);
+  if (!hasAnyQuota) {
+    return { email, quota: null, remoteFlags };
+  }
+
+  return {
+    email,
+    quota: {
+      window5hPct,
+      window7dPct,
+      reset5hAt,
+      reset7dAt,
+      tierName,
+      families: Object.keys(families).length ? families : undefined,
+      source: 'agm-readonly',
+      observedAt
+    },
+    remoteFlags
+  };
+}
+
 function defaultAccountState(stateDir) {
   return {
     version: 1,
@@ -79,6 +322,7 @@ function defaultAccountState(stateDir) {
     primaryHysteresisPct: 20,
     autoRelaunchAfterSwitch: true,
     autoSwitch: defaultAutoSwitchPolicy(),
+    externalQuotaSource: defaultExternalQuotaSource(),
     activeAccountId: '',
     accounts: [],
     pendingSwitch: null,
@@ -1000,41 +1244,73 @@ function buildPrismPrefsSeedJs(cleanPrefs) {
 
 export function evaluateQuotaPoolHealth(eff, activeModel = '') {
   if (!eff || typeof eff !== 'object') {
-    return { minPct: null, avgPct: null, hasKnown: false };
+    return {
+      minPct: null,
+      avgPct: null,
+      min5hPct: null,
+      avg5hPct: null,
+      min7dPct: null,
+      avg7dPct: null,
+      hasKnown: false
+    };
   }
   const model = String(activeModel || '').trim().toLowerCase();
-  const targetFam = /claude|sonnet|opus|gpt/.test(model)
+  const targetFam = /claude|sonnet|opus|haiku|mythos|fable|gpt|o3|o4|astra|sol/.test(model)
     ? 'claude'
     : (/gemini/.test(model) ? 'gemini' : '');
   const vals = [];
-  const pushIfFinite = (v) => {
+  const vals5h = [];
+  const vals7d = [];
+  const push5h = (v) => {
     const n = toFinitePctOrNull(v);
-    if (n !== null) vals.push(n);
+    if (n !== null) {
+      vals.push(n);
+      vals5h.push(n);
+    }
+  };
+  const push7d = (v) => {
+    const n = toFinitePctOrNull(v);
+    if (n !== null) {
+      vals.push(n);
+      vals7d.push(n);
+    }
   };
 
   const fams = eff.families && typeof eff.families === 'object' ? eff.families : null;
   if (targetFam) {
     if (fams && fams[targetFam]) {
-      pushIfFinite(fams[targetFam].pct5h);
-      pushIfFinite(fams[targetFam].pct7d);
+      push5h(fams[targetFam].pct5h);
+      push7d(fams[targetFam].pct7d);
     }
   } else if (fams && (fams.gemini || fams.claude || fams.other)) {
     for (const fk of ['gemini', 'claude', 'other']) {
       if (!fams[fk]) continue;
-      pushIfFinite(fams[fk].pct5h);
-      pushIfFinite(fams[fk].pct7d);
+      push5h(fams[fk].pct5h);
+      push7d(fams[fk].pct7d);
     }
   }
   if (!vals.length) {
-    pushIfFinite(eff.effective5hPct);
-    pushIfFinite(eff.effective7dPct);
+    push5h(eff.effective5hPct);
+    push7d(eff.effective7dPct);
   }
   if (!vals.length) {
-    return { minPct: null, avgPct: null, hasKnown: false };
+    return {
+      minPct: null,
+      avgPct: null,
+      min5hPct: null,
+      avg5hPct: null,
+      min7dPct: null,
+      avg7dPct: null,
+      hasKnown: false
+    };
   }
   const minPct = Math.min(...vals);
   const avgPct = vals.reduce((acc, x) => acc + x, 0) / vals.length;
-  return { minPct, avgPct, hasKnown: true };
+  const min5hPct = vals5h.length ? Math.min(...vals5h) : null;
+  const avg5hPct = vals5h.length ? vals5h.reduce((acc, x) => acc + x, 0) / vals5h.length : null;
+  const min7dPct = vals7d.length ? Math.min(...vals7d) : null;
+  const avg7dPct = vals7d.length ? vals7d.reduce((acc, x) => acc + x, 0) / vals7d.length : null;
+  return { minPct, avgPct, min5hPct, avg5hPct, min7dPct, avg7dPct, hasKnown: true };
 }
 
 export function createAccountManager(options = {}) {
@@ -1061,6 +1337,12 @@ export function createAccountManager(options = {}) {
     runCmd: options.runCmd
   });
   const handoffMemory = options.handoffMemory || null;
+  const externalQuotaFetch = typeof options.externalQuotaFetch === 'function'
+    ? options.externalQuotaFetch
+    : (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null);
+  const externalQuotaSecretStore = options.externalQuotaSecretStore || (
+    typeof vault.asProviderSecretStore === 'function' ? vault.asProviderSecretStore() : null
+  );
   const serverPid = Number(options.serverPid) || process.pid;
   const serverBootMs = Number.isFinite(Number(options.serverBootMs))
     ? Number(options.serverBootMs)
@@ -1263,6 +1545,7 @@ export function createAccountManager(options = {}) {
         primaryHysteresisPct: clampInt(parsed.primaryHysteresisPct, 5, 50, 20),
         autoRelaunchAfterSwitch: parsed.autoRelaunchAfterSwitch === undefined ? true : Boolean(parsed.autoRelaunchAfterSwitch),
         autoSwitch: normalizeAutoSwitchPolicy(parsed.autoSwitch),
+        externalQuotaSource: normalizeExternalQuotaSource(parsed.externalQuotaSource),
         activeAccountId: typeof parsed.activeAccountId === 'string' ? parsed.activeAccountId : '',
         accounts: Array.isArray(parsed.accounts) ? parsed.accounts.filter((a) => a && typeof a.id === 'string') : [],
         pendingSwitch: parsed.pendingSwitch && typeof parsed.pendingSwitch === 'object' ? parsed.pendingSwitch : null,
@@ -1285,6 +1568,7 @@ export function createAccountManager(options = {}) {
       primaryHysteresisPct: clampInt(nextState.primaryHysteresisPct, 5, 50, 20),
       autoRelaunchAfterSwitch: nextState.autoRelaunchAfterSwitch === undefined ? true : Boolean(nextState.autoRelaunchAfterSwitch),
       autoSwitch: normalizeAutoSwitchPolicy(nextState.autoSwitch),
+      externalQuotaSource: normalizeExternalQuotaSource(nextState.externalQuotaSource),
       activeAccountId: String(nextState.activeAccountId || ''),
       accounts: Array.isArray(nextState.accounts) ? nextState.accounts : [],
       pendingSwitch: nextState.pendingSwitch || null,
@@ -1400,7 +1684,7 @@ export function createAccountManager(options = {}) {
     }
 
     let primaryRecovery = null;
-    if (primary && curId && primary.id !== curId) {
+    if (primary && curId && primary.id !== curId && !isRemoteAccountBlocked(primary)) {
       const eff = computeEffectiveQuota(primary.lastQuota);
       const health = evaluateQuotaPoolHealth(eff, activeModel);
       const p7 = toFinitePctOrNull(eff?.effective7dPct);
@@ -1420,16 +1704,23 @@ export function createAccountManager(options = {}) {
     }
 
     const candidates = accounts
-      .filter((a) => a.id !== curId)
+      .filter((a) => a.id !== curId && !isRemoteAccountBlocked(a))
       .map((a) => {
         const compatible = accountSupportsModel(a, activeModel);
         const eff = computeEffectiveQuota(a.lastQuota);
         const health = evaluateQuotaPoolHealth(eff, activeModel);
         const minPct = health.minPct;
         const avgPct = health.avgPct;
-        const qScore = health.hasKnown
-          ? minPct * 1.15 + avgPct * 0.35
-          : 92;
+        const has5h = health.min5hPct !== null;
+        const has7d = health.min7dPct !== null;
+        // Pro/Ultra accounts rotate primarily on immediate 5h availability (70% weight),
+        // while still valuing healthy 7d runway (30% weight) and respecting bottleneck guards.
+        const qScore = !health.hasKnown
+          ? 92
+          : (has5h && has7d)
+            ? (((health.min5hPct * 0.78 + health.avg5hPct * 0.22) * 0.70) +
+               ((health.min7dPct * 0.70 + health.avg7dPct * 0.30) * 0.30)) * 1.50
+            : (minPct * 1.15 + avgPct * 0.35);
         const healthyForRecommend = !health.hasKnown || minPct >= hysteresis;
         const depletedPool = health.hasKnown && minPct < 20;
         const criticallyLow = health.hasKnown && minPct < 10;
@@ -1441,7 +1732,10 @@ export function createAccountManager(options = {}) {
         // 1 = healthy Starter/Free (last-resort fallback only when all non-Starter accounts are depleted)
         // 0 = depleted (<20%)
         const tierBand = depletedPool ? 0 : (isStarterTier ? 1 : 2);
-        const roleBoost = a.role === 'primary' && healthyForRecommend ? 200 : 0;
+        const primary5hHealthy = !has5h || health.min5hPct >= 50;
+        const roleBoost = a.role === 'primary' && healthyForRecommend
+          ? (primary5hHealthy ? 40 : 12)
+          : 0;
         const lowPenalty = criticallyLow ? 600 : (depletedPool ? 380 : 0);
         const compatBoost = compatible ? 1000 : 0;
         const prioPenalty = clampInt(a.priority, 1, 99, 50);
@@ -1699,6 +1993,8 @@ export function createAccountManager(options = {}) {
     });
 
     const autoSwitch = normalizeAutoSwitchPolicy(state.autoSwitch);
+    const externalQuotaSource = normalizeExternalQuotaSource(state.externalQuotaSource);
+    const hasEnvToken = Boolean(externalQuotaSource.tokenEnv && String(process.env[externalQuotaSource.tokenEnv] || '').trim());
     const autoSwitchDecision = evaluateAutoSwitch({
       currentId: effectiveActiveId,
       activeModel,
@@ -1715,6 +2011,10 @@ export function createAccountManager(options = {}) {
       autoRelaunchAfterSwitch: state.autoRelaunchAfterSwitch !== false,
       autoSwitch,
       autoSwitchDecision,
+      externalQuotaSource: {
+        ...externalQuotaSource,
+        hasToken: Boolean(externalQuotaSource.hasVaultToken || hasEnvToken)
+      },
       stateDir,
       vault: vaultProbe,
       activeCredential: {
@@ -1744,8 +2044,296 @@ export function createAccountManager(options = {}) {
         await vault.inspectSavedManyAsync(preState.accounts.map((a) => a.id), { force });
       } catch {}
     }
+    const extCfg = preState.externalQuotaSource;
+    if (preState.enabled && extCfg && extCfg.enabled && extCfg.baseUrl && preState.accounts.length > 0) {
+      try {
+        await syncExternalQuotaSource({ force, timeoutMs: 5000 });
+      } catch {}
+    }
     // Re-read fresh state & pendingSwitch after async warmup so concurrent switches are never overwritten
     return getStatus({ activeModel, quotaHints, forceRefresh: false });
+  }
+
+  function resolveExternalQuotaToken(cfg) {
+    if (externalQuotaSecretStore && typeof externalQuotaSecretStore.getSecret === 'function') {
+      try {
+        const stored = String(externalQuotaSecretStore.getSecret(EXTERNAL_QUOTA_VAULT_KEY) || '').trim();
+        if (stored) return stored;
+      } catch {}
+    }
+    if (cfg && cfg.tokenEnv) {
+      const fromEnv = String(process.env[cfg.tokenEnv] || '').trim();
+      if (fromEnv) return fromEnv;
+    }
+    return '';
+  }
+
+  function configureExternalQuotaSource(input = {}) {
+    const state = loadState();
+    const prev = normalizeExternalQuotaSource(state.externalQuotaSource);
+    const nextPatch = {};
+    if (input.enabled !== undefined) nextPatch.enabled = Boolean(input.enabled);
+    if (input.baseUrl !== undefined) nextPatch.baseUrl = input.baseUrl;
+    if (input.tokenEnv !== undefined) nextPatch.tokenEnv = input.tokenEnv;
+    if (input.autoSyncMinutes !== undefined) nextPatch.autoSyncMinutes = input.autoSyncMinutes;
+
+    const normalized = normalizeExternalQuotaSource(nextPatch, prev);
+    const prevOrigin = (() => {
+      try { return prev.baseUrl ? new URL(prev.baseUrl).origin : ''; } catch { return ''; }
+    })();
+    const nextOrigin = (() => {
+      try { return normalized.baseUrl ? new URL(normalized.baseUrl).origin : ''; } catch { return ''; }
+    })();
+
+    const rawToken = typeof input.token === 'string' ? input.token.trim() : '';
+    const originChanged = Boolean(prevOrigin && nextOrigin && prevOrigin !== nextOrigin) || Boolean(prevOrigin && !nextOrigin);
+    let tokenClearedOnOriginChange = false;
+
+    if (input.clearToken === true || (originChanged && !rawToken)) {
+      if (externalQuotaSecretStore && typeof externalQuotaSecretStore.deleteSecret === 'function') {
+        try { externalQuotaSecretStore.deleteSecret(EXTERNAL_QUOTA_VAULT_KEY); } catch {}
+      }
+      normalized.hasVaultToken = false;
+      if (originChanged && !rawToken && prev.hasVaultToken) {
+        tokenClearedOnOriginChange = true;
+      }
+    }
+
+    if (rawToken) {
+      if (!externalQuotaSecretStore || typeof externalQuotaSecretStore.setSecret !== 'function') {
+        throw Object.assign(new Error('当前环境不支持系统凭据库，请改用环境变量名配置 Admin Token'), {
+          code: 'UNSUPPORTED_VAULT'
+        });
+      }
+      externalQuotaSecretStore.setSecret(EXTERNAL_QUOTA_VAULT_KEY, rawToken);
+      normalized.hasVaultToken = true;
+      normalized.lastError = '';
+    }
+
+    if (normalized.enabled && !normalized.baseUrl) {
+      throw Object.assign(new Error('启用外部只读额度源前，请先填写 Antigravity Manager 端点地址'), {
+        code: 'MISSING_ENDPOINT_URL'
+      });
+    }
+
+    state.externalQuotaSource = normalized;
+    saveState(state);
+    const hasEnvToken = Boolean(normalized.tokenEnv && String(process.env[normalized.tokenEnv] || '').trim());
+    return {
+      ok: true,
+      tokenClearedOnOriginChange,
+      externalQuotaSource: {
+        ...normalized,
+        hasToken: Boolean(normalized.hasVaultToken || hasEnvToken)
+      }
+    };
+  }
+
+  async function syncExternalQuotaSource({ force = false, fetchFn = null, timeoutMs = DEFAULT_EXTERNAL_QUOTA_TIMEOUT_MS } = {}) {
+    const state = loadState();
+    const cfg = normalizeExternalQuotaSource(state.externalQuotaSource);
+    if (!cfg.enabled || !cfg.baseUrl) {
+      return {
+        ok: false,
+        skipped: true,
+        reason: 'NOT_CONFIGURED',
+        externalQuotaSource: cfg
+      };
+    }
+
+    const nowMs = Date.now();
+    if (!force && cfg.lastSyncAt) {
+      const lastMs = Date.parse(cfg.lastSyncAt);
+      const minGapMs = clampInt(cfg.autoSyncMinutes, 1, 60, 5) * 60 * 1000;
+      if (Number.isFinite(lastMs) && nowMs - lastMs < minGapMs) {
+        return {
+          ok: true,
+          skipped: true,
+          reason: 'THROTTLED',
+          matchedCount: cfg.lastMatchedCount,
+          remoteCount: cfg.lastRemoteCount,
+          externalQuotaSource: cfg
+        };
+      }
+    }
+
+    const activeFetch = typeof fetchFn === 'function' ? fetchFn : externalQuotaFetch;
+    if (typeof activeFetch !== 'function') {
+      const errMsg = '当前 Node 运行时缺少 fetch 支持，无法同步外部额度源';
+      state.externalQuotaSource = normalizeExternalQuotaSource({ lastError: errMsg }, cfg);
+      saveState(state);
+      return { ok: false, error: errMsg, externalQuotaSource: state.externalQuotaSource };
+    }
+
+    let endpoint = '';
+    try {
+      endpoint = normalizeAgmAccountsEndpoint(cfg.baseUrl);
+    } catch (err) {
+      const errMsg = redactMemoryText(String(err?.message || err));
+      state.externalQuotaSource = normalizeExternalQuotaSource({ lastError: errMsg }, cfg);
+      saveState(state);
+      return { ok: false, error: errMsg, externalQuotaSource: state.externalQuotaSource };
+    }
+
+    const token = resolveExternalQuotaToken(cfg);
+    const headers = { Accept: 'application/json' };
+    if (token) {
+      headers['x-admin-token'] = token;
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.max(1000, Math.min(30000, Number(timeoutMs) || DEFAULT_EXTERNAL_QUOTA_TIMEOUT_MS)));
+    try {
+      const resp = await activeFetch(endpoint, {
+        method: 'GET',
+        headers,
+        redirect: 'manual',
+        signal: controller.signal
+      });
+      if (resp.status >= 300 && resp.status < 400) {
+        throw new Error(`安全拦截：外部额度源返回重定向 HTTP ${resp.status}，已拒绝转发凭据`);
+      }
+      if (resp.status === 401 || resp.status === 403) {
+        throw new Error(`AGM 鉴权失败 (HTTP ${resp.status})：请填写 AGM Web 管理密码 / Admin Token（注意：反代 API Key 无法访问 /api/accounts）`);
+      }
+      if (!resp.ok) {
+        throw new Error(`AGM 额度接口返回 HTTP ${resp.status}`);
+      }
+      const rawText = await resp.text();
+      if (Buffer.byteLength(rawText, 'utf8') > MAX_EXTERNAL_QUOTA_BYTES) {
+        throw new Error('AGM 响应体积超过 2MB 安全上限');
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        throw new Error('AGM 额度接口未返回有效 JSON');
+      }
+      const remoteList = Array.isArray(parsed)
+        ? parsed
+        : (Array.isArray(parsed?.accounts) ? parsed.accounts : null);
+      if (!remoteList) {
+        throw new Error('AGM 响应缺少 accounts 数组');
+      }
+
+      const mappedByEmail = new Map();
+      for (const item of remoteList) {
+        const mapped = mapAgmAccountToQuota(item, nowMs);
+        if (mapped && mapped.email) {
+          mappedByEmail.set(mapped.email, mapped);
+        }
+      }
+
+      // Re-read fresh state right before saving so concurrent account switches are never overwritten
+      const freshState = loadState();
+      const updatedIds = [];
+      let matchedCount = 0;
+
+      for (let i = 0; i < freshState.accounts.length; i++) {
+        const acc = freshState.accounts[i];
+        const emailKey = String(acc.email || '').trim().toLowerCase();
+        if (!emailKey || !mappedByEmail.has(emailKey)) continue;
+        matchedCount += 1;
+        const remote = mappedByEmail.get(emailKey);
+        const nextAcc = { ...acc };
+        if (remote.remoteFlags) {
+          nextAcc.remoteFlags = remote.remoteFlags;
+        } else {
+          delete nextAcc.remoteFlags;
+        }
+        if (remote.quota) {
+          const incoming = classifyQuotaWindow(remote.quota, nowMs);
+          const prev = acc.lastQuota && typeof acc.lastQuota === 'object' ? acc.lastQuota : {};
+          const prevR5Ms = Date.parse(prev.reset5hAt || '');
+          const prevR7Ms = Date.parse(prev.reset7dAt || '');
+          const prevR5Valid = Number.isFinite(prevR5Ms) && prevR5Ms > nowMs;
+          const prevR7Valid = Number.isFinite(prevR7Ms) && prevR7Ms > nowMs;
+          const prevEff = computeEffectiveQuota(prev, nowMs);
+
+          let mergedFamilies = incoming.families || undefined;
+          if (incoming.families && prev.families) {
+            mergedFamilies = { ...prev.families };
+            for (const [fKey, fVal] of Object.entries(incoming.families)) {
+              const prevFam = prev.families[fKey] || {};
+              const pR5Valid = Number.isFinite(Date.parse(prevFam.reset5hAt || '')) && Date.parse(prevFam.reset5hAt) > nowMs;
+              const pR7Valid = Number.isFinite(Date.parse(prevFam.reset7dAt || '')) && Date.parse(prevFam.reset7dAt) > nowMs;
+              mergedFamilies[fKey] = {
+                ...(pR5Valid && prevFam.pct5h !== undefined ? { pct5h: prevFam.pct5h, reset5hAt: prevFam.reset5hAt } : {}),
+                ...(pR7Valid && prevFam.pct7d !== undefined ? { pct7d: prevFam.pct7d, reset7dAt: prevFam.reset7dAt } : {}),
+                ...fVal
+              };
+            }
+          } else if (!mergedFamilies && prev.families) {
+            mergedFamilies = prev.families;
+          }
+
+          const mergedW5 = incoming.window5hPct !== null
+            ? incoming.window5hPct
+            : (prevEff && !prevEff.reset5hPassed ? (prev.window5hPct ?? null) : null);
+          const mergedW7 = incoming.window7dPct !== null
+            ? incoming.window7dPct
+            : (prevEff && !prevEff.reset7dPassed ? (prev.window7dPct ?? null) : null);
+
+          nextAcc.lastQuota = classifyQuotaWindow({
+            window5hPct: mergedW5,
+            window7dPct: mergedW7,
+            reset5hAt: incoming.reset5hAt || (prevR5Valid ? prev.reset5hAt : ''),
+            reset7dAt: incoming.reset7dAt || (prevR7Valid ? prev.reset7dAt : ''),
+            tierName: mergeSubscriptionTierName(incoming.tierName, prev.tierName, {
+              window5hPct: mergedW5,
+              window7dPct: mergedW7,
+              families: mergedFamilies
+            }),
+            families: mergedFamilies,
+            source: 'agm-readonly',
+            observedAt: incoming.observedAt
+          }, nowMs);
+        }
+        freshState.accounts[i] = nextAcc;
+        updatedIds.push(acc.id);
+      }
+
+      const nextExt = normalizeExternalQuotaSource({
+        lastSyncAt: new Date(nowMs).toISOString(),
+        lastError: '',
+        lastMatchedCount: matchedCount,
+        lastRemoteCount: remoteList.length
+      }, freshState.externalQuotaSource);
+      freshState.externalQuotaSource = nextExt;
+      saveState(freshState);
+
+      return {
+        ok: true,
+        skipped: false,
+        matchedCount,
+        remoteCount: remoteList.length,
+        updatedIds,
+        externalQuotaSource: {
+          ...nextExt,
+          hasToken: Boolean(nextExt.hasVaultToken || (nextExt.tokenEnv && String(process.env[nextExt.tokenEnv] || '').trim()))
+        }
+      };
+    } catch (err) {
+      const rawMsg = err?.name === 'AbortError'
+        ? `连接外部额度源超时 (${Math.round((Number(timeoutMs) || DEFAULT_EXTERNAL_QUOTA_TIMEOUT_MS) / 1000)}s)`
+        : String(err?.message || err);
+      const safeErr = redactMemoryText(rawMsg).slice(0, 240);
+      const freshState = loadState();
+      const nextExt = normalizeExternalQuotaSource({ lastError: safeErr }, freshState.externalQuotaSource);
+      freshState.externalQuotaSource = nextExt;
+      try { saveState(freshState); } catch {}
+      return {
+        ok: false,
+        error: safeErr,
+        externalQuotaSource: {
+          ...nextExt,
+          hasToken: Boolean(nextExt.hasVaultToken || (nextExt.tokenEnv && String(process.env[nextExt.tokenEnv] || '').trim()))
+        }
+      };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   function setEnabled(enabled, { countdownSeconds, primaryHysteresisPct, autoRelaunchAfterSwitch, autoSwitch } = {}) {
@@ -2327,6 +2915,8 @@ export function createAccountManager(options = {}) {
     captureCurrentAccount,
     updateAccount,
     syncActiveAccountQuota,
+    configureExternalQuotaSource,
+    syncExternalQuotaSource,
     syncPrismPrefsSeed,
     pickRecommendedTarget,
     evaluateAutoSwitch,

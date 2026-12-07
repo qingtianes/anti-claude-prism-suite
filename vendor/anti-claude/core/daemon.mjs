@@ -2271,10 +2271,13 @@ function computeProjectRevision(existingAgentsText, rawMeta) {
 }
 
 function formatHumanBytes(bytes) {
-  const n = Number(bytes) || 0;
-  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${n} B`;
+  const n = Math.max(0, Number(bytes) || 0);
+  if (n < 1024) return `${Math.round(n)} B`;
+  const kb = n / 1024;
+  if (kb < 1023.95) return `${kb.toFixed(1)} KB`;
+  const mb = n / (1024 * 1024);
+  if (mb < 1023.95) return `${mb.toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 function resolveAtomicWriteTarget(filePath) {

@@ -1389,15 +1389,20 @@ export function createTelemetryEngine({
       isUncPath(activeTargetPath) &&
       nowMs - (cached.at || 0) < UNC_LIVE_MIN_REFRESH_MS
     );
-    if (cached && (cached.sig === activeTargetSig || withinUncThrottle)) {
+    if (!force && cached && (cached.sig === activeTargetSig || withinUncThrottle)) {
       detail = cached.payload;
     } else {
       try {
         detail = parseSingleDbLiveDetail(activeTargetPath, activeTargetMtime, limitSteps);
-        liveSessionCache.set(cacheKey, { sig: activeTargetSig, at: nowMs, payload: detail });
-        if (liveSessionCache.size > 64) {
-          const oldestKey = liveSessionCache.keys().next().value;
-          if (oldestKey) liveSessionCache.delete(oldestKey);
+        if (detail?.hasData) {
+          liveSessionCache.set(cacheKey, { sig: activeTargetSig, at: nowMs, payload: detail });
+          if (liveSessionCache.size > 64) {
+            const oldestKey = liveSessionCache.keys().next().value;
+            if (oldestKey) liveSessionCache.delete(oldestKey);
+          }
+        } else if (cached?.payload?.hasData) {
+          // Never let a transient empty/mid-write SQLite read clobber an already valid live snapshot
+          detail = cached.payload;
         }
       } catch (err) {
         if (cached?.payload?.hasData) {

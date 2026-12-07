@@ -87,13 +87,54 @@ function detectIsWsl(platform = process.platform, env = process.env) {
   }
 }
 
-export function wslPathToWindows(p) {
+export function wslPathToWindows(p, distro = '') {
   const s = String(p || '').trim();
   const m = s.match(/^\/mnt\/([a-zA-Z])(?:\/(.*))?$/);
-  if (!m) return s;
-  const drive = m[1].toUpperCase();
-  const rest = (m[2] || '').replace(/\//g, '\\');
-  return rest ? `${drive}:\\${rest}` : `${drive}:\\`;
+  if (m) {
+    const drive = m[1].toUpperCase();
+    const rest = (m[2] || '').replace(/\//g, '\\');
+    return rest ? `${drive}:\\${rest}` : `${drive}:\\`;
+  }
+  if (s.startsWith('/')) {
+    const d = String(distro || process.env.WSL_DISTRO_NAME || '').trim();
+    if (d && /^[a-zA-Z0-9._-]+$/.test(d)) {
+      const rest = s.replace(/^\/+/, '').replace(/\//g, '\\');
+      return rest ? `\\\\wsl.localhost\\${d}\\${rest}` : `\\\\wsl.localhost\\${d}`;
+    }
+  }
+  return s;
+}
+
+function resolveWslWindowsTempDir(env = process.env) {
+  const candidates = [];
+  const winTemp = String(env?.TEMP || env?.TMP || '').trim();
+  const driveMatch = winTemp.match(/^([a-zA-Z]):[\\/](.*)$/);
+  if (driveMatch) {
+    const drv = driveMatch[1].toLowerCase();
+    const rest = driveMatch[2].replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    candidates.push(rest ? `/mnt/${drv}/${rest}` : `/mnt/${drv}`);
+  }
+  try {
+    const usersRoot = '/mnt/c/Users';
+    if (fs.existsSync(usersRoot)) {
+      const skip = new Set(['public', 'default', 'default user', 'all users']);
+      for (const name of fs.readdirSync(usersRoot)) {
+        if (skip.has(name.toLowerCase())) continue;
+        candidates.push(path.join(usersRoot, name, 'AppData', 'Local', 'Temp'));
+      }
+    }
+  } catch {}
+  candidates.push('/mnt/c/Windows/Temp');
+
+  for (const dir of candidates) {
+    try {
+      const st = fs.statSync(dir);
+      if (!st.isDirectory()) continue;
+      fs.accessSync(dir, fs.constants.W_OK | fs.constants.R_OK);
+      return dir;
+    } catch {}
+  }
+  return '';
 }
 
 export function resolveSandboxFlagForPermission(requestedPerm, config) {
@@ -151,9 +192,10 @@ export function buildCodexExecArgs({
   ephemeral = false,
   resumeSessionId = '',
   outputFile = '',
-  useWindowsPaths = false
+  useWindowsPaths = false,
+  wslDistro = ''
 } = {}) {
-  const normPath = (p) => (useWindowsPaths ? wslPathToWindows(p) : p);
+  const normPath = (p) => (useWindowsPaths ? wslPathToWindows(p, wslDistro) : p);
   const args = ['exec'];
   const cleanResume = String(resumeSessionId || '').trim();
   if (cleanResume) {
@@ -431,7 +473,9 @@ export function createCodexSubagentManager({
     const effModel = String(model || cfg.defaultModel || '').trim();
     const effTimeoutMs = clampInt(timeoutSec ?? cfg.defaultTimeoutSec, 30, 900, cfg.defaultTimeoutSec) * 1000;
     const id = `cdx-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
-    const outFile = path.join(os.tmpdir(), `prism-${id}.last.txt`);
+    const wslDistro = String(env?.WSL_DISTRO_NAME || '').trim();
+    const outBaseDir = cli.useWindowsPaths ? (resolveWslWindowsTempDir(env) || os.tmpdir()) : os.tmpdir();
+    const outFile = path.join(outBaseDir, `prism-${id}.last.txt`);
     const codexArgs = buildCodexExecArgs({
       cwd: resolvedCwd,
       sandboxFlag,
@@ -441,14 +485,17 @@ export function createCodexSubagentManager({
       ephemeral: useEphemeral,
       resumeSessionId,
       outputFile: outFile,
-      useWindowsPaths: Boolean(cli.useWindowsPaths)
+      useWindowsPaths: Boolean(cli.useWindowsPaths),
+      wslDistro
     });
 
     const spawnCmd = cli.mode === 'native' ? cli.command : cli.command;
     const spawnArgs = cli.mode === 'native'
       ? codexArgs
       : ['/d', '/s', '/c', 'codex', ...codexArgs];
-    const spawnCwd = cli.useWindowsPaths ? resolvedCwd : resolvedCwd;
+    const spawnCwd = cli.useWindowsPaths && !/^\/mnt\/[a-zA-Z](?:\/|$)/.test(resolvedCwd)
+      ? (fs.existsSync('/mnt/c') ? '/mnt/c' : resolvedCwd)
+      : resolvedCwd;
 
     const taskRec = {
       id,

@@ -366,7 +366,7 @@ function redactErrorSnippet(text) {
 function isLoopbackUrl(urlStr) {
   try {
     const u = new URL(urlStr);
-    const h = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    const h = u.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
     return h === '127.0.0.1' || h === 'localhost' || h === '::1';
   } catch {
     return false;

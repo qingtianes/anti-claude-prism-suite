@@ -1534,7 +1534,7 @@ test('v0.5.0 polish: incremental quota bridge, auto-capture uncaptured account w
     const pkgJson = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
     const pluginJson = JSON.parse(fs.readFileSync(path.join(REPO, 'plugin', 'plugin.json'), 'utf8'));
 
-    assert.equal(pkgJson.version, '1.3.1');
+    assert.equal(pkgJson.version, '1.3.2');
     assert.equal(pluginJson.version, pkgJson.version);
     assert.ok(Array.isArray(pluginJson.suggested_prompts) && pluginJson.suggested_prompts.length <= 3);
     assert.equal(Object.keys(pkgJson.dependencies || {}).length, 0, 'Must maintain zero external runtime npm dependencies');
@@ -1758,7 +1758,7 @@ test('v0.6.0 bundled Anti-Claude v3.1.9 kernel, per-pool quota recommendation ve
     assert.equal(daemonCompat.found, true);
     assert.equal(daemonCompat.compatible, true, `Bundled kernel missing hooks: ${daemonCompat.missing.join(', ')}`);
     const vendorPkg = JSON.parse(fs.readFileSync(path.join(vendorKernelDir, 'package.json'), 'utf8'));
-    assert.equal(vendorPkg.version, '3.1.19');
+    assert.equal(vendorPkg.version, '3.1.20');
 
     const sandboxStateDir = path.join(tmp, 'anti-claude');
     const sandboxUserDir = path.join(sandboxStateDir, 'user');
@@ -4592,8 +4592,8 @@ test('v0.9.3 Anti-Claude v3.1.10 compat, placeholder-masked thought translation,
   const pluginUp = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(rootUp, pluginUp, 'Root upstream.json and plugin/upstream.json must stay byte-for-byte identical');
   const parsedUp = JSON.parse(rootUp);
-  assert.equal(parsedUp.upstreams.antiClaude.baselineTag, 'v3.1.19');
-  assert.equal(parsedUp.upstreams.antiClaude.baselineCommit, '803a33e');
+  assert.equal(parsedUp.upstreams.antiClaude.baselineTag, 'v3.1.20');
+  assert.equal(parsedUp.upstreams.antiClaude.baselineCommit, '1e93010');
   assert.match(parsedUp.upstreams.agyPowertools.baselineTag, /^v\d+\.\d+\.\d+/);
   assert.match(parsedUp.upstreams.agyPowertools.baselineCommit, /^[0-9a-f]{7,40}$/);
 
@@ -5912,8 +5912,8 @@ test('35. Anti-Claude v3.1.11 bundle, UIA failed-capture notice surfacing, TaskB
   const up2 = fs.readFileSync(path.join(repoRoot, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(up1, up2);
   const upObj = JSON.parse(up1).upstreams;
-  assert.equal(upObj.antiClaude.baselineCommit, '803a33e');
-  assert.equal(upObj.windowsMcp.baselineCommit, 'd6eff3c');
+  assert.equal(upObj.antiClaude.baselineCommit, '1e93010');
+  assert.equal(upObj.windowsMcp.baselineCommit, '2c1c2ac');
   assert.equal(upObj.agySwitch.baselineCommit, 'e290af1');
   assert.match(upObj.obsidianPrism.baselineCommit, /^[0-9a-f]{7,40}$/);
 });
@@ -6596,9 +6596,9 @@ test('ConstrainedLanguage vault diagnostics, Windows system proxy HTTP CONNECT f
   const pluginUpstream = fs.readFileSync(path.join(repoRoot, 'plugin', 'upstream.json'));
   assert.equal(Buffer.compare(rootUpstream, pluginUpstream), 0, 'upstream.json and plugin/upstream.json must be byte-identical');
   const syncedUp = JSON.parse(rootUpstream.toString('utf8')).upstreams;
-  assert.equal(syncedUp.agyPowertools.baselineCommit, 'd41821a');
-  assert.equal(syncedUp.obsidianPrism.baselineCommit, 'f9294d6');
-  assert.equal(syncedUp.agyMonitor.baselineCommit, '36f6374');
+  assert.equal(syncedUp.agyPowertools.baselineCommit, '96f7b06');
+  assert.equal(syncedUp.obsidianPrism.baselineCommit, '6af059a');
+  assert.equal(syncedUp.agyMonitor.baselineCommit, 'dd2e81d');
   assert.equal(syncedUp.playwrightMcp.baselineCommit, '1c32920');
 
   // 2. PowerShell ConstrainedLanguage policy detection & diagnostics in account-vault.mjs
@@ -7876,9 +7876,9 @@ test('42. Native sidePanelV2 right-side workbench open/collapse, 500ms+ anti-cli
   const pluginUp = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(rootUp, pluginUp);
   const upObj = JSON.parse(rootUp);
-  assert.equal(upObj.upstreams.antiClaude.baselineTag, 'v3.1.19');
-  assert.equal(upObj.upstreams.antiClaude.baselineCommit, '803a33e');
-  assert.equal(upObj.upstreams.windowsMcp.baselineCommit, 'd6eff3c');
+  assert.equal(upObj.upstreams.antiClaude.baselineTag, 'v3.1.20');
+  assert.equal(upObj.upstreams.antiClaude.baselineCommit, '1e93010');
+  assert.equal(upObj.upstreams.windowsMcp.baselineCommit, '2c1c2ac');
 });
 
 test('43. Upstream highlights & overlap polish: T4 Prompt Enhancer + draft guard, 1-click branch pack, pending row pills, cache savings/P90/same-model cacheBust/cross-filter, and Pick Element + nested URL redaction', async () => {
@@ -8099,13 +8099,13 @@ test('44. Morning patrol absorption: activeAccountId live-email alignment (no do
   const pluginUp = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(rootUp, pluginUp);
   const up = JSON.parse(rootUp).upstreams;
-  assert.equal(up.agyPowertools.baselineTag, 'v2.20.0-beta.14');
-  assert.equal(up.agyPowertools.baselineCommit, 'd41821a');
+  assert.equal(up.agyPowertools.baselineTag, 'v2.20.0-beta.19');
+  assert.equal(up.agyPowertools.baselineCommit, '96f7b06');
   assert.equal(up.windowsMcp.baselineTag, 'v0.9.1');
-  assert.equal(up.windowsMcp.baselineCommit, 'd6eff3c');
+  assert.equal(up.windowsMcp.baselineCommit, '2c1c2ac');
   assert.equal(up.macCodexCua.baselineCommit, '39dae07');
   assert.equal(up.agyMonitor.baselineTag, 'v1.2.10');
-  assert.equal(up.agyMonitor.baselineCommit, '36f6374');
+  assert.equal(up.agyMonitor.baselineCommit, 'dd2e81d');
 });
 
 test('45. Model Hub reasoning budget floor, probeModelSpeed cap expansion, stream-starvation fallback budget recovery & stale-model 400/404 failover', async () => {
@@ -8617,10 +8617,10 @@ test('50. Upstream evening sync (Anti-Claude 9371132 + agy-powertools v2.20.0-be
   const pluginUp = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(rootUp, pluginUp);
   const up = JSON.parse(rootUp).upstreams;
-  assert.equal(up.antiClaude.baselineTag, 'v3.1.19');
-  assert.equal(up.antiClaude.baselineCommit, '803a33e');
-  assert.equal(up.agyPowertools.baselineTag, 'v2.20.0-beta.14');
-  assert.equal(up.agyPowertools.baselineCommit, 'd41821a');
+  assert.equal(up.antiClaude.baselineTag, 'v3.1.20');
+  assert.equal(up.antiClaude.baselineCommit, '1e93010');
+  assert.equal(up.agyPowertools.baselineTag, 'v2.20.0-beta.19');
+  assert.equal(up.agyPowertools.baselineCommit, '96f7b06');
 });
 
 test('51. Low-quota threshold countdown auto-switch & unattended post-relaunch auto-resume', async () => {
@@ -8815,10 +8815,10 @@ test('52. Daily patrol (Anti-Claude v3.1.18 / Antigravity 2.38.0 compat + agy-po
   const pluginUp = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'), 'utf8');
   assert.equal(rootUp, pluginUp);
   const up = JSON.parse(rootUp).upstreams;
-  assert.equal(up.antiClaude.baselineTag, 'v3.1.19');
-  assert.equal(up.antiClaude.baselineCommit, '803a33e');
-  assert.equal(up.agyPowertools.baselineTag, 'v2.20.0-beta.14');
-  assert.equal(up.agyPowertools.baselineCommit, 'd41821a');
+  assert.equal(up.antiClaude.baselineTag, 'v3.1.20');
+  assert.equal(up.antiClaude.baselineCommit, '1e93010');
+  assert.equal(up.agyPowertools.baselineTag, 'v2.20.0-beta.19');
+  assert.equal(up.agyPowertools.baselineCommit, '96f7b06');
 });
 
 test('53. Expanded patrol absorption: one-click master toggle, turnEndFold animations, per-turn file cards (no C#), link menu i18n, read-only local Codex quota, async vault & telemetry sinceRev', async () => {
@@ -8956,7 +8956,7 @@ test('Test 54: sidebar horizontal-squeeze fix, 3 pixel doll companion sprites, a
   const customJs = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
   const customCss = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.css'), 'utf8');
   assert.match(customJs, /cs\.flexDirection === 'row'/);
-  assert.match(customJs, /while \(lifted && lifted\.parentElement && lifted\.parentElement !== navParent\)/);
+  assert.match(customJs, /while \(lifted && lifted\.parentElement && lifted\.parentElement !== parent\)/);
   assert.match(customCss, /#ag-claude-projects-nav-btn\s*\{[\s\S]*?width:\s*100%\s*!important;[\s\S]*?flex:\s*0 0 auto\s*!important;/);
   assert.match(customCss, /#ag-claude-projects-drawer\s*\{[\s\S]*?width:\s*100%\s*!important;[\s\S]*?flex:\s*0 0 auto\s*!important;/);
 
@@ -8980,6 +8980,15 @@ test('Test 54: sidebar horizontal-squeeze fix, 3 pixel doll companion sprites, a
   } = await import(pathToFileURL(path.join(REPO, 'plugin', 'server', 'codex-subagent.mjs')).href);
 
   assert.equal(wslPathToWindows('/mnt/d/AIWorkspace/projects/demo'), 'D:\\AIWorkspace\\projects\\demo');
+  assert.equal(wslPathToWindows('/tmp/prism-demo.last.txt', 'Ubuntu'), '\\\\wsl.localhost\\Ubuntu\\tmp\\prism-demo.last.txt');
+  const winExecArgs = buildCodexExecArgs({
+    cwd: '/mnt/d/AIWorkspace/projects/demo',
+    sandboxFlag: 'workspace-write',
+    outputFile: '/tmp/prism-demo.last.txt',
+    useWindowsPaths: true,
+    wslDistro: 'Ubuntu'
+  });
+  assert.equal(winExecArgs[winExecArgs.indexOf('-o') + 1], '\\\\wsl.localhost\\Ubuntu\\tmp\\prism-demo.last.txt');
   assert.deepEqual(resolveSandboxFlagForPermission('', { defaultPermission: 'workspace-write', allowFullAccessCeiling: false }), {
     permission: 'workspace-write',
     sandboxFlag: 'workspace-write'
@@ -9200,7 +9209,7 @@ test('Test 55: Anti-Claude v3.1.19 audit hardening, Dec-2026 pricing catalog, an
   const customJs = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
   const customCss = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.css'), 'utf8');
   const acPkg = JSON.parse(fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'package.json'), 'utf8'));
-  assert.equal(acPkg.version, '3.1.19');
+  assert.equal(acPkg.version, '3.1.20');
   assert.match(runtimeJs, /function restoreSwarmFrameTheme\(/);
   assert.match(customJs, /let quotaAccountGen = 0;/);
   assert.match(customJs, /cached\.textLen === textLen/);
@@ -9285,11 +9294,413 @@ test('Test 56: 2026-12-05 patrol hardening — CUA untrusted XML fence escaping 
   const plugUpBuf = fs.readFileSync(path.join(REPO, 'plugin', 'upstream.json'));
   assert.equal(Buffer.compare(rootUpBuf, plugUpBuf), 0);
   const up = JSON.parse(rootUpBuf.toString('utf8')).upstreams;
-  assert.equal(up.antiClaude.baselineCommit, '803a33e');
-  assert.equal(up.agyPowertools.baselineCommit, 'd41821a');
-  assert.equal(up.obsidianPrism.baselineCommit, 'f9294d6');
-  assert.equal(up.windowsMcp.baselineCommit, 'd6eff3c');
-  assert.equal(up.agyMonitor.baselineCommit, '36f6374');
+  assert.equal(up.antiClaude.baselineCommit, '1e93010');
+  assert.equal(up.agyPowertools.baselineCommit, '96f7b06');
+  assert.equal(up.obsidianPrism.baselineCommit, '6af059a');
+  assert.equal(up.windowsMcp.baselineCommit, '2c1c2ac');
+  assert.equal(up.agyMonitor.baselineCommit, 'dd2e81d');
+});
+
+test('Test 57: 2026-12-05 evening patrol — Anti-Claude v3.1.20 sidebar mount & cleanGuiEnv for VS Code/GUI openWith (#394)', async () => {
+  // 1. Anti-Claude v3.1.20: mount Projects directly inside sidebar-navigation-items below Automations + plugins-button dismissal
+  const customJs = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'user', 'custom.js'), 'utf8');
+  const acPkg = JSON.parse(fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'package.json'), 'utf8'));
+  assert.equal(acPkg.version, '3.1.20');
+  assert.match(customJs, /autoBtn\.closest\('\[data-testid="sidebar-navigation-items"\]'\)/);
+  assert.match(customJs, /\[data-testid="plugins-button"\], \[data-testid="plugin-sidebar-mcp-app-item"\]/);
+  assert.match(customJs, /drawer\.parentElement !== navBtn\.parentElement \|\| drawer\.previousElementSibling !== navBtn/);
+
+  // 2. agy-powertools #394 inspired: buildCleanGuiEnv strips ELECTRON_RUN_AS_NODE / NODE_OPTIONS / ANTIGRAVITY_CSRF_TOKEN (case-insensitive)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-t57-env-'));
+  try {
+    const srv = createPrismFilesServer({ dataDir: tmpDir, defaultRoot: tmpDir, homeDir: tmpDir, accountStateDir: tmpDir });
+    const cleaned = srv.buildCleanGuiEnv({
+      PATH: '/usr/bin',
+      HOME: '/home/demo',
+      ELECTRON_RUN_AS_NODE: '1',
+      electron_run_as_node: '1',
+      NODE_OPTIONS: '--max-old-space-size=4096',
+      ANTIGRAVITY_CSRF_TOKEN: 'secret-csrf-token',
+      VSCODE_IPC_HOOK: '\\\\.\\pipe\\vscode-123',
+      VSCODE_IPC_HOOK_EXTHOST: '\\\\.\\pipe\\exthost-456',
+      VSCODE_NLS_CONFIG: '{"locale":"zh-cn"}',
+      CUSTOM_KEEP: 'ok'
+    });
+    assert.equal(cleaned.PATH, '/usr/bin');
+    assert.equal(cleaned.HOME, '/home/demo');
+    assert.equal(cleaned.CUSTOM_KEEP, 'ok');
+    assert.equal(cleaned.ELECTRON_RUN_AS_NODE, undefined);
+    assert.equal(cleaned.electron_run_as_node, undefined);
+    assert.equal(cleaned.NODE_OPTIONS, undefined);
+    assert.equal(cleaned.ANTIGRAVITY_CSRF_TOKEN, undefined);
+    assert.equal(cleaned.VSCODE_IPC_HOOK, undefined);
+    assert.equal(cleaned.VSCODE_IPC_HOOK_EXTHOST, undefined);
+    assert.equal(cleaned.VSCODE_NLS_CONFIG, undefined);
+    srv.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Test 58: 2026-12-06 patrol & workbench tabOrder 0ms SSR bootstrap persistence + formatBytes 1024KB rollover fix (#698)', async () => {
+  // 1. formatBytes never outputs "1024 KB" or "1024 MB" on rounding boundaries (#698)
+  const { formatBytes } = await import(pathToFileURL(path.join(REPO, 'plugin', 'server', 'index.mjs')).href);
+  assert.equal(formatBytes(1024 * 1024 - 1), '1 MB');
+  assert.equal(formatBytes(1024 * 1024 - 10), '1 MB');
+  assert.equal(formatBytes(1024 * 1024 * 1024 - 1), '1 GB');
+  assert.equal(formatBytes(1536), '1.5 KB');
+
+  // 2. Workbench resources/read injects persisted tabOrder at 0ms so restarts / fresh sandbox origins never revert to default order
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-t58-taborder-'));
+  try {
+    const customOrder = ['accounts', 'telemetry', 'cua', 'browse', 'artifacts', 'pins', 'search', 'models'];
+    const srv = createPrismFilesServer({ dataDir: tmpDir, defaultRoot: tmpDir, homeDir: tmpDir, accountStateDir: tmpDir });
+    srv.saveState({ tabOrder: customOrder, lastTab: 'telemetry' });
+    const readRes = await srv.handleRpc({ jsonrpc: '2.0', id: 1, method: 'resources/read', params: { uri: 'ui://prism-files/app.html' } });
+    const html = readRes?.result?.contents?.[0]?.text || '';
+    assert.ok(html.includes(`window.__PRISM_INITIAL_TAB_ORDER__=${JSON.stringify(customOrder)};`), 'app.html resource must inline persisted tabOrder');
+    assert.ok(html.includes('window.__PRISM_INITIAL_LAST_TAB__="telemetry";'), 'app.html resource must inline persisted lastTab');
+    assert.match(html, /hasServerState:\s*false/);
+    assert.match(html, /if \(!appState\.hasServerState\)/);
+    assert.match(html, /if \(sc && typeof sc === 'object' && \(sc\.state \|\| sc\.listing\)\)/);
+    srv.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Test 59: Optional AGM read-only external quota source + OS vault isolation + Pro 5h-weighted recommendation & UI high-density meters', async () => {
+  const {
+    createAccountManager,
+    mapAgmAccountToQuota,
+    normalizeAgmAccountsEndpoint,
+    evaluateQuotaPoolHealth
+  } = await import(pathToFileURL(path.join(REPO, 'plugin', 'server', 'account-manager.mjs')).href);
+
+  // 1. Endpoint normalization & SSRF metadata blocking
+  assert.equal(normalizeAgmAccountsEndpoint('https://agm.example.ts.net:8046'), 'https://agm.example.ts.net:8046/api/accounts');
+  assert.equal(normalizeAgmAccountsEndpoint('https://agm.example.ts.net:8046/api/'), 'https://agm.example.ts.net:8046/api/accounts');
+  assert.equal(normalizeAgmAccountsEndpoint('https://agm.example.ts.net:8046/v1'), 'https://agm.example.ts.net:8046/api/accounts');
+  assert.throws(() => normalizeAgmAccountsEndpoint('http://169.254.169.254/latest'), /安全拦截|BLOCKED_METADATA/i);
+
+  // 2. mapAgmAccountToQuota supports both quota_groups (0..1 fraction) and models[] (0..100 pct) + remoteFlags
+  const nowMs = Date.parse('2026-12-06T12:00:00Z');
+  const mappedGroup = mapAgmAccountToQuota({
+    email: 'Pro.A@Example.com',
+    banned: false,
+    validation_blocked: false,
+    quota: {
+      last_updated: Math.floor(nowMs / 1000) - 60,
+      subscription_tier: 'PRO',
+      is_forbidden: false,
+      quota_groups: [
+        {
+          display_name: 'Gemini',
+          buckets: [
+            { window: '5h', remaining_fraction: 0.92, reset_time: '2026-12-06T16:30:00Z' },
+            { window: '7d', remaining_fraction: 0.35, reset_time: '2026-12-11T12:00:00Z' }
+          ]
+        },
+        {
+          display_name: 'Claude',
+          buckets: [
+            { window: '5h', remaining_fraction: 0.88, reset_time: '2026-12-06T15:30:00Z' },
+            { window: '7d', remaining_fraction: 0.42, reset_time: '2026-12-12T12:00:00Z' }
+          ]
+        }
+      ]
+    }
+  }, nowMs);
+  assert.equal(mappedGroup.email, 'pro.a@example.com');
+  assert.equal(mappedGroup.quota.source, 'agm-readonly');
+  assert.equal(mappedGroup.quota.tierName, 'Google AI Pro');
+  assert.equal(mappedGroup.quota.families.gemini.pct5h, 92);
+  assert.equal(mappedGroup.quota.families.gemini.pct7d, 35);
+  assert.equal(mappedGroup.quota.families.claude.pct5h, 88);
+  assert.equal(mappedGroup.quota.families.claude.pct7d, 42);
+  assert.equal(mappedGroup.quota.window5hPct, 88);
+  assert.equal(mappedGroup.quota.window7dPct, 35);
+  assert.equal(mappedGroup.remoteFlags, null);
+
+  const mappedModels = mapAgmAccountToQuota({
+    email: 'pro.b@example.com',
+    banned: false,
+    quota: {
+      last_updated: nowMs,
+      subscription_tier: 'ULTRA',
+      is_forbidden: true,
+      models: [
+        { name: 'gemini-4-neon', percentage: 40, reset_time: '2026-12-06T15:00:00Z' },
+        { name: 'claude-sonnet-5-5', percentage: 90, reset_time: '2026-12-12T00:00:00Z' }
+      ]
+    }
+  }, nowMs);
+  assert.equal(mappedModels.quota.tierName, 'Google AI Ultra');
+  assert.equal(mappedModels.quota.families.gemini.pct5h, 40);
+  assert.equal(mappedModels.quota.families.claude.pct7d, 90);
+  assert.equal(mappedModels.remoteFlags?.isForbidden, true);
+
+  // 3. Vault-only token storage, origin-change auto-clear, redirect rejection, email matching & Pro 5h-priority recommendation
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-t59-agm-'));
+  try {
+    const vaultSecrets = new Map();
+    const fakeVault = {
+      probe: () => ({ supported: true, backend: 'mock-vault' }),
+      probeAsync: async () => ({ supported: true, backend: 'mock-vault' }),
+      inspectActive: () => ({ exists: true, email: 'cur@example.com', hashPrefix: 'cur123', hasUserScope: true }),
+      inspectSaved: () => ({ exists: true }),
+      inspectSavedMany: (ids) => Object.fromEntries(ids.map((id) => [id, { exists: true }])),
+      inspectSavedManyAsync: async (ids) => Object.fromEntries(ids.map((id) => [id, { exists: true }])),
+      asProviderSecretStore: () => ({
+        getSecret: (k) => vaultSecrets.get(k) || '',
+        setSecret: (k, v) => { vaultSecrets.set(k, v); return true; },
+        deleteSecret: (k) => vaultSecrets.delete(k)
+      })
+    };
+
+    const future5h = new Date(Date.now() + 3 * 3600000).toISOString();
+    const future7d = new Date(Date.now() + 5 * 86400000).toISOString();
+    fs.writeFileSync(path.join(tmpDir, 'accounts.json'), JSON.stringify({
+      version: 1,
+      enabled: true,
+      activeAccountId: 'cur-slot',
+      accounts: [
+        { id: 'cur-slot', email: 'cur@example.com', alias: '当前号', role: 'backup', priority: 10 },
+        { id: 'pro-high5h', email: 'pro.high5h@example.com', alias: '高5h备号', role: 'backup', priority: 20 },
+        { id: 'pro-low5h', email: 'pro.low5h@example.com', alias: '低5h高7d备号', role: 'backup', priority: 5 },
+        { id: 'pro-forbidden', email: 'pro.forb@example.com', alias: '受限满血号', role: 'backup', priority: 1 }
+      ]
+    }));
+
+    const seenRequests = [];
+    const mockFetch = async (url, init) => {
+      seenRequests.push({ url, method: init?.method, redirect: init?.redirect, headers: init?.headers || {} });
+      if (url.includes('redir.example.test')) {
+        return { status: 302, ok: false, text: async () => '' };
+      }
+      return {
+        status: 200,
+        ok: true,
+        text: async () => JSON.stringify({
+          accounts: [
+            {
+              email: 'pro.high5h@example.com',
+              quota: {
+                subscription_tier: 'PRO',
+                last_updated: Math.floor(Date.now() / 1000),
+                quota_groups: [
+                  { display_name: 'Gemini', buckets: [{ window: '5h', remaining_fraction: 1.0, reset_time: future5h }, { window: '7d', remaining_fraction: 0.35, reset_time: future7d }] },
+                  { display_name: 'Claude', buckets: [{ window: '5h', remaining_fraction: 1.0, reset_time: future5h }, { window: '7d', remaining_fraction: 0.35, reset_time: future7d }] }
+                ]
+              }
+            },
+            {
+              email: 'pro.low5h@example.com',
+              quota: {
+                subscription_tier: 'PRO',
+                last_updated: Math.floor(Date.now() / 1000),
+                quota_groups: [
+                  { display_name: 'Gemini', buckets: [{ window: '5h', remaining_fraction: 0.40, reset_time: future5h }, { window: '7d', remaining_fraction: 0.90, reset_time: future7d }] },
+                  { display_name: 'Claude', buckets: [{ window: '5h', remaining_fraction: 0.40, reset_time: future5h }, { window: '7d', remaining_fraction: 0.90, reset_time: future7d }] }
+                ]
+              }
+            },
+            {
+              email: 'pro.forb@example.com',
+              quota: {
+                subscription_tier: 'PRO',
+                is_forbidden: true,
+                last_updated: Math.floor(Date.now() / 1000),
+                quota_groups: [
+                  { display_name: 'Gemini', buckets: [{ window: '5h', remaining_fraction: 1.0, reset_time: future5h }, { window: '7d', remaining_fraction: 1.0, reset_time: future7d }] }
+                ]
+              }
+            },
+            {
+              email: 'untracked@example.com',
+              quota: { subscription_tier: 'PRO', models: [{ name: 'gemini-4-neon', percentage: 100, reset_time: future5h }] }
+            }
+          ]
+        })
+      };
+    };
+
+    const mgr = createAccountManager({
+      homeDir: tmpDir,
+      stateDir: tmpDir,
+      disableLocalQuotaScan: true,
+      vault: fakeVault,
+      externalQuotaFetch: mockFetch
+    });
+
+    const cfgRes = mgr.configureExternalQuotaSource({
+      enabled: true,
+      baseUrl: 'https://agm.example.ts.net:8046',
+      token: 'super-secret-agm-admin-token-999',
+      autoSyncMinutes: 5
+    });
+    assert.equal(cfgRes.ok, true);
+    assert.equal(cfgRes.externalQuotaSource.hasVaultToken, true);
+    assert.equal(vaultSecrets.get('external-quota-source'), 'super-secret-agm-admin-token-999');
+
+    // Verify plaintext token NEVER appears on disk in accounts.json
+    const diskText = fs.readFileSync(path.join(tmpDir, 'accounts.json'), 'utf8');
+    assert.ok(!diskText.includes('super-secret-agm-admin-token-999'), 'Admin Token must NEVER be written to accounts.json');
+
+    const syncRes = await mgr.syncExternalQuotaSource({ force: true });
+    assert.equal(syncRes.ok, true);
+    assert.equal(syncRes.matchedCount, 3);
+    assert.equal(syncRes.remoteCount, 4);
+    assert.equal(seenRequests[0].method, 'GET');
+    assert.equal(seenRequests[0].redirect, 'manual');
+    assert.equal(seenRequests[0].url, 'https://agm.example.ts.net:8046/api/accounts');
+    assert.equal(seenRequests[0].headers['x-admin-token'], 'super-secret-agm-admin-token-999');
+    assert.equal(seenRequests[0].headers.Authorization, 'Bearer super-secret-agm-admin-token-999');
+
+    const status = mgr.getStatus();
+    assert.equal(status.accounts.length, 4, 'Untracked remote email must NOT auto-create local slot');
+    const high5hHealth = evaluateQuotaPoolHealth(status.accounts.find((a) => a.id === 'pro-high5h').effectiveQuota);
+    assert.equal(high5hHealth.min5hPct, 100);
+    assert.equal(high5hHealth.min7dPct, 35);
+    assert.equal(
+      status.recommendation.recommended?.accountId,
+      'pro-high5h',
+      'Pro 5h-priority scoring must recommend 5h=100%/7d=35% over 5h=40%/7d=90% and skip isForbidden 100% account'
+    );
+
+    // Origin change without new token must clear stored vault token and block redirects
+    const changed = mgr.configureExternalQuotaSource({ baseUrl: 'https://redir.example.test:8046' });
+    assert.equal(changed.tokenClearedOnOriginChange, true);
+    assert.equal(changed.externalQuotaSource.hasVaultToken, false);
+    assert.equal(vaultSecrets.has('external-quota-source'), false);
+    const redirSync = await mgr.syncExternalQuotaSource({ force: true });
+    assert.equal(redirSync.ok, false);
+    assert.match(redirSync.error, /重定向/);
+
+    // 4. End-to-end MCP tool wiring + _appToken gate + UI markers
+    const srv = createPrismFilesServer({
+      dataDir: tmpDir,
+      defaultRoot: tmpDir,
+      homeDir: tmpDir,
+      accountStateDir: tmpDir,
+      accountManager: mgr
+    });
+    const blockedStdio = await srv.handleToolCall(
+      'accounts_configure_external_quota',
+      { enabled: true, baseUrl: 'https://agm.example.ts.net:8046' },
+      { fromStdio: true }
+    );
+    assert.equal(blockedStdio.isError, true, 'App-only external quota tool must reject model stdio call without _appToken');
+    assert.equal(blockedStdio.structuredContent?.code, 'APP_ONLY_FORBIDDEN');
+
+    const mcpCfg = await srv.handleToolCall('accounts_configure_external_quota', {
+      enabled: true,
+      baseUrl: 'https://agm.example.ts.net:8046',
+      token: 'mcp-token-xyz',
+      syncNow: true
+    });
+    const scCfg = mcpCfg?.structuredContent;
+    assert.equal(scCfg?.ok, true);
+    assert.equal(scCfg?.sync?.ok, true);
+    assert.equal(scCfg?.sync?.matchedCount, 3);
+
+    const mcpSync = await srv.handleToolCall('accounts_sync_external_quota', { force: true });
+    assert.equal(mcpSync?.structuredContent?.ok, true);
+    srv.close();
+
+    const appHtml = fs.readFileSync(path.join(REPO, 'plugin', 'ui', 'app.html'), 'utf8');
+    assert.match(appHtml, /acc-pool-summary/);
+    assert.match(appHtml, /acc-meter-grid/);
+    assert.match(appHtml, /acc-meter-eta/);
+    assert.match(appHtml, /tab-ctx-menu/);
+    assert.match(appHtml, /window\.addEventListener\('pointerup', endPointerHandler/);
+    assert.match(appHtml, /accounts_configure_external_quota/);
+    assert.match(appHtml, /accounts_sync_external_quota/);
+
+    const fxSrc = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite-fx.js'), 'utf8');
+    assert.match(fxSrc, /force:\s*Boolean\(force\)/);
+    assert.match(fxSrc, /if \(!res\.hasData && sameContext && telLiveCache\.data\?\.hasData\)/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Test 60: 2026-12-06 evening patrol — chimera credential quarantine (#405) & trailing DNS root-dot host normalization', async () => {
+  // 1. Chimera credential detection & quarantine in account-vault.mjs (#405 inspired)
+  const {
+    extractCredentialIdentities,
+    extractCredentialMeta,
+    createAccountVault
+  } = await import(pathToFileURL(path.join(REPO, 'plugin', 'server', 'account-vault.mjs')).href);
+
+  const b64u = (obj) => Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url');
+  const jwtUserC = `${b64u({ alg: 'RS256', typ: 'JWT' })}.${b64u({ sub: 'c1', email: 'account.c@example.com' })}.sigC123456`;
+  const jwtUserB = `${b64u({ alg: 'RS256', typ: 'JWT' })}.${b64u({ sub: 'b1', email: 'account.b@example.com' })}.sigB123456`;
+  const cleanBlob = Buffer.from(JSON.stringify({ email: 'account.b@example.com', id_token: jwtUserB, refresh_token: 'rt_clean_b' }), 'utf8');
+  const chimeraBlob = Buffer.from(JSON.stringify({ email: 'account.b@example.com', id_token: jwtUserC, refresh_token: 'rt_chimera_bc' }), 'utf8');
+
+  const cleanMeta = extractCredentialMeta(cleanBlob);
+  assert.equal(cleanMeta.chimeraConflict, false);
+  assert.deepEqual(extractCredentialIdentities(cleanBlob), ['account.b@example.com']);
+
+  const chimeraMeta = extractCredentialMeta(chimeraBlob);
+  assert.equal(chimeraMeta.chimeraConflict, true);
+  assert.deepEqual(chimeraMeta.chimeraEmails.sort(), ['account.b@example.com', 'account.c@example.com']);
+
+  // Mock vault runCmd to verify saveActiveTo & swapActiveFromSaved block chimera blobs
+  const credMap = new Map();
+  const mockRunCmd = (_cmd, _args, opts) => {
+    const payload = opts && opts.input ? JSON.parse(String(opts.input)) : {};
+    const execOp = (op) => {
+      if (op.op === 'read') {
+        const hit = credMap.get(op.target);
+        return hit ? { ok: true, found: true, blobB64: hit.toString('base64') } : { ok: true, found: false };
+      }
+      if (op.op === 'write') {
+        credMap.set(op.target, Buffer.from(op.blobB64, 'base64'));
+        return { ok: true, written: true };
+      }
+      if (op.op === 'delete') {
+        credMap.delete(op.target);
+        return { ok: true, deleted: true };
+      }
+      return { ok: true };
+    };
+    if (payload.op === 'batch') {
+      return { status: 0, stdout: `${JSON.stringify({ ok: true, results: payload.ops.map(execOp) })}\n`, stderr: '' };
+    }
+    return { status: 0, stdout: `${JSON.stringify(execOp(payload))}\n`, stderr: '' };
+  };
+  const vault = createAccountVault({ platform: 'win32', isWsl: false, runCmd: mockRunCmd });
+  credMap.set('gemini:antigravity', chimeraBlob);
+  assert.equal(vault.inspectActive().chimeraConflict, true);
+  assert.throws(
+    () => vault.saveActiveTo('slot-b', { expectedEmail: 'account.b@example.com' }),
+    (err) => err && err.code === 'CHIMERA_CREDENTIAL_CONFLICT'
+  );
+
+  // Clean active credential + chimera target slot -> swapActiveFromSaved must quarantine target
+  credMap.set('gemini:antigravity', cleanBlob);
+  credMap.set('prism-suite:account:slot-chimera', chimeraBlob);
+  assert.throws(
+    () => vault.swapActiveFromSaved('slot-chimera', { expectedTargetEmail: 'account.b@example.com' }),
+    (err) => err && err.code === 'CHIMERA_SLOT_QUARANTINED'
+  );
+
+  // 2. Trailing DNS root dot normalization in model-hub.mjs & prism-profile.mjs
+  const { extractSearchResultsFromHtml } = await import(
+    pathToFileURL(path.join(REPO, 'plugin', 'server', 'model-hub.mjs')).href
+  );
+  const filtered = extractSearchResultsFromHtml(
+    '<a class="result__a" href="https://duckduckgo.com./l/?uddg=1">Tracker</a><a class="result__a" href="https://example.org/docs">Valid Docs</a>'
+  );
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].url, 'https://example.org/docs');
+
+  const mhSrc = fs.readFileSync(path.join(REPO, 'plugin', 'server', 'model-hub.mjs'), 'utf8');
+  const ppSrc = fs.readFileSync(path.join(REPO, 'plugin', 'server', 'prism-profile.mjs'), 'utf8');
+  assert.match(mhSrc, /parsedBase\.hostname\.replace\(\/\^\\\[\|\\\]\$\/g, ''\)\.replace\(\/\\\.\+\$\/, ''\)\.toLowerCase\(\)/);
+  assert.match(ppSrc, /u\.hostname\.replace\(\/\^\\\[\|\\\]\$\/g, ''\)\.replace\(\/\\\.\+\$\/, ''\)\.toLowerCase\(\)/);
 });
 
 

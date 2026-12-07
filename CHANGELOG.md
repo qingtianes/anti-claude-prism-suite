@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.2 - 2026-12-07
+
+- **可选 AGM 只读多账号额度源、Pro 5h 优先推荐算法与账号页高密度卡片 UI（[account-manager.mjs](plugin/server/account-manager.mjs) / [index.mjs](plugin/server/index.mjs) / [app.html](plugin/ui/app.html)）**：
+  - **可选只读外部额度源（默认关闭 · 零硬编码 · 零明文落盘）**：支持用户按需接入自建 Antigravity Manager / Antigravity Tools 兼容端点，严格仅发起只读 `GET /api/accounts`（`redirect: 'manual'` 拒跟 3xx、2MB 响应上限、8s 超时），Admin Token 存进 OS 原生凭据库且更换域名自动清理旧凭据；兼容 `quota_groups`（0..1 分数）与 `models[]`（0..100 百分比）双返回形态，按邮箱精准回填全账号 5h/7d/分家族余量与 403/封禁状态，新增 App-only 工具 `accounts_configure_external_quota` 与 `accounts_sync_external_quota`（严格 `_appToken` 门禁）；
+  - **Pro 套餐 5h 优先推荐加权（前后端完全对齐）**：健康付费账号按 **5h 占 70% 主权重 + 7d 占 30% 辅权重** 评分（同为 5h 满血时再按 7d 余量决胜），保留任意池 `< 20%` 不挂推荐的安全护栏，收窄低 5h 主号固定加分，并自动将 AGM 标记 `banned` / `is_forbidden` / `validation_blocked` 的异常账号排除出推荐与主号恢复提醒；
+  - **高密度双栏三行进度条卡片与全局池概览条（Clean-Room 独立设计）**：账号接力顶部新增 4 格账号池聚合概览条（可用槽位数、Gemini 5h 均余、Claude/GPT 5h 均余、一键 AGM 同步按钮）；待切账号卡片升级为双栏严格等分防溢出三行微卡（第 1 行池名 + 加粗 `5h` 主指标、第 2 行语义渐变进度条、第 3 行重置倒计时 + `7d` 辅指标），并支持 `AGM` 来源与异常状态徽章。
+- **工作台顶栏页签 0ms 持久化与右键排序、Codex 子代理 WSL 路径修复及实时监控防读空（[index.mjs](plugin/server/index.mjs) / [app.html](plugin/ui/app.html) / [codex-subagent.mjs](plugin/server/codex-subagent.mjs) / [telemetry-engine.mjs](vendor/anti-claude/core/telemetry-engine.mjs) / [telemetry-analytics.mjs](plugin/server/telemetry-analytics.mjs) / [prism-suite-fx.js](extensions/prism-suite-fx.js)）**：
+  - **顶栏页签顺序跨重启 0ms 保留与窄屏交互增强**：`readUiHtml()` 在 `resources/read` 阶段 0ms 直注持久化 `tabOrder` 与 `lastTab`，前端补齐空 `tool-result` 护栏与 180ms `get_state` 兜底对齐；将拖拽 `pointermove/pointerup/pointercancel` 提升至 `window` 捕获、增加 `requestAnimationFrame` 边缘持续滚屏、改为真实落盘回执提示，并新增**右键页签快捷菜单**（置顶 / 左移 / 右移 / 移至末尾 / 恢复默认）；
+  - **Codex 外部子代理 WSL→Windows 跨界路径修复**：升级 `wslPathToWindows()` 自动将非 `/mnt/*` 路径映射为 `\\wsl.localhost\<distro>\...`，新增 `resolveWslWindowsTempDir()` 优先将 `-o` 临时输出文件落盘至 Windows 原生可写 `Temp` 目录并修正 `cmd.exe` 工作目录，彻底解决 WSL 调 Windows `codex` 报 `os error 3`；
+  - **实时监控防 WSL WAL 瞬时读空覆写**：`telemetry-engine.mjs` 与 `prism-suite-fx.js` 在跨 WSL UNC 并发写盘偶发读空时不覆盖已有有效快照、不缓存空结果；点击弹窗「↻」显式透传 `force: true` 穿透缓存，长会话解析 RPC 超时放宽至 15s，并扩展 `/c/`、`/conversation/`、`/chat/` 路由识别。
+- **内置内核升级 `Anti-Claude v3.1.20` 与 2026-12-05 ~ 12-07 跨上游安全巡检吸收（[custom.js](vendor/anti-claude/user/custom.js) / [daemon.mjs](vendor/anti-claude/core/daemon.mjs) / [account-vault.mjs](plugin/server/account-vault.mjs) / [model-hub.mjs](plugin/server/model-hub.mjs) / [prism-profile.mjs](plugin/server/prism-profile.mjs) / [upstream.json](upstream.json)）**：
+  - **内置 `Anti-Claude v3.1.20`**：将「项目」导航直接挂在 `[data-testid="sidebar-navigation-items"]` 的「自动化任务」正下方，补齐 `plugins-button` / `plugin-sidebar-mcp-app-item` 点击自动收起与 `drawer.parentElement` 校验；
+  - **嵌合体（Chimera）串号凭据隔离（`agy-powertools #405` 思路）**：`account-vault.mjs` 新增 `extractCredentialIdentities()` 交叉核对 JSON 邮箱字段与内嵌 OIDC JWT `id_token`，检测到多身份冲突时在 `saveActiveTo()` 拒绝写入备份（`CHIMERA_CREDENTIAL_CONFLICT`）、在 `swapActiveFromSaved()` 隔离目标槽位（`CHIMERA_SLOT_QUARANTINED`）；
+  - **GUI 环境净化、容量进位与 DNS 根点规范化**：新增 `buildCleanGuiEnv()` 在免 Node 模式下剥离 `ELECTRON_RUN_AS_NODE`/`NODE_OPTIONS`/`VSCODE_IPC_HOOK*`/`ANTIGRAVITY_CSRF_TOKEN`（`agy-powertools #394` 思路）；修复 `formatBytes`/`formatHumanBytes` 在 `1023.95+ KB/MB` 进位输出 `1024 KB` 瑕疵（`Windows-MCP #698` 思路）；补齐 `model-hub.mjs` 与 `prism-profile.mjs` 主机名尾随 DNS 根点 `.` 剥离；
+  - **8/8 路上游基线全部归零与回归测试**：同步 `Anti-Claude v3.1.20@1e93010`、`agy-powertools v2.20.0-beta.19@96f7b06`、`obsidian-prism v1.0.9-beta.6@6af059a`、`Windows-MCP v0.9.1@2c1c2ac`、`AGY-Monitor v1.2.10@dd2e81d` 等全部基线，新增 **Test 57 / 58 / 59 / 60**，全套 **60/60** 单测全绿。
+
 ## 1.3.1 - 2026-12-05
 
 - **5h 限额低额度自动切号 4 项根因彻底修复（[daemon.mjs](vendor/anti-claude/core/daemon.mjs) / [prism-suite.js](extensions/prism-suite.js) / [prism-suite-fx.js](extensions/prism-suite-fx.js) / [custom.js](vendor/anti-claude/user/custom.js) / [app.html](plugin/ui/app.html)）**：

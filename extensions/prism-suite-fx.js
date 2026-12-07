@@ -1,5 +1,5 @@
 /* ============================================================================
- * Anti-Claude Prism Suite v1.3.1 — Visual FX & Layout Polish (Clean-Room, MIT)
+ * Anti-Claude Prism Suite v1.3.2 — Visual FX & Layout Polish (Clean-Room, MIT)
  * Architecture:
  *   - Joins window.__agPrismBus (Frozen v4) safely regardless of script order
  *   - Single shared requestAnimationFrame scheduler (true 0fps idle/hidden/reduced)
@@ -5996,7 +5996,7 @@
     };
 
     function extractCurrentCascadeUuid() {
-      const m = String(window.location.pathname || '').match(/^\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+      const m = String(window.location.pathname || '').match(/^\/(?:c|conversation|chat)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
       return m ? m[1] : '';
     }
 
@@ -6560,10 +6560,24 @@
       if (telLiveInFlight) return;
       const reqAgentId = telUiState.targetAgentId;
       telLiveInFlight = Promise.resolve(
-        window.__agProjectCall('getTelemetryLive', { cascadeId: cid, targetAgentId: reqAgentId, limitSteps: 36 }, 8000)
+        window.__agProjectCall(
+          'getTelemetryLive',
+          { cascadeId: cid, targetAgentId: reqAgentId, limitSteps: 36, force: Boolean(force) },
+          15000
+        )
       )
         .then((res) => {
           if (disposed || !res || !res.ok) return;
+          if (res.unchanged) {
+            telLiveCache.at = Date.now();
+            return;
+          }
+          const sameContext = telLiveCache.cid === cid && telLiveCache.agentId === reqAgentId;
+          if (!res.hasData && sameContext && telLiveCache.data?.hasData) {
+            // Preserve valid live snapshot against transient empty reads during active WSL WAL writes
+            telLiveCache.at = Date.now();
+            return;
+          }
           telLiveCache = { at: Date.now(), cid, agentId: reqAgentId, data: res };
           if (reqAgentId === 'main' && typeof bus.pushTelemetryBridge === 'function') {
             bus.pushTelemetryBridge({ activeCascadeId: cid || res.cascadeId || '', liveData: res });
