@@ -1099,6 +1099,7 @@ export function createHandoffMemoryStore(options = {}) {
       }
 
       const opened = withSqliteWarningSuppressed(() => new sqliteCap.DatabaseSync(dbPath));
+      db = opened;
       try { fs.chmodSync(dbPath, 0o600); } catch {}
 
       opened.exec('PRAGMA busy_timeout = 2500;');
@@ -1109,8 +1110,6 @@ export function createHandoffMemoryStore(options = {}) {
       }
       opened.exec('PRAGMA synchronous = NORMAL;');
       opened.exec('PRAGMA foreign_keys = ON;');
-
-      db = opened;
 
       withWriteTx((database) => {
         database.exec(`

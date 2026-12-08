@@ -9703,6 +9703,131 @@ test('Test 60: 2026-12-06 evening patrol — chimera credential quarantine (#405
   assert.match(ppSrc, /u\.hostname\.replace\(\/\^\\\[\|\\\]\$\/g, ''\)\.replace\(\/\\\.\+\$\/, ''\)\.toLowerCase\(\)/);
 });
 
+test('Test 61: PR #2 account relay, vault & telemetry reliability fixes', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-pr2-rel-'));
+  try {
+    // 1. account-vault probeAsync no longer throws ReferenceError: opts is not defined
+    const { createAccountVault, extractCredentialMeta } = await import(
+      pathToFileURL(path.join(REPO, 'plugin', 'server', 'account-vault.mjs')).href
+    );
+    const credStore = new Map();
+    const runMockWinCred = (_cmd, _args, { input } = {}) => {
+      const req = JSON.parse(String(input || '{}'));
+      if (req.op === 'probe') return { status: 0, stdout: JSON.stringify({ ok: true, backend: 'win32-credman' }), stderr: '' };
+      if (req.op === 'list_targets') return { status: 0, stdout: JSON.stringify({ ok: true, targets: Array.from(credStore.keys()) }), stderr: '' };
+      if (req.op === 'read') {
+        const val = credStore.get(req.target);
+        return { status: 0, stdout: JSON.stringify(val ? { ok: true, found: true, blobB64: val } : { ok: true, found: false }), stderr: '' };
+      }
+      if (req.op === 'write') {
+        credStore.set(req.target, req.blobB64);
+        return { status: 0, stdout: JSON.stringify({ ok: true }), stderr: '' };
+      }
+      if (req.op === 'delete') {
+        const had = credStore.delete(req.target);
+        return { status: 0, stdout: JSON.stringify({ ok: true, deleted: had }), stderr: '' };
+      }
+      return { status: 0, stdout: JSON.stringify({ ok: true }), stderr: '' };
+    };
+    const vault = createAccountVault({ platform: 'win32', isWsl: false, runCmd: runMockWinCred });
+    const probeRes = await vault.probeAsync();
+    assert.equal(probeRes.ok, true);
+
+    // 2. Symmetric Windows <-> WSL deleteProviderSecret clears bridged secret
+    credStore.set('prism-suite:wsl:Ubuntu:provider:ext-agm', Buffer.from('secret-wsl-token', 'utf8').toString('base64'));
+    assert.equal(vault.getProviderSecret('ext-agm'), 'secret-wsl-token');
+    assert.equal(vault.deleteProviderSecret('ext-agm'), true);
+    assert.equal(vault.getProviderSecret('ext-agm'), '');
+
+    // 3. WSL2 prism-wsl-cred-v1 chimera quarantine detects conflicting emails across oauthTokenB64 & userScopeB64
+    const wslEnvelope = Buffer.from(JSON.stringify({
+      kind: 'prism-wsl-cred-v1',
+      oauthTokenB64: Buffer.from(JSON.stringify({ email: 'alice@example.com', id_token_email: 'bob@example.com' }), 'utf8').toString('base64'),
+      userScopeB64: Buffer.from(JSON.stringify({ email: 'charlie@example.com' }), 'utf8').toString('base64')
+    }), 'utf8');
+    const wslMeta = extractCredentialMeta(wslEnvelope);
+    assert.equal(wslMeta.chimeraConflict, true);
+    assert.ok(wslMeta.chimeraEmails.includes('alice@example.com') && wslMeta.chimeraEmails.includes('bob@example.com') && wslMeta.chimeraEmails.includes('charlie@example.com'));
+
+    // 4. AGM null percentage does not coerce to 0%, expired reset normalizes to 100%, and loadState preserves accounts on invalid externalQuotaSource
+    const { mapAgmAccountToQuota, createAccountManager } = await import(
+      pathToFileURL(path.join(REPO, 'plugin', 'server', 'account-manager.mjs')).href
+    );
+    const agmMapped = mapAgmAccountToQuota({
+      email: 'u@example.com',
+      quota: {
+        models: [
+          { name: 'claude-sonnet-4', percentage: null, remaining_fraction: 0.9 },
+          { name: 'gemini-3-pro', percentage: 0, reset_time: '2020-01-01T00:00:00Z' }
+        ]
+      }
+    });
+    assert.equal(agmMapped.quota?.families?.claude?.pct5h, 90);
+    assert.equal(agmMapped.quota?.families?.gemini?.pct5h, 100);
+
+    const accDir = path.join(tmp, 'acc');
+    fs.mkdirSync(accDir, { recursive: true });
+    fs.writeFileSync(path.join(accDir, 'accounts.json'), JSON.stringify({
+      version: 1,
+      enabled: true,
+      activeAccountId: 'acc-1',
+      accounts: [{
+        id: 'acc-1',
+        alias: 'Main',
+        email: 'main@example.com',
+        role: 'primary',
+        lastQuota: {
+          window5hPct: 0,
+          window7dPct: 80,
+          families: { claude: { pct5h: 0, pct7d: 80 }, gemini: { pct5h: 100, pct7d: 100 } }
+        }
+      }, {
+        id: 'acc-2',
+        alias: 'Backup',
+        email: 'backup@example.com',
+        role: 'backup',
+        lastQuota: { window5hPct: 95, window7dPct: 95 }
+      }],
+      autoSwitch: { enabled: true, enable5h: true, threshold5hPct: 5 },
+      externalQuotaSource: { enabled: true, baseUrl: 'http://169.254.169.254:8080', tokenEnv: 'PATH' }
+    }), 'utf8');
+    const mockVault = {
+      probe: () => ({ ok: true, supported: true, backend: 'mock' }),
+      inspectActive: () => ({ exists: true, email: 'unregistered@example.com' }),
+      inspectSavedMany: () => ({ 'acc-1': { exists: true }, 'acc-2': { exists: false } }),
+      invalidateCache: () => {}
+    };
+    const mgr = createAccountManager({ stateDir: accDir, homeDir: tmp, vault: mockVault });
+    const st = mgr.getStatus({ activeModel: 'gemini-3-pro' });
+    assert.equal(st.accounts.length, 2, 'invalid externalQuotaSource must not wipe accounts.json');
+    assert.equal(st.recommendation.recommended, null, 'unbacked slot (vaultHasBackup=false) must not be recommended');
+    assert.equal(st.autoSwitchDecision.shouldSwitch, false, 'gemini-3-pro pool is 100%, must not switch due to claude=0%');
+
+    // syncActiveAccountQuota must not attribute uncaptured active email to acc-1
+    const syncUnreg = mgr.syncActiveAccountQuota({ window5hPct: 12 });
+    assert.equal(syncUnreg.ok, false);
+    assert.equal(syncUnreg.code, 'NO_CAPTURED_ACTIVE_ACCOUNT');
+
+    // 5. Telemetry analytics & telemetry-engine stay byte-identical and fix |0:0 + totalCalls + b.u
+    const taSrc = fs.readFileSync(path.join(REPO, 'plugin', 'server', 'telemetry-analytics.mjs'), 'utf8');
+    const teSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'core', 'telemetry-engine.mjs'), 'utf8');
+    assert.equal(taSrc, teSrc, 'telemetry-analytics.mjs and telemetry-engine.mjs must remain byte-for-byte identical');
+    assert.match(taSrc, /endsWith\('\|0:0'\)/);
+    assert.match(taSrc, /detail\?\.totalCalls \|\| 0/);
+    assert.match(taSrc, /b\.u !== undefined && Number\.isFinite\(Number\(b\.u\)\)/);
+
+    // 6. prism-accounts CLI flag before subcommand does not treat flag value as subcommand
+    const { runAccountsCli } = await import(
+      pathToFileURL(path.join(REPO, 'scripts', 'prism-accounts.mjs')).href
+    );
+    const cliRes = await runAccountsCli(['--state-dir', accDir, 'status'], { manager: mgr });
+    assert.equal(cliRes.cmd, 'status');
+    assert.equal(cliRes.data.accounts.length, 2);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 
 
 

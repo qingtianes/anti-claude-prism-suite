@@ -1659,8 +1659,7 @@ export function createModelHub({
         idleChunkTimeoutMs,
         totalTimeoutMs: remainingTotalMs,
         abortController: requestController,
-        signal,
-        onFirstByte: markFirstToken
+        signal
       })) {
         const rawData = String(sseEvent.data ?? '').trim();
         if (!rawData) continue;
