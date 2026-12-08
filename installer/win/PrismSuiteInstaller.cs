@@ -124,7 +124,9 @@ namespace AntiClaudePrismSuiteInstaller
             "accounts-registry.json",
             "files-state.json",
             "self-update-state.json",
-            "cua-tools-state.json"
+            "cua-tools-state.json",
+            "cua-settings.json",
+            "cua-vault.dpapi"
         };
 
         private const string PrismManagedMarkerFileName = ".prism-managed";
@@ -983,17 +985,21 @@ namespace AntiClaudePrismSuiteInstaller
             {
                 candidates.Add(Path.Combine(pf, Path.Combine("Antigravity", "Antigravity.exe")));
             }
+            bool elevated = IsProcessRunningElevated();
             if (!string.IsNullOrEmpty(pf86))
             {
                 candidates.Add(Path.Combine(pf86, Path.Combine("Antigravity", "Antigravity.exe")));
             }
-            candidates.Add(@"D:\Program Files\Antigravity\Antigravity.exe");
+            if (!elevated)
+            {
+                candidates.Add(@"D:\Program Files\Antigravity\Antigravity.exe");
+            }
 
             for (int i = 0; i < candidates.Count; i++)
             {
                 try
                 {
-                    if (!string.IsNullOrEmpty(candidates[i]) && File.Exists(candidates[i]))
+                    if (!string.IsNullOrEmpty(candidates[i]) && File.Exists(candidates[i]) && IsTrustedExecutableLocation(candidates[i], elevated))
                     {
                         return Path.GetFullPath(candidates[i]);
                     }
@@ -1001,7 +1007,6 @@ namespace AntiClaudePrismSuiteInstaller
                 catch { }
             }
 
-            bool elevated = IsProcessRunningElevated();
             // Probe running Antigravity process if open
             try
             {
@@ -1215,8 +1220,16 @@ namespace AntiClaudePrismSuiteInstaller
                             string args = sbArgs.ToString();
                             if (!Regex.IsMatch(args, @"(?:^|\s)--remote-debugging-port=0(?=\s|$)", RegexOptions.IgnoreCase)) continue;
 
-                            string nextArgs = Regex.Replace(args, @"(?:^|\s+)--remote-debugging-port=0(?=\s|$)", " ", RegexOptions.IgnoreCase);
-                            nextArgs = Regex.Replace(nextArgs, @"\s+", " ").Trim();
+                            string nextArgs = Regex.Replace(
+                                args,
+                                "\"[^\"]*\"|((?:^|\\s+)--remote-debugging-port=0(?=\\s|$))",
+                                delegate(Match m)
+                                {
+                                    if (!m.Groups[1].Success) return m.Value;
+                                    return (m.Value.StartsWith(" ") || m.Value.StartsWith("\t")) ? " " : "";
+                                },
+                                RegexOptions.IgnoreCase
+                            ).Trim();
                             link.SetArguments(nextArgs);
                             persist.Save(links[k], true);
                             updated++;
@@ -1795,6 +1808,27 @@ namespace AntiClaudePrismSuiteInstaller
                     }
                     catch { }
                 }
+            }
+            string suiteBinDir = Path.Combine(suiteDir, "bin");
+            if (Directory.Exists(suiteBinDir) && !IsExistingReparsePoint(suiteBinDir))
+            {
+                try
+                {
+                    string[] binFiles = Directory.GetFiles(suiteBinDir, "prism-win-cua.exe*");
+                    for (int b = 0; b < binFiles.Length; b++)
+                    {
+                        try
+                        {
+                            if (!IsExistingReparsePoint(binFiles[b])) File.Delete(binFiles[b]);
+                        }
+                        catch { }
+                    }
+                    if (Directory.GetFileSystemEntries(suiteBinDir).Length == 0)
+                    {
+                        Directory.Delete(suiteBinDir, false);
+                    }
+                }
+                catch { }
             }
             TryRemoveEmptyPrismSuiteDir(suiteDir);
         }
