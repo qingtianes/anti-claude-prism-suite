@@ -1649,7 +1649,12 @@ function getDescendantIds(cascadeId, conversationsDir) {
   if (uncDir && dirState.dirMtimeMs > 0 && nowScanMs - (dirState.lastScanAt || 0) < 12000) {
     // Throttle expensive 9P directory scans during rapid WAL activity
   } else {
-  const st = fs.statSync(conversationsDir, { throwIfNoEntry: false });
+  let st = null;
+  try {
+    st = fs.statSync(conversationsDir, { throwIfNoEntry: false });
+  } catch {
+    return [];
+  }
   if (!st || !st.isDirectory()) return [];
 
   if (st.mtimeMs !== dirState.dirMtimeMs) {
@@ -4280,10 +4285,23 @@ export function maskThoughtProtectedSpans(rawText) {
 
 export function unmaskThoughtProtectedSpans(text, originals) {
   if (!text || !Array.isArray(originals) || originals.length === 0) return text;
-  return String(text).replace(/(?:⟪|<<|《|⟨|【)\s*P\s*(\d+)\s*(?:⟫|>>|》|⟩|】)/gi, (full, numStr) => {
-    const idx = Number(numStr);
-    return Number.isInteger(idx) && idx >= 0 && idx < originals.length ? originals[idx] : full;
-  });
+  const re = /(?:⟪|<<|《|⟨|【)\s*P\s*(\d+)\s*(?:⟫|>>|》|⟩|】)/gi;
+  let out = String(text);
+  // Iteratively expand up to 4 passes so nested placeholders (e.g. [REDACTED] inside code/URL spans) resolve completely
+  for (let pass = 0; pass < 4; pass++) {
+    let changed = false;
+    const next = out.replace(re, (full, numStr) => {
+      const idx = Number(numStr);
+      if (Number.isInteger(idx) && idx >= 0 && idx < originals.length) {
+        changed = true;
+        return originals[idx];
+      }
+      return full;
+    });
+    out = next;
+    if (!changed) break;
+  }
+  return out;
 }
 
 export function clipUtf16Safe(text, maxUnits) {
@@ -6016,7 +6034,8 @@ async function handleProjectRpcRequest(rawPayload, callerEntry = null) {
           performanceMode: ['power-save', 'balanced', 'vivid'],
           tokenUnit: ['auto', 'wan', 'kmb'],
           telCurrency: ['USD', 'CNY'],
-          telCapsuleSlots: ['all', 'compact', 'minimal']
+          telCapsuleSlots: ['all', 'compact', 'minimal'],
+          telemetryCapsuleMode: ['topbar', 'both', 'composer', 'off']
         };
         const BOOL_ALLOW = new Set([
           'showWorkbenchBtn', 'outline', 'usageExtra', 'inkStream', 'mascot', 'mascotRoam',
@@ -6026,7 +6045,7 @@ async function handleProjectRpcRequest(rawPayload, callerEntry = null) {
           'imageContextMenu', 'cleanCopy', 'sshPaste', 'inlineEditHelper',
           'sessionFork', 'composerFileDrop', 'longPasteToTxt', 'wslExplorerRevealFix', 'fastWindowRestore',
           'ignoreReducedMotion', 'opticalFacets', 'semanticAfterglow', 'compactQuotaPill',
-          'composerIntentSuggest', 'promptEnhancer'
+          'composerIntentSuggest', 'promptEnhancer', 'turnFileCards'
         ]);
         const FONT_STR_ALLOW = new Set(['chatFontFamily', 'codeFontFamily']);
         const UNSAFE_FONT_VAL_RE = /[;{}<>\\]|\/\*|url\s*\(|expression\s*\(|@import|[\x00-\x1f\x7f]/i;
@@ -7051,6 +7070,8 @@ async function sync(opts = {}) {
         if (!seenRawTargetIds.has(id)) skippedNonHostTargets.delete(id);
       }
     }
+  } catch (err) {
+    console.warn(`[Anti-Claude Daemon] sync error: ${String(err?.message || err)}`);
   } finally {
     isSyncing = false;
   }
@@ -7360,6 +7381,8 @@ if (isMainModule) {
       }, 90_000).unref?.();
     }
     await sync();
-    setInterval(sync, 2500);
+    setInterval(() => {
+      sync().catch(() => {});
+    }, 2500);
   }
 }

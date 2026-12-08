@@ -119,6 +119,7 @@
     fastWindowRestore: boolValidator,
     telemetryCapsuleMode: enumValidator(['topbar', 'both', 'composer', 'off']),
     promptEnhancer: boolValidator,
+    turnFileCards: boolValidator,
     telCurrency: enumValidator(['USD', 'CNY']),
     telCapsuleSlots: enumValidator(['all', 'compact', 'minimal'])
   });
@@ -4753,7 +4754,7 @@
     clearAutoSwitchExecTimers();
     const now = Date.now();
     const nonce = `asw-${now.toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-    const liveQ = sanitizeQuotaPayload(getQuotaState()) || cachedLiveQuota;
+    const liveQ = stripQuotaEmailForBridge(sanitizeQuotaPayload(getQuotaState()) || cachedLiveQuota);
     const convPath = String(rawPayload.convPath || window.location.pathname || '').trim();
     const req = {
       type: 'auto-switch-execute',
@@ -4780,8 +4781,9 @@
       const wins = collectCandidateFrameWindows();
       for (let i = 0; i < wins.length; i++) {
         const w = wins[i];
-        const orig = bridgeFrameTargets.get(w) || (w === bridgeTargetWin ? bridgeTargetOrigin : '*');
-        postBridgeMessage(w, req, orig || '*');
+        const verifiedOrig = bridgeFrameTargets.get(w) || (w === bridgeTargetWin ? bridgeTargetOrigin : '');
+        if (!verifiedOrig || verifiedOrig === '*') continue;
+        postBridgeMessage(w, req, verifiedOrig);
       }
     };
     const delays = [120, 450, 1000, 1800, 3000, 5000, 8000, 12000, 17000, 23000, 29000];
@@ -7747,7 +7749,11 @@
       try { fns[i](); } catch {}
     }
   };
-  if (typeof window.ctx?.onCleanup === 'function') {
-    window.ctx.onCleanup(window.__agPrismSuiteDispose);
+  const patchCtx =
+    window.__AG_PATCH_CTX__ ||
+    (typeof ctx !== 'undefined' && ctx ? ctx : null) ||
+    window.ctx;
+  if (typeof patchCtx?.onCleanup === 'function') {
+    patchCtx.onCleanup(window.__agPrismSuiteDispose);
   }
 })();

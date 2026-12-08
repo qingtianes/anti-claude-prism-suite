@@ -9703,6 +9703,56 @@ test('Test 60: 2026-12-06 evening patrol — chimera credential quarantine (#405
   assert.match(ppSrc, /u\.hostname\.replace\(\/\^\\\[\|\\\]\$\/g, ''\)\.replace\(\/\\\.\+\$\/, ''\)\.toLowerCase\(\)/);
 });
 
+test('Test 61: PR #3 desktop extensions, daemon & workbench UI fixes', async () => {
+  // 1. Thought translation nested placeholder unmask resolves [REDACTED] inside code spans & URLs
+  const { maskThoughtProtectedSpans, unmaskThoughtProtectedSpans } = await import(
+    pathToFileURL(path.join(REPO, 'vendor', 'anti-claude', 'core', 'daemon.mjs')).href
+  );
+  const { masked, originals } = maskThoughtProtectedSpans('Inspect `api_key=[REDACTED]` and https://[REDACTED]@host/x now.');
+  const unmasked = unmaskThoughtProtectedSpans(masked, originals);
+  assert.equal(unmasked, 'Inspect `api_key=[REDACTED]` and https://[REDACTED]@host/x now.');
+  assert.doesNotMatch(unmasked, /⟪P\d+⟫/);
+
+  // 2. Extensions & daemon contract checks (cleanup ctx, email stripping, no safeToast, browse tab, turnFileCards, pausedByTyping, inner editor, sig)
+  const suiteSrc = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite.js'), 'utf8');
+  const fxSrc = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite-fx.js'), 'utf8');
+  const wfSrc = fs.readFileSync(path.join(REPO, 'extensions', 'prism-suite-workflow.js'), 'utf8');
+  const daemonSrc = fs.readFileSync(path.join(REPO, 'vendor', 'anti-claude', 'core', 'daemon.mjs'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(REPO, 'plugin', 'ui', 'app.html'), 'utf8');
+  const inlineSrc = fs.readFileSync(path.join(REPO, 'plugin', 'ui', 'inline.html'), 'utf8');
+
+  assert.match(suiteSrc, /turnFileCards:\s*boolValidator/);
+  assert.match(suiteSrc, /window\.__AG_PATCH_CTX__/);
+  assert.match(suiteSrc, /const liveQ = stripQuotaEmailForBridge\(sanitizeQuotaPayload\(getQuotaState\(\)\)/);
+  assert.doesNotMatch(suiteSrc, /postBridgeMessage\(w, req, orig \|\| '\*'\)/);
+
+  assert.match(fxSrc, /const editableSel = '\[data-lexical-editor="true"\], \[contenteditable="true"\], textarea, input'/);
+  assert.match(fxSrc, /if \(autoSwitchRt\.paused && autoSwitchRt\.pausedByTyping\)/);
+  assert.match(fxSrc, /navEl\.addEventListener\('pointerleave', hideRailTip, \{ signal: sig, passive: true \}\)/);
+
+  assert.doesNotMatch(wfSrc, /\bsafeToast\s*\(/);
+  assert.doesNotMatch(wfSrc, /\bdetectWslDistroFromDom\b/);
+  assert.doesNotMatch(wfSrc, /openWorkbench\('files'\)/);
+  assert.match(wfSrc, /turnFileCards:\s*p\.turnFileCards !== false/);
+  assert.match(wfSrc, /if \(key === 'turnFileCards'\)/);
+
+  assert.match(daemonSrc, /telemetryCapsuleMode:\s*\['topbar', 'both', 'composer', 'off'\]/);
+  assert.match(daemonSrc, /'turnFileCards'/);
+  assert.match(daemonSrc, /sync\(\)\.catch\(\(\) => \{\}\)/);
+
+  // 3. app.html telemetry exports use real newlines ('\n'), browse.dir, single wheel handler, saving snapshot & conflict banner priority
+  const expStart = appSrc.indexOf('function buildTelemetryExportText');
+  const expSlice = appSrc.slice(expStart, expStart + 5500);
+  assert.equal((expSlice.match(/\.join\('\\\\n'\)/g) || []).length, 0, 'buildTelemetryExportText must not join with literal \\n');
+  assert.equal((expSlice.match(/\.join\('\\n'\)/g) || []).length, 6, 'buildTelemetryExportText must join all 6 export branches with real newline');
+  assert.match(appSrc, /const effCwd = draft\.cwd \|\| appState\.browse\?\.dir \|\| '';/);
+  assert.match(appSrc, /const submittedDraft = appState\.preview\.draft;/);
+  assert.equal((appSrc.match(/tabGroupEl\.addEventListener\('wheel'/g) || []).length, 1);
+
+  // 4. inline.html re-queries live anchor button after loadOpenTargets()
+  assert.match(inlineSrc, /listContainer\.querySelector\(`button\[data-action="open-with"\]\[data-index="\$\{idx\}"\]`\)/);
+});
+
 
 
 
