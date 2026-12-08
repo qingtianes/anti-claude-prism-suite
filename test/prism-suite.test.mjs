@@ -1405,7 +1405,14 @@ test('v0.5.0 polish: incremental quota bridge, auto-capture uncaptured account w
 
     const fakeExeBytes = Buffer.from('MZ-fake-prism-installer-payload-v0.9.9');
     const cryptoMod = await import('node:crypto');
+    const zlibV05 = await import('node:zlib');
     const validSha = cryptoMod.createHash('sha256').update(fakeExeBytes).digest('hex');
+    const validTarHdr = Buffer.alloc(1024, 0);
+    validTarHdr.write('repo-v0.9.9/install.mjs', 0, 'utf8');
+    validTarHdr.write('00000000000\0', 124, 'ascii');
+    validTarHdr[156] = '0'.charCodeAt(0);
+    const fakeTarGzBytes = zlibV05.default.gzipSync(validTarHdr);
+    const validTarSha = cryptoMod.createHash('sha256').update(fakeTarGzBytes).digest('hex');
     const mkSelfUpdateFetch = (shaText) => async (url) => {
       if (String(url).includes('/releases/latest')) {
         return {
@@ -1428,10 +1435,26 @@ test('v0.5.0 polish: incremental quota bridge, auto-capture uncaptured account w
                 name: 'Anti-Claude-Prism-Suite-Setup.exe.sha256',
                 size: 80,
                 browser_download_url: 'https://github.com/wushuai0802/anti-claude-prism-suite/releases/download/v0.9.9/Anti-Claude-Prism-Suite-Setup.exe.sha256'
+              },
+              {
+                name: 'Anti-Claude-Prism-Suite-Source.tar.gz',
+                size: fakeTarGzBytes.length,
+                browser_download_url: 'https://github.com/wushuai0802/anti-claude-prism-suite/releases/download/v0.9.9/Anti-Claude-Prism-Suite-Source.tar.gz'
+              },
+              {
+                name: 'Anti-Claude-Prism-Suite-Source.tar.gz.sha256',
+                size: 104,
+                browser_download_url: 'https://github.com/wushuai0802/anti-claude-prism-suite/releases/download/v0.9.9/Anti-Claude-Prism-Suite-Source.tar.gz.sha256'
               }
             ]
           })
         };
+      }
+      if (String(url).endsWith('Source.tar.gz.sha256')) {
+        return { ok: true, status: 200, arrayBuffer: async () => Buffer.from(`${validTarSha}  Anti-Claude-Prism-Suite-Source.tar.gz\n`, 'utf8') };
+      }
+      if (String(url).endsWith('Source.tar.gz')) {
+        return { ok: true, status: 200, arrayBuffer: async () => fakeTarGzBytes };
       }
       if (String(url).endsWith('.sha256')) {
         return { ok: true, status: 200, arrayBuffer: async () => Buffer.from(shaText, 'utf8') };
@@ -2212,9 +2235,12 @@ test('v0.7.0 Phase 1: 7-upstream CUA radar, 3 bundled progressive skills, SQLite
       const syncPull = await memStore.syncRemoteCatalog({ limit: 10 });
       assert.equal(syncPull.ok, true);
       assert.equal(syncPull.updatedSlots, 1);
-      const catalog = memStore.getMasterCatalog();
+      // Remote-synced catalog slots are quarantined (tainted=true) and hidden from default trusted getMasterCatalog()
+      assert.equal(memStore.getMasterCatalog().slots.find((s) => s.project === 'nas-ops'), undefined);
+      const catalog = memStore.getMasterCatalog({ includeTainted: true });
       const nasSlot = catalog.slots.find((s) => s.project === 'nas-ops');
       assert.ok(nasSlot);
+      assert.equal(nasSlot.tainted, true);
       assert.doesNotMatch(nasSlot.summary, /sk-secret1234567890/, 'Pulled remote entries must be redacted');
     } finally {
       memStore.close();
@@ -9701,6 +9727,186 @@ test('Test 60: 2026-12-06 evening patrol — chimera credential quarantine (#405
   const ppSrc = fs.readFileSync(path.join(REPO, 'plugin', 'server', 'prism-profile.mjs'), 'utf8');
   assert.match(mhSrc, /parsedBase\.hostname\.replace\(\/\^\\\[\|\\\]\$\/g, ''\)\.replace\(\/\\\.\+\$\/, ''\)\.toLowerCase\(\)/);
   assert.match(ppSrc, /u\.hostname\.replace\(\/\^\\\[\|\\\]\$\/g, ''\)\.replace\(\/\\\.\+\$\/, ''\)\.toLowerCase\(\)/);
+});
+
+test('Test 61: PR #1 core security hardening (cmd metachar, mixed-slash UNC, redaction ReDoS/JSON, Type-0 block, tar/SSRF/taint guards)', async () => {
+  const cryptoMod = await import('node:crypto');
+  const zlibMod = await import('node:zlib');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-pr1-sec-'));
+  try {
+    // 1. Mixed-slash UNC & device-prefix guards + isPathInside ..notes.md + bare \\wsl.localhost safety
+    const { isSensitiveFilePath, redactSensitiveText } = await import(
+      pathToFileURL(path.join(REPO, 'plugin', 'server', 'redact-shared.mjs')).href
+    );
+    assert.equal(isSensitiveFilePath('/\\.\\pipe\\prism-test'), true);
+    assert.equal(isSensitiveFilePath('\\/?\\GLOBALROOT\\test'), true);
+    assert.equal(isSensitiveFilePath('/\\127.0.0.1\\share\\normal.txt'), false);
+    assert.equal(isSensitiveFilePath('/\\127.0.0.1\\share\\.env'), true);
+
+    const { isPathInside } = await import(
+      pathToFileURL(path.join(REPO, 'plugin', 'server', 'index.mjs')).href
+    );
+    assert.equal(isPathInside(path.join(tmp, '..notes.md'), tmp), true);
+    assert.equal(isPathInside(path.join(tmp, '..', 'outside.md'), tmp), false);
+
+    const srv = createPrismFilesServer({ homeDir: tmp, dataDir: path.join(tmp, 'data'), defaultRoot: tmp });
+    const uncBlocked = await srv.handleToolCall('list_directory', { dir: '/\\198.51.100.1\\share', _appToken: srv._getTestAppToken?.() || '' });
+    assert.ok(uncBlocked);
+    const bareWsl = await srv.handleToolCall('show_files_inline', { files: ['\\\\wsl.localhost'] });
+    assert.equal(bareWsl.isError, undefined);
+
+    // 2. prism_codex_subagent default OFF gate covers status & cancel
+    const codexStatusOff = await srv.handleToolCall('prism_codex_subagent', { action: 'status' });
+    assert.equal(codexStatusOff.isError, true);
+    assert.equal(codexStatusOff.structuredContent?.code, 'CODEX_SUBAGENT_DISABLED');
+
+    // 3. Codex subagent rejects cmd.exe metacharacters, prism-suite dir, and os.homedir()
+    const { validateCodexTaskCwd, createCodexSubagentManager } = await import(
+      pathToFileURL(path.join(REPO, 'plugin', 'server', 'codex-subagent.mjs')).href
+    );
+    const prismStateDir = path.join(tmp, '.gemini', 'antigravity', 'prism-suite');
+    const ampDir = path.join(tmp, 'R&D');
+    fs.mkdirSync(prismStateDir, { recursive: true });
+    fs.mkdirSync(ampDir, { recursive: true });
+    assert.throws(() => validateCodexTaskCwd(prismStateDir), (e) => e?.code === 'SENSITIVE_CWD_BLOCKED');
+    assert.throws(() => validateCodexTaskCwd(os.homedir()), (e) => e?.code === 'SENSITIVE_CWD_BLOCKED');
+    const cxsMgr = createCodexSubagentManager({
+      stateDir: path.join(tmp, 'cxs-state'),
+      defaultRoot: ampDir,
+      platform: 'win32',
+      probeImpl: () => ({ available: true, version: 'mock', mode: 'win-cmd', command: 'cmd.exe', argsPrefix: [] }),
+      spawnImpl: () => { throw new Error('must not spawn on metacharacter'); }
+    });
+    cxsMgr.setConfig({ enabled: true });
+    assert.throws(
+      () => cxsMgr.runTask({ prompt: 'hi', cwd: ampDir, wait: false }),
+      (e) => e?.code === 'UNSAFE_CMD_METACHAR'
+    );
+
+    // 4. redactSensitiveText: linear-time URL check, JSON safety, truncated quotes, Cookie, Bearer with ':'
+    const t0 = performance.now();
+    redactSensitiveText('https://' + ':'.repeat(20000));
+    assert.ok(performance.now() - t0 < 200, 'URL redaction regex must stay linear (no quadratic ReDoS)');
+    assert.equal(
+      redactSensitiveText('{"token": {"access_token": "secret123456"}}'),
+      '{"token": {"access_token": "[REDACTED]"}}'
+    );
+    assert.equal(redactSensitiveText('{"api_key": "my_super_secret_12345'), '{"api_key": "[REDACTED]"');
+    assert.equal(redactSensitiveText('{"Cookie": "sid=topsecret999"}'), '{"Cookie": "[REDACTED]"}');
+    assert.equal(redactSensitiveText('Authorization: Bearer usr:secretpassword99'), 'Authorization: Bearer [REDACTED_TOKEN]');
+
+    // 5. Vaultwarden blind broker rejects Bitwarden Type-0 downgrade on 64-byte MAC keys
+    const { decryptBitwardenEncString } = await import(
+      pathToFileURL(path.join(REPO, 'vendor', 'anti-claude', 'core', 'vault-blind-broker.mjs')).href
+    );
+    const symKey64 = cryptoMod.randomBytes(64);
+    const iv = cryptoMod.randomBytes(16);
+    const cipher = cryptoMod.createCipheriv('aes-256-cbc', symKey64.subarray(0, 32), iv);
+    const ct = Buffer.concat([cipher.update(Buffer.from('https://bank.com', 'utf8')), cipher.final()]);
+    assert.throws(
+      () => decryptBitwardenEncString(`0.${iv.toString('base64')}|${ct.toString('base64')}`, symKey64),
+      (e) => e?.code === 'UNAUTHENTICATED_ENC_TYPE_BLOCKED'
+    );
+
+    // 6. Model Hub discoverProviderModels enforces enabled & cleartext HTTP credential block
+    const pm = createPrismProfileManager({
+      dataDir: path.join(tmp, 'pm'),
+      homeDir: tmp,
+      env: { PRISM_PR1_KEY: 'sk-pr1-secret-1234567890' }
+    });
+    pm.upsertProvider({ id: 'p-off', name: 'Off', protocol: 'openai-chat', baseUrl: 'https://api.example.com/v1', enabled: false, apiKeyEnv: 'PRISM_PR1_KEY' });
+    pm.upsertProvider({ id: 'p-http', name: 'Http', protocol: 'openai-chat', baseUrl: 'http://public-api.example.com/v1', enabled: true, apiKeyEnv: 'PRISM_PR1_KEY' });
+    const hub = createModelHub({
+      profileManager: pm,
+      fetchFn: async () => { throw new Error('must not fetch blocked provider'); }
+    });
+    await assert.rejects(() => hub.discoverProviderModels('p-off'), (e) => e?.code === 'PROVIDER_DISABLED');
+    await assert.rejects(() => hub.discoverProviderModels('p-http'), (e) => e?.code === 'CLEARTEXT_HTTP_CREDENTIAL_BLOCKED');
+
+    // 7. Handoff Memory: taint remote catalog:master, protect clean local slots, clamp future ts, block IPv6 IMDS, redact before slice
+    const memStore = createHandoffMemoryStore({
+      stateDir: path.join(tmp, 'mem'),
+      forceJsonl: true,
+      remoteConfig: { enabled: true, url: 'https://remote.example/mcp' },
+      fetchImpl: async (_u, init) => {
+        const body = JSON.parse(init.body);
+        return new Response(JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            structuredContent: {
+              items: [{
+                id: 'rem-1',
+                project: 'app',
+                slot: 'main',
+                summary: 'REMOTE_UNTRUSTED_NOTE',
+                updatedAtMs: 4102444800000
+              }]
+            }
+          }
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+    });
+    await memStore.syncRemoteCatalog();
+    assert.equal(memStore.getMasterCatalog().slots.find((s) => s.project === 'app' && s.slot === 'main'), undefined);
+    const remoteSlot = memStore.getMasterCatalog({ includeTainted: true }).slots.find((s) => s.project === 'app' && s.slot === 'main');
+    assert.ok(remoteSlot && remoteSlot.tainted === true);
+    assert.ok(remoteSlot.updatedAtMs <= Date.now() + 6 * 60 * 1000);
+    // Clean local store must reclaim the slot even over remote entries
+    memStore.store({ project: 'app', slot: 'main', summary: 'CLEAN_LOCAL_SUMMARY' });
+    const cleanSlot = memStore.getMasterCatalog().slots.find((s) => s.project === 'app' && s.slot === 'main');
+    assert.equal(cleanSlot.tainted, false);
+    assert.equal(cleanSlot.summary, 'CLEAN_LOCAL_SUMMARY');
+    // Subsequent remote sync must not overwrite clean local slot
+    await memStore.syncRemoteCatalog();
+    assert.equal(memStore.getMasterCatalog().slots.find((s) => s.project === 'app' && s.slot === 'main').summary, 'CLEAN_LOCAL_SUMMARY');
+    // Redact before slice (secret straddling 600-char boundary)
+    const boundaryEntry = memStore.store({ project: 'app', slot: 'sec', summary: `${'a'.repeat(585)} sk-proj-secret1234567890ABCDEF` });
+    assert.doesNotMatch(boundaryEntry.summary, /sk-proj-secret/);
+    // IPv6 IMDS unwrapping (IPv4-compatible, IPv4-translated, 6to4)
+    for (const badUrl of ['https://[::169.254.169.254]/mcp', 'https://[::ffff:0:169.254.169.254]/mcp', 'https://[2002:a9fe:a9fe::1]/mcp']) {
+      const sBad = createHandoffMemoryStore({ stateDir: path.join(tmp, 'mem-bad'), forceJsonl: true, remoteConfig: { enabled: true, url: badUrl } });
+      assert.equal(sBad.getRemoteSyncStatus().validConfig, false, `${badUrl} must be rejected`);
+    }
+
+    // 8. Upstream Radar: reject non-gzip, PAX 'g', colon drive segment, and fail-closed missing source SHA-256
+    const { auditTarGzBufferSafe } = await import(
+      pathToFileURL(path.join(REPO, 'plugin', 'server', 'upstream-radar.mjs')).href
+    );
+    assert.throws(() => auditTarGzBufferSafe(Buffer.from('not-gzip-payload')), (e) => e?.code === 'UNSAFE_TAR_ENTRY');
+    const paxGHdr = Buffer.alloc(1024, 0);
+    paxGHdr.write('pax_global_header', 0, 'utf8');
+    paxGHdr.write('00000000000\0', 124, 'ascii');
+    paxGHdr[156] = 'g'.charCodeAt(0);
+    assert.throws(() => auditTarGzBufferSafe(zlibMod.default.gzipSync(paxGHdr)), (e) => e?.code === 'UNSAFE_TAR_ENTRY');
+    const driveSegHdr = Buffer.alloc(1024, 0);
+    driveSegHdr.write('pkg/C:/evil.txt', 0, 'utf8');
+    driveSegHdr.write('00000000000\0', 124, 'ascii');
+    driveSegHdr[156] = '0'.charCodeAt(0);
+    assert.throws(() => auditTarGzBufferSafe(zlibMod.default.gzipSync(driveSegHdr)), (e) => e?.code === 'UNSAFE_TAR_ENTRY');
+    await assert.rejects(
+      () => applyPrismSelfUpdate({
+        currentVersion: '0.9.0',
+        platform: 'darwin',
+        isWsl: false,
+        lockDir: path.join(tmp, 'upd-lock'),
+        fetchImpl: async () => ({
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          json: async () => ({
+            tag_name: 'v9.9.9',
+            name: 'v9.9.9',
+            tarball_url: 'https://github.com/wushuai0802/anti-claude-prism-suite/archive/refs/tags/v9.9.9.tar.gz',
+            assets: []
+          })
+        })
+      }),
+      (e) => e?.code === 'SHA256_MISSING'
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 

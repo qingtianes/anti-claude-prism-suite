@@ -2073,9 +2073,9 @@ function assertSafeRelativeTarEntryPath(entryPath) {
   if (clean.startsWith('/') || clean.startsWith('\\') || /^[A-Za-z]:/.test(clean)) {
     throw Object.assign(new Error(`归档包含绝对路径，已中止解压: ${clean.slice(0, 120)}`), { code: 'UNSAFE_TAR_ENTRY' });
   }
-  const segs = clean.split(/[\\/]+/);
-  if (segs.includes('..')) {
-    throw Object.assign(new Error(`归档包含路径穿越条目，已中止解压: ${clean.slice(0, 120)}`), { code: 'UNSAFE_TAR_ENTRY' });
+  const segs = clean.split(/[\\/]+/).filter(Boolean);
+  if (segs.includes('..') || segs.some((seg) => seg.includes(':'))) {
+    throw Object.assign(new Error(`归档包含路径穿越或非法盘符/冒号条目，已中止解压: ${clean.slice(0, 120)}`), { code: 'UNSAFE_TAR_ENTRY' });
   }
 }
 
@@ -2113,7 +2113,7 @@ function parsePaxRecordsPath(payloadBuf) {
 
 export function auditTarGzBufferSafe(tarBuf) {
   if (!Buffer.isBuffer(tarBuf) || tarBuf.length < 2 || tarBuf[0] !== 0x1f || tarBuf[1] !== 0x8b) {
-    return;
+    throw Object.assign(new Error('归档不是有效的 gzip 压缩包，已拒绝跳过二进制安全审计'), { code: 'UNSAFE_TAR_ENTRY' });
   }
   const MAX_TAR_ENTRIES = 2500;
   const rawTar = zlib.gunzipSync(tarBuf, { maxOutputLength: 64 * 1024 * 1024 });
@@ -2144,7 +2144,9 @@ export function auditTarGzBufferSafe(tarBuf) {
 
     const typeByte = hdr[156];
     const typeChar = typeByte === 0 ? '0' : String.fromCharCode(typeByte);
-    if (typeChar === 'g') continue;
+    if (typeChar === 'g') {
+      throw Object.assign(new Error('归档包含 PAX 全局扩展头 (type=g)，已中止解压以防路径/元数据注入'), { code: 'UNSAFE_TAR_ENTRY' });
+    }
     if (typeChar === 'x') {
       pendingPaxPath = parsePaxRecordsPath(payload);
       continue;
@@ -2196,6 +2198,7 @@ async function installPluginFromTarballSafely({
   tarballUrl,
   sourceTarUrl = '',
   sourceShaUrl = '',
+  allowUnverifiedTagTarball = false,
   fetchImpl,
   token,
   execFn,
@@ -2203,8 +2206,10 @@ async function installPluginFromTarballSafely({
   extensionsOnly = false,
   pluginOnly = false
 }) {
-  if (Boolean(sourceTarUrl) !== Boolean(sourceShaUrl)) {
-    throw Object.assign(new Error('官方源码包缺少配套 SHA-256 校验文件，已拒绝降级安装'), { code: 'SHA256_MISSING' });
+  if (!sourceTarUrl || !sourceShaUrl) {
+    if (!allowUnverifiedTagTarball || Boolean(sourceTarUrl) !== Boolean(sourceShaUrl)) {
+      throw Object.assign(new Error('官方源码包缺少配套 SHA-256 校验文件，已拒绝降级安装'), { code: 'SHA256_MISSING' });
+    }
   }
   const effectiveTarUrl = sourceTarUrl && sourceShaUrl ? sourceTarUrl : tarballUrl;
   if (!effectiveTarUrl) {
@@ -2426,6 +2431,7 @@ export async function applyPrismSelfUpdate({
         const installerArgs = wsl ? ['--silent-install', '--no-wsl'] : ['--silent-install'];
         const runRes = await runWindowsInstallerWithFallback(exePath, installerArgs, { execFn, wsl, tmpDir });
         let wslLog = '';
+        let wslShaVerified = true;
         if (wsl && (info.sourceTarAsset?.url || info.tarballUrl)) {
           const wslRes = await installPluginFromTarballSafely({
             tarballUrl: info.tarballUrl,
@@ -2437,6 +2443,7 @@ export async function applyPrismSelfUpdate({
             pluginDir: pluginDir || path.join(os.homedir(), '.gemini', 'config', 'plugins'),
             pluginOnly: true
           });
+          wslShaVerified = Boolean(wslRes?.sha256Verified);
           wslLog = String(wslRes?.stdout || '').trim().slice(0, 400);
         }
         tryCleanupTmpDir();
@@ -2445,7 +2452,7 @@ export async function applyPrismSelfUpdate({
           updatedTo: info.latestTag,
           latestVersion: info.latestVersion,
           previousVersion: info.currentVersion,
-          sha256Verified: true,
+          sha256Verified: wsl ? wslShaVerified : true,
           sha256Prefix: actualSha.slice(0, 16),
           method: wsl ? 'wsl-split-safe-update' : 'win-silent-installer',
           needsRestart: true,

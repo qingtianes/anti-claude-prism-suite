@@ -15,12 +15,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { isSensitiveFilePath, safeRealpathSync } from './redact-shared.mjs';
 
 const CONFIG_SCHEMA = 1;
 const VALID_PERMISSIONS = new Set(['read-only', 'workspace-write', 'full-access']);
 const MAX_STORED_TASKS = 24;
 const PROBE_CACHE_TTL_MS = 60_000;
-const SENSITIVE_DIR_RE = /(?:^|[\\/])\.(?:codex|claude|cc-switch|ssh|gnupg|aws)(?:[\\/]|$)/i;
+const SENSITIVE_DIR_RE = /(?:^|[\\/])\.(?:codex|claude|cc-switch|ssh|gnupg|aws|kube|docker|azure|gemini)(?:[\\/]|$)|(?:^|[\\/])(?:prism-suite|anti-claude)(?:[\\/]|$)/i;
+const WIN_BATCH_META_RE = /[&|<>^%!"\r\n\0()]/;
 const SESSION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{3,127}$/;
 
 function clampInt(val, min, max, fallback) {
@@ -168,8 +170,16 @@ export function validateCodexTaskCwd(rawCwd, fallbackCwd = '') {
     throw Object.assign(new Error('工作目录包含非法控制字符'), { code: 'INVALID_CWD' });
   }
   const resolved = path.resolve(cand);
-  if (SENSITIVE_DIR_RE.test(resolved)) {
-    throw Object.assign(new Error('安全红线：禁止在凭据或密钥配置目录中运行 Codex 外部子代理'), { code: 'SENSITIVE_CWD_BLOCKED' });
+  const homeResolved = path.resolve(os.homedir());
+  const isBlockedDir = (p) => {
+    if (!p) return false;
+    if (SENSITIVE_DIR_RE.test(p) || isSensitiveFilePath(p, { forWrite: true })) return true;
+    const normP = process.platform === 'win32' ? p.toLowerCase() : p;
+    const normHome = process.platform === 'win32' ? homeResolved.toLowerCase() : homeResolved;
+    return normP === normHome;
+  };
+  if (isBlockedDir(resolved)) {
+    throw Object.assign(new Error('安全红线：禁止在凭据、密钥、Prism 状态目录或用户主目录根路径中运行 Codex 外部子代理'), { code: 'SENSITIVE_CWD_BLOCKED' });
   }
   let st;
   try {
@@ -180,7 +190,14 @@ export function validateCodexTaskCwd(rawCwd, fallbackCwd = '') {
   if (!st.isDirectory()) {
     throw Object.assign(new Error(`指定路径不是目录: ${resolved}`), { code: 'INVALID_CWD' });
   }
-  return resolved;
+  let real = resolved;
+  try {
+    real = safeRealpathSync(resolved);
+  } catch {}
+  if (real !== resolved && isBlockedDir(real)) {
+    throw Object.assign(new Error('安全红线：目标目录经符号链接/联接指向受保护目录，已拒绝执行'), { code: 'SENSITIVE_CWD_BLOCKED' });
+  }
+  return real;
 }
 
 export function buildCodexExecArgs({
@@ -490,6 +507,16 @@ export function createCodexSubagentManager({
     });
 
     const spawnCmd = cli.mode === 'native' ? cli.command : cli.command;
+    if (cli.mode !== 'native') {
+      for (const arg of codexArgs) {
+        if (WIN_BATCH_META_RE.test(String(arg))) {
+          throw Object.assign(
+            new Error('安全红线：Windows cmd.exe 启动参数包含批处理元字符 (& | < > ^ % ! " ())，已拒绝执行以防命令注入'),
+            { code: 'UNSAFE_CMD_METACHAR' }
+          );
+        }
+      }
+    }
     const spawnArgs = cli.mode === 'native'
       ? codexArgs
       : ['/d', '/s', '/c', 'codex', ...codexArgs];
